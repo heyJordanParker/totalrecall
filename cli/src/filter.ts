@@ -53,12 +53,23 @@ const loadedTools = (block: Block): Block[] => {
     .map((part) => ({ type: 'tool_addition', tool: { type: 'tool_reference', name: part['tool_name'] ?? part['name'] } }))
 }
 
+const toolsWith = (request: Body, changes: readonly Block[]): Tool[] => {
+  const tools = new Map(request.tools!.map(({ cache_control: _dropped, ...tool }) => [tool.name, tool as Tool]))
+  for (const change of changes) {
+    const named = change['tool'] as { definition?: Tool; name?: string } | undefined
+    const name = named?.definition?.name ?? named?.name
+    const tool = named?.definition ?? (name === undefined ? undefined : tools.get(name))
+    if (name === undefined || tool === undefined) continue
+    const { defer_loading: _deferred, ...shown } = tool
+    tools.set(name, change.type === 'tool_addition' ? (shown as Tool) : ({ ...shown, defer_loading: true } as Tool))
+  }
+  return [...tools.values()]
+}
+
 const instructionsOf = (messages: readonly ApiMessage[]): Block[] => {
   const preamble = messages[1]?.role === 'system' ? blocksOf(messages[1]!) : []
   return [...blocksOf(messages[0]!).filter(isContext).map(withoutAutoMemory), ...preamble.filter((block) => !STATE_BLOCKS.has(block.type))]
 }
-
-const toolsOf = (request: Body): Tool[] => request.tools!.map(({ cache_control: _dropped, ...tool }) => tool as Tool)
 
 const cacheOf = (request: Body): CacheMark => {
   const blocks = [...(typeof request.system === 'string' ? [] : (request.system ?? [])), ...(request.messages ?? []).flatMap(blocksOf)]
@@ -236,13 +247,13 @@ export class Filter {
     if (view.marked >= 0) places.push({ message: 0, block: instructions.length + view.marked })
     const here = { type: 'text', text: `device: ${device}` }
     const out: { role: string; content: Block[] }[] = [{ role: 'user', content: [...instructions, ...view.blocks, here, ...turn] }]
-    for (const message of joined([...(state.length > 0 ? [{ role: 'system', content: state }] : []), ...rest])) {
+    for (const message of joined(rest)) {
       const previous = out.at(-1)!
       if (previous.role === message.role && message.role !== 'assistant') previous.content.push(...blocksOf(message))
       else out.push({ role: message.role, content: [...blocksOf(message)] })
     }
     places.push({ message: out.length - 1, block: out.at(-1)!.content.length - 1 })
     const cache = cacheOf(request)
-    return { ...request, system: markedEnd(withPrompt(request.system, isMain ? SYSTEM : SUBAGENT), cache), tools: toolsOf(request), messages: mark(out, places, cache) }
+    return { ...request, system: markedEnd(withPrompt(request.system, isMain ? SYSTEM : SUBAGENT), cache), tools: toolsWith(request, state), messages: mark(out, places, cache) }
   }
 }

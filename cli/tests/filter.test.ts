@@ -162,20 +162,34 @@ test('the next turn reads the earlier turn as summary lines, never whole', async
   expect(chat.total).toBe(3)
 })
 
-test('tools Claude Code added earlier stay added, after the person’s words', async () => {
+test('tools Claude Code added before the turn join the request’s tools, ahead of the view, so every turn reads them from the cache', async () => {
   const { filter } = setup()
-  const addition = { type: 'tool_addition', tool: { type: 'tool_definition', definition: { name: 'mcp__docs__read', input_schema: { type: 'object' } } } }
-  const opening = { role: 'system', content: [SESSION_START.content[0]!, addition] }
+  const deferred = (name: string): Tool => ({ name, description: name, input_schema: { type: 'object' }, defer_loading: true })
+  const tools = [...TOOLS, deferred('mcp__inbox__propose'), deferred('mcp__inbox__report'), deferred('mcp__inbox__plan')]
+  const docs = { name: 'mcp__docs__read', input_schema: { type: 'object' } }
+  const preamble = {
+    role: 'system',
+    content: [SESSION_START.content[0]!, { type: 'tool_addition', tool: { type: 'tool_definition', definition: docs } }, { type: 'tool_addition', tool: { type: 'tool_reference', name: 'mcp__inbox__plan' } }],
+  }
+  const search = { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'ToolSearch', input: { query: 'inbox' } }] }
+  const found = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'tool_reference', tool_name: 'mcp__inbox__propose' }, { type: 'tool_reference', tool_name: 'mcp__inbox__report' }] }] }
+  const removed = { role: 'system', content: [{ type: 'tool_removal', tool: { type: 'tool_reference', name: 'mcp__inbox__report' } }] }
   const answer = await filter.request(DEVICE, {
     id: 'r1',
     path: '/v1/messages',
     headers: HEADERS,
-    body: body([OPENING, opening, { role: 'assistant', content: [{ type: 'text', text: 'hi' }] }, { role: 'user', content: [{ type: 'text', text: 'next' }] }]),
+    body: { ...body([OPENING, preamble, search, found, removed, { role: 'assistant', content: [{ type: 'text', text: 'hi' }] }, { role: 'user', content: [{ type: 'text', text: 'next' }] }]), tools },
   })
-  const sent = answer.body as { messages: { role: string; content: Block[] }[] }
-  expect(sent.messages.map((message) => message.role)).toEqual(['user', 'system'])
+  const sent = answer.body as { tools: Tool[]; messages: { role: string; content: Block[] }[] }
+  expect(sent.tools).toEqual([
+    ...TOOLS,
+    { name: 'mcp__inbox__propose', description: 'mcp__inbox__propose', input_schema: { type: 'object' } },
+    deferred('mcp__inbox__report'),
+    { name: 'mcp__inbox__plan', description: 'mcp__inbox__plan', input_schema: { type: 'object' } },
+    docs,
+  ])
+  expect(sent.messages.map((message) => message.role)).toEqual(['user'])
   expect(sent.messages[0]!.content.at(-1)!['text']).toBe('next')
-  expect(sent.messages[1]!.content.map((block) => block.type)).toEqual(['tool_addition'])
   expectValidRoles(sent.messages)
 })
 

@@ -4,6 +4,12 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 
 ## [Unreleased]
 
+## [0.4.2]
+
+### Fixed
+- A tool Claude loads, such as the inbox's, stays in the cache from one turn to the next. Each turn wrote it to the cache again, about 8,000 tokens a turn for the inbox, which made a recall agent cost more than one without recall.
+- A chat whose program restarted shows the summaries it built. After an import, it could show an empty chat until the next message.
+
 ## [0.4.1]
 
 ### Fixed

@@ -22,9 +22,11 @@ const FIRST = 1500
 const TTL: Record<string, number> = { '5m': 300e3, '1h': 3600e3 }
 const DEVICE = 'mac:/work'
 const HEADERS = { 'x-claude-code-session-id': 's1' }
+const DEFERRED: Tool = { name: 'mcp__inbox__propose', description: 'Files a proposal.', input_schema: { type: 'object', description: 's'.repeat(30_000) }, defer_loading: true }
 const TOOLS: Tool[] = [
   { name: 'Bash', description: 'Runs a command.', input_schema: { type: 'object' } },
   { name: OWN_TOOLS.zoom, description: 'zoom', input_schema: { type: 'object' } },
+  DEFERRED,
 ]
 const SYSTEM: Block[] = [
   { type: 'text', text: 'x-anthropic-billing-header: cc_version=2.1.325; cc_entrypoint=cli;' },
@@ -84,7 +86,14 @@ const ttlOf = (mark: unknown): number => TTL[(mark as { ttl?: string }).ttl ?? '
 const cached = (): ((body: Body) => Use) => {
   const cache = new Map<string, Entry>()
   return (body) => {
-    const head = JSON.stringify([body.model, body.tools, body.thinking, body.output_config])
+    const tools = (body.tools ?? []) as Tool[]
+    const head = JSON.stringify([body.model, tools, body.thinking, body.output_config])
+    const definition = new Map(tools.map((tool) => [tool.name, JSON.stringify(tool).length]))
+    const loaded = (block: Block): number => {
+      const parts = block.type === 'tool_addition' ? [block['tool'] as Block] : Array.isArray(block['content']) ? (block['content'] as Block[]).filter((part) => part.type === 'tool_reference') : []
+      return parts.reduce((size, part) => size + (definition.get(String(part['name'] ?? part['tool_name'])) ?? 0), 0)
+    }
+    const shown = tools.filter((tool) => tool['defer_loading'] !== true).reduce((size, tool) => size + JSON.stringify(tool).length, 0)
     const blocks: Block[] = [...(body.system ?? []), ...body.messages.flatMap((message) => (message.content as Block[]).map((block) => ({ ...block, role: message.role })))]
     const marks = blocks.flatMap((block, k) => (block['cache_control'] !== undefined ? [{ k, ttl: ttlOf(block['cache_control']) }] : []))
     if (body.cache_control !== undefined) marks.push({ k: blocks.length - 1, ttl: ttlOf(body.cache_control) })
@@ -92,9 +101,9 @@ const cached = (): ((body: Body) => Use) => {
     const keys: string[] = []
     const ends: number[] = []
     for (const { cache_control: _mark, ...block } of blocks) {
-      const shown = JSON.stringify(block)
-      keys.push(hash((keys.at(-1) ?? head) + shown))
-      ends.push((ends.at(-1) ?? 0) + shown.length)
+      const json = JSON.stringify(block)
+      keys.push(hash((keys.at(-1) ?? head) + json))
+      ends.push((ends.at(-1) ?? shown) + json.length + loaded(block as Block))
     }
     const live = (k: number): boolean => {
       const entry = cache.get(keys[k]!)
@@ -207,6 +216,11 @@ const replay = () => {
   const turn = async ({ prompt, steps, reply }: Turn): Promise<void> => {
     const opening: ApiMessage = { role: 'user', content: history.length === 0 ? [CONTEXT, { type: 'text', text: prompt }] : [{ type: 'text', text: prompt }] }
     const done: ApiMessage[] = []
+    if (history.length === 0) {
+      const search: Block = { type: 'tool_use', id: 'search', name: 'ToolSearch', input: { query: 'inbox' } }
+      await ask([opening], search)
+      done.push({ role: 'assistant', content: [search] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'search', content: [{ type: 'tool_reference', tool_name: DEFERRED.name }] }] })
+    }
     for (const [k, step] of steps.entries()) {
       const call: Block = { type: 'tool_use', id: `t${requests}-${k}`, name: 'Bash', input: { command: step.tool } }
       await ask([...history, opening, ...done], call)
