@@ -37,6 +37,8 @@ const saveJson = (path: string, value: unknown): void => {
   renameSync(`${path}.tmp`, path)
 }
 
+const shapeOf = (view: ViewState): string => `${view.lines.length}:${viewEnd(view)}:${view.isMerging}`
+
 const at = (sorted: readonly number[], id: number): number => {
   let low = 0
   let high = sorted.length
@@ -82,8 +84,7 @@ export class Chat implements Lines {
     this.names = new Map(existsSync(names) ? Object.entries(JSON.parse(readFileSync(names, 'utf8')) as Record<string, string>) : [])
     this.view = this.loadView('view.json')
     this.compactionView = this.loadView('compaction-view.json')
-    reach(this.view, this.count, this)
-    reach(this.compactionView, this.seenEnd(), this)
+    this.fitViews(false)
   }
 
   get total(): number {
@@ -196,14 +197,19 @@ export class Chat implements Lines {
     const built = [...this.batch.values()]
     this.batch = undefined
     this.tree.write(built.map((node) => ({ record: node, slot: slot(node), extra: Math.min(node.size, MOST_EXTRA) })), now)
-    reach(this.view, this.count, this)
-    reach(this.compactionView, this.seenEnd(), this)
-    fit(this.view, CHAT, this, true)
-    fit(this.compactionView, COMPACTION, this, true)
-    this.saveView('view.json', this.view)
-    this.saveView('compaction-view.json', this.compactionView)
+    this.fitViews(true)
     this.listener?.changed()
     return records.map((record) => record.i)
+  }
+
+  private fitViews(isAtMessage: boolean): void {
+    const before = [this.view, this.compactionView].map(shapeOf)
+    reach(this.view, this.count, this)
+    reach(this.compactionView, this.seenEnd(), this)
+    fit(this.view, CHAT, this, isAtMessage)
+    fit(this.compactionView, COMPACTION, this, isAtMessage)
+    if (shapeOf(this.view) !== before[0]) this.saveView('view.json', this.view)
+    if (shapeOf(this.compactionView) !== before[1]) this.saveView('compaction-view.json', this.compactionView)
   }
 
   build(line: Line, text: string, now = new Date()): void {
@@ -219,9 +225,7 @@ export class Chat implements Lines {
     }
     this.offerParent(line, now)
     if (this.batch !== undefined) return
-    reach(this.compactionView, this.seenEnd(), this)
-    fit(this.view, CHAT, this, false)
-    fit(this.compactionView, COMPACTION, this, false)
+    this.fitViews(false)
     this.listener?.changed()
   }
 

@@ -131,6 +131,16 @@ test('an import that does not fit the view yet stays out of every turn’s view,
   expect(chat.rendered()).toEqual(['500+1|user: hello'])
 })
 
+test('a restarted server shows an import its summaries finished, in a view of 64 to 128 KB', () => {
+  const { folder, chat, ready } = open()
+  chat.logImported(Array.from({ length: 1_024 }, (_, k) => ({ kind: 'user' as const, text: `${k} ${'x'.repeat(600)}`, date: '2026-06-01T10:00:00.000Z' })))
+  while (ready.length > 0) chat.build(ready.shift()!, 's'.repeat(500))
+  const again = new Chat(folder)
+  expect(again.view.size).toBeGreaterThanOrEqual(64_000)
+  expect(again.view.size).toBeLessThanOrEqual(128_000)
+  expect(again.rendered()).toHaveLength(again.view.lines.length)
+})
+
 test('imported messages wait on their own side, so live messages never wait behind them', () => {
   const { chat } = open()
   chat.log('user', 'live and short')
