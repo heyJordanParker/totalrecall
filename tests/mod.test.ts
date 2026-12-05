@@ -41,9 +41,9 @@ const setup = (options: { pool?: string; isServing?: boolean; agents?: string[] 
   return { tested, filters, posted, ran }
 }
 
-test('/recall puts the session through the filter with its device, and gives Claude zoom and date', async () => {
+test('/totalrecall puts the session through the filter with its device, and gives Claude zoom and date', async () => {
   const { tested, filters, posted } = setup()
-  expect(await tested.type('/recall')).toMatchObject({ text: 'Total recall is on. This session joins the one chat that never ends.' })
+  expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is on. This session joins the one chat that never ends.' })
   const added = filters.at(-1)!.input as { url: string }
   expect(filters.at(-1)).toEqual({ method: 'addFilter', input: { name: 'totalrecall', url: added.url, responses: true, timeoutSeconds: 120, failOpen: true } })
   expect(added.url).toStartWith('http://127.0.0.1:8320/on?device=mac-studio%3A%2F')
@@ -54,7 +54,7 @@ test('/recall puts the session through the filter with its device, and gives Cla
 
 test('a session whose pool is on another machine asks that machine’s program, and still registers the filter on loopback', async () => {
   const { tested, filters, posted } = setup({ pool: 'http://devbox:8317' })
-  await tested.type('/recall')
+  await tested.type('/totalrecall')
   await tested.callTool('zoom', { id: 0, n: 1 })
   expect(posted).toEqual(['http://devbox:8320/zoom'])
   expect((filters.at(-1)!.input as { url: string }).url).toStartWith('http://127.0.0.1:8320/on?')
@@ -62,15 +62,15 @@ test('a session whose pool is on another machine asks that machine’s program, 
 
 test('every prompt puts a session with total recall on back through the filter', async () => {
   const { tested, filters } = setup()
-  await tested.type('/recall')
+  await tested.type('/totalrecall')
   await tested.raise.beforePrompt({ text: 'hello' })
   expect(filters.slice(-2).map(({ method }) => method)).toEqual(['addFilter', 'addFilter'])
 })
 
 test('turning it off mid-session keeps the filter only to take its tools out', async () => {
   const { tested, filters } = setup()
-  await tested.type('/recall')
-  expect(await tested.type('/recall')).toMatchObject({ text: 'Total recall is off in this session.' })
+  await tested.type('/totalrecall')
+  expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is off in this session.' })
   expect(filters.at(-1)).toEqual({ method: 'addFilter', input: { name: 'totalrecall', url: 'http://127.0.0.1:8320/strip', timeoutSeconds: 120, failOpen: true } })
 })
 
@@ -108,21 +108,21 @@ test('a recall session’s compaction starts the new context from the chat’s v
   const { tested } = setup()
   await tested.add({ type: Prompt, text: 'hello' })
   expect(await tested.raise.beforeContextEnd()).toBeUndefined()
-  await tested.type('/recall')
+  await tested.type('/totalrecall')
   expect(await tested.raise.beforeContextEnd()).toEqual({ summary: VIEW })
 })
 
 test('a recall session refuses a compaction while its program does not answer', async () => {
   const { tested } = setup({ isServing: false })
   await tested.add({ type: Prompt, text: 'hello' })
-  await tested.type('/recall')
+  await tested.type('/totalrecall')
   expect(await tested.raise.beforeContextEnd()).toMatchObject({ refuse: expect.stringContaining('can\'t reach its program') })
 })
 
 test('a recall session compacts Claude Code’s own copy once it passes 80% of the window', async () => {
   const { tested, ran } = setup()
   tested.fakes.session.usage = (async () => ({ startedAt: Date.now(), context: { window: 1_000 }, rateLimits: [] })) as never
-  await tested.type('/recall')
+  await tested.type('/totalrecall')
   await tested.add({ type: Prompt, text: 'short' })
   await tested.endTurn()
   await tested.settle()
