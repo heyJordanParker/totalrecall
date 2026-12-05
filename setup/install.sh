@@ -8,3 +8,4 @@ else
   rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/totalrecall.service"
   systemctl --user daemon-reload 2>/dev/null || true
 fi
+rm -f "$CMOD_DATA/chat.lock"

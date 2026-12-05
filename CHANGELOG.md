@@ -4,6 +4,11 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 
 ## [Unreleased]
 
+## [0.4.1]
+
+### Fixed
+- The chat starts after the pool's computer restarts. Its program kept a lock file naming its process, and once a restart gave that number to another process, the program refused to start, so every recall session ran without its memory.
+
 ## [0.4.0]
 
 ### Changed
