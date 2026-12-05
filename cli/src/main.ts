@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { Chat, shownKind } from './chat.ts'
 import { page } from './clip.ts'
@@ -14,35 +14,6 @@ import { children, render } from './view.ts'
 import plugin from '../../.claude-plugin/plugin.json' with { type: 'json' }
 
 const VERSION = plugin.version
-
-const isRunning = (pid: number): boolean => {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch {
-    return false
-  }
-}
-
-const claim = (path: string): void => {
-  writeFileSync(path, String(process.pid), { flag: 'wx' })
-}
-
-const lock = (folder: string): void => {
-  const path = join(folder, 'chat.lock')
-  try {
-    claim(path)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
-    const holder = Number(readFileSync(path, 'utf8'))
-    if (isRunning(holder)) throw new Error(`Another totalrecall (pid ${holder}) owns the chat in ${folder}.`)
-    unlinkSync(path)
-    claim(path)
-  }
-  process.on('exit', () => {
-    if (existsSync(path) && Number(readFileSync(path, 'utf8')) === process.pid) unlinkSync(path)
-  })
-}
 
 export const zoom = (chat: Chat, input: { id: number | string; n?: number; at?: number }): Block[] => {
   const at = Number.isInteger(input.at) && input.at! > 0 ? input.at! : 0
@@ -106,7 +77,6 @@ const isPoolHere = (): Promise<boolean> =>
 const serve = async (folder: string): Promise<void> => {
   while (!(await isPoolHere())) await Bun.sleep(POOL_CHECK_MS)
   mkdirSync(folder, { recursive: true })
-  lock(folder)
   const chat = new Chat(folder)
   const compactor = new Compactor(chat, new Pool(poolUrl()), `${PLUGIN}-compaction`)
   const sessions = new Sessions(join(folder, 'sessions'))
