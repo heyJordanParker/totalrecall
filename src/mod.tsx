@@ -109,7 +109,7 @@ export const totalrecall = defineMod({
 
     mod.use(
       slashCommand({
-        name: 'recall',
+        name: 'totalrecall',
         description: 'Turn total recall on or off in this session',
         immediate: true,
         reply: async () => {

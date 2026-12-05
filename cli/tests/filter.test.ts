@@ -562,7 +562,7 @@ test('a local command is never the person’s words, with or without a caveat be
   const { filter, chat } = setup()
   const caveat = { type: 'text', text: '<local-command-caveat>The command below was run directly in Claude Code, not sent to you as a request.</local-command-caveat>' }
   const reload = { type: 'text', text: '<command-name>/reload-plugins</command-name>\n<command-message>reload-plugins</command-message>' }
-  const recall = { type: 'text', text: '<command-name>/recall</command-name>\n            <command-message>recall</command-message>\n            <command-args></command-args>\n' }
+  const recall = { type: 'text', text: '<command-name>/totalrecall</command-name>\n            <command-message>totalrecall</command-message>\n            <command-args></command-args>\n' }
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([{ role: 'user', content: [caveat, reload, recall, { type: 'text', text: 'say hi' }] }]) })
   expect(chat.message(0).text).toBe('say hi')
   expect(chat.total).toBe(1)

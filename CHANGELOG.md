@@ -4,6 +4,11 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 
 ## [Unreleased]
 
+## [0.4.0]
+
+### Changed
+- `/recall` is now `/totalrecall`. Claude Code gives a command's name to the plugin that has it first, so pstack's `recall` Skill made it refuse `/recall`.
+
 ## [0.3.0]
 
 ### Added
