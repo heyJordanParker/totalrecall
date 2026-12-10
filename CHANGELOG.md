@@ -5,7 +5,7 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 ## [Unreleased]
 
 ### Changed
-- totalrecall runs on cmod 10.0.0 or later, and bundles the newest cmod library, 17.2.1.
+- totalrecall runs on cmod 18.0.0 or later, and bundles the newest cmod library, 18.0.0.
 
 ## [0.4.2]
 

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { Prompt } from '../node_modules/@cmodjs/core/mod.js'
+import { DeviceId, Prompt } from '../node_modules/@cmodjs/core/mod.js'
 import { testMod } from '../node_modules/@cmodjs/core/testing.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
 import { totalrecall } from '../src/mod.js'
@@ -20,7 +20,7 @@ const setup = (options: { pool?: string; isServing?: boolean; agents?: string[] 
     },
   })
   tested.fakes.settings.read = (async () => (options.pool === undefined ? {} : { env: { ANTHROPIC_BASE_URL: options.pool } })) as never
-  tested.fakes.device.read = async () => ({ id: '3043f03e21e649498c090b10de6b410d', name: 'mac-studio', os: 'darwin', arch: 'arm64' })
+  tested.fakes.device.read = async () => ({ id: DeviceId.parse('3043f03e21e649498c090b10de6b410d'), name: 'mac-studio', os: 'darwin', arch: 'arm64' })
   tested.fakes.process.spawn = (() => {
     const output = (async function* () {
       yield { stream: 'stdout', text: 'held\n' }
