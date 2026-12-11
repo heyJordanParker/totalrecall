@@ -139,10 +139,7 @@ export const totalrecall = defineMod({
       }
     }
 
-    sessions.current.beforePrompt(async () => {
-      await sync()
-      return undefined
-    })
+    const resync = (): void => void sync().catch((error: unknown) => mod.log(`could not add the filter: ${String(error)}`))
 
     sessions.current.beforeContextEnd(async () => {
       if (!isOn) return undefined
@@ -196,8 +193,11 @@ export const totalrecall = defineMod({
     )
 
     sessions.current.onSessionStart(() => sync())
-    agents.onChange(() => read.clear())
+    agents.onChange(() => {
+      read.clear()
+      resync()
+    })
 
-    sync().catch((error: unknown) => mod.log(`could not add the filter at start: ${String(error)}`))
+    resync()
   },
 })

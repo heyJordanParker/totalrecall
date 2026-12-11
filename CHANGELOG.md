@@ -2,6 +2,12 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.5.1]
+
+### Fixed
+- totalrecall runs on cmod 20.2.0 or later, which lets a busy branched session hand new mail to a copy of itself.
+- A running session takes up a change to its agent's file, such as a new `memory`, without a restart.
+
 ## [0.5.0]
 
 ### Added
