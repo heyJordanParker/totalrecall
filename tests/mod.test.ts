@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { DeviceId, Prompt, sessions } from '../node_modules/@cmodjs/core/mod.js'
+import { DeviceId, Prompt, SessionId, sessions } from '../node_modules/@cmodjs/core/mod.js'
 import { testMod } from '../node_modules/@cmodjs/core/testing.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
 import { totalrecall } from '../src/mod.js'
@@ -197,9 +197,14 @@ test('a branched session that is busy hands new mail to a copy of itself, on the
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await tested.settle()
   const answer = (await tested.raise.beforeMail(MAIL as never)) as { session: string }
-  const started = tested.calls.flatMap(({ call, args }) => (call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:start' ? [(args[0] as { input: unknown }).input] : []))
-  expect(started).toEqual([{ fork: { source: 'test-session' }, title: 'Ship the release notes', agentType: 'architect', metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'test-session' } } }])
-  expect((await sessions.get(answer.session as never)).metadata['totalrecall']).toMatchObject({ copyOf: 'test-session' })
+  const asked = tested.calls.flatMap(({ call, args }) => (call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:start' ? [(args[0] as { input: { agentType?: string } }).input.agentType] : []))
+  expect(asked).toEqual(['architect'])
+  const copy = await sessions.get(SessionId.parse(answer.session))
+  expect({ title: copy.title, forkedFrom: copy.forkedFrom, metadata: copy.metadata }).toEqual({
+    title: 'Ship the release notes',
+    forkedFrom: SessionId.parse('test-session'),
+    metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'test-session' } },
+  })
 })
 
 test('a linear session that is busy takes its mail itself, after its turn', async () => {
