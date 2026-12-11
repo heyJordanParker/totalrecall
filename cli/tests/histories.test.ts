@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { folderOf, Histories } from '../src/histories.ts'
 import { Pool } from '../src/pool.ts'
+import { recall } from '../src/routes.ts'
 
 const root = () => mkdtempSync(join(tmpdir(), 'histories-'))
 const pool = new Pool('http://127.0.0.1:9')
@@ -35,4 +36,15 @@ test('a team’s view names the agent that wrote each message', () => {
   chat.log('user', 'plan the funnel', [], 'architect')
   chat.log('claude', 'triaged', [], 'triage')
   expect(chat.rendered()).toEqual(['0+1|user: [architect] plan the funnel', '1+1|claude: [triage] triaged'])
+})
+
+test('totalrecall/Recall answers zoom, date, and view from the history each call names', () => {
+  const histories = new Histories(root(), pool)
+  histories.get('user/architect').chat.log('user', 'only the architect reads this')
+  const provided = recall(histories)
+  expect(provided.zoom('user/architect', { id: 0, n: 1 })).toEqual([{ type: 'text', text: '0|user: only the architect reads this' }])
+  expect(provided.zoom('everything', { id: 0, n: 1 })).toEqual([{ type: 'text', text: 'There is no message 0. The chat has messages 0 to -1.' }])
+  expect(provided.date('user/architect', 0)).toMatch(/\d{4}/)
+  expect(provided.view('user/architect', 'test-session')).toContain('0+1|user: only the architect reads this')
+  expect(provided.view('everything', 'test-session')).not.toContain('architect')
 })

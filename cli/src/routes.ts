@@ -6,9 +6,10 @@ import { imageBlock } from './history.ts'
 import type { Imported } from './import.ts'
 import type { Block } from './pool.ts'
 import { chatBlocks } from './render.ts'
+import type { Zoom } from '../../src/protocol.ts'
 import { children, render } from './view.ts'
 
-export const zoom = ({ chat, branches }: Pick<History, 'chat' | 'branches'>, input: { id: number | string; n?: number; at?: number }): Block[] => {
+export const zoom = ({ chat, branches }: Pick<History, 'chat' | 'branches'>, input: Zoom): Block[] => {
   const at = Number.isInteger(input.at) && input.at! > 0 ? input.at! : 0
   if (typeof input.id === 'string') {
     const branch = branches.read(input.id)
@@ -41,15 +42,20 @@ export const date = (chat: Chat, id: number): string => {
 const view = (chat: Chat): string =>
   chatBlocks(chat.rendered()).blocks.map((block) => block['text']).join('')
 
-export const tools = (histories: Histories, path: string, input: Record<string, unknown>): Response | undefined => {
-  if (!['/zoom', '/date', '/view', '/imported', '/import'].includes(path)) return undefined
-  const history = histories.get(typeof input['history'] === 'string' ? input['history'] : undefined)
-  const { chat, imports, branches } = history
-  if (path === '/zoom') return Response.json({ content: zoom(history, input as { id: number | string; n?: number; at?: number }) })
-  if (path === '/date') return Response.json({ text: date(chat, Number(input['id'])) })
-  if (path === '/view') return Response.json({ text: view(chat) + branches.own(String(input['session'] ?? '')) })
+export const recall = (histories: Histories) => ({
+  zoom: (history: string, input: Zoom): Block[] => zoom(histories.get(history), input),
+  date: (history: string, id: number): string => date(histories.get(history).chat, id),
+  view: (history: string, session: string): string => {
+    const { chat, branches } = histories.get(history)
+    return view(chat) + branches.own(session)
+  },
+})
+
+export const imports = (histories: Histories, path: string, input: Record<string, unknown>): Response | undefined => {
+  const { imports } = histories.get()
   if (path === '/imported') return Response.json(imports.state())
-  return Response.json({ messages: imports.add(input['sessions'] as Imported[]) })
+  if (path === '/import') return Response.json({ messages: imports.add(input['sessions'] as Imported[]) })
+  return undefined
 }
 
 const speakerOf = (url: URL): Speaker => {

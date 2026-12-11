@@ -1,9 +1,11 @@
 import { mkdirSync } from 'node:fs'
+import { provide } from '@cmodjs/core/mod.js'
+import { connect } from '@cmodjs/core/rpc.js'
 import { AT_ONCE } from './compactor.ts'
 import { Histories } from './histories.ts'
 import { runImport } from './import.ts'
 import { Pool } from './pool.ts'
-import { onFilter, tools } from './routes.ts'
+import { imports, onFilter, recall } from './routes.ts'
 import { PORT, poolAddresses, poolUrl } from './service.ts'
 import plugin from '../../.claude-plugin/plugin.json' with { type: 'json' }
 
@@ -44,7 +46,7 @@ const serve = async (folder: string): Promise<void> => {
       const url = new URL(request.url)
       const input = await bodyOf(request)
       if (input === undefined) return notJson(request)
-      return tools(histories, url.pathname, input) ?? (await onFilter(histories.get(url.searchParams.get('history') ?? undefined), url, input))
+      return imports(histories, url.pathname, input) ?? (await onFilter(histories.get(url.searchParams.get('history') ?? undefined), url, input))
     },
     error,
   })
@@ -56,12 +58,13 @@ const serve = async (folder: string): Promise<void> => {
       async fetch(request) {
         const input = await bodyOf(request)
         if (input === undefined) return notJson(request)
-        const answer = tools(histories, new URL(request.url).pathname, input)
-        return answer ?? new Response('Only zoom, date, view, imported, and import answer here.', { status: 404 })
+        return imports(histories, new URL(request.url).pathname, input) ?? new Response('Only imported and import answer here.', { status: 404 })
       },
       error,
     })
   }
+  await connect()
+  provide('totalrecall/Recall', recall(histories))
   console.log(`127.0.0.1:${PORT}`)
   console.error(`totalrecall serves the chat in ${folder} on port ${PORT}, beside the pool at ${poolUrl()}.`)
 }

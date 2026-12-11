@@ -1,19 +1,19 @@
-import { agents, commands, defineMod, device, http, sessions, settings } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, commands, defineMod, device, providers, sessions } from '../node_modules/@cmodjs/core/mod.js'
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
+import type { Zoom } from './protocol.js'
 import { initialState } from './state.js'
 
 const NAME = 'totalrecall'
 const PORT = 8320
-const LOCAL_POOL = 'http://127.0.0.1:8317'
 const FILTER = `http://127.0.0.1:${PORT}`
 const COMPACT_AT = 0.8
 
-const poolHost = async (): Promise<string> => {
-  const env = (await settings.user.read())['env']
-  const base = typeof env === 'object' && env !== null ? (env as Record<string, unknown>)['ANTHROPIC_BASE_URL'] : undefined
-  return new URL(typeof base === 'string' && base !== '' ? base : LOCAL_POOL).hostname
+const recall = async () => {
+  const [found] = await providers('totalrecall/Recall')
+  if (found === undefined) throw new Error(`${NAME}: no computer serves the chat. Its program serves it on the computer that runs the pool.`)
+  return found
 }
 
 const MEMORIES = ['global', 'user', 'project', 'local'] as const
@@ -40,11 +40,6 @@ export const totalrecall = defineMod({
     mod.use(program({ command: ['totalrecall', 'serve'], isService: true }))
 
     let history = 'everything'
-    const post = async (path: string, input: object): Promise<unknown> => {
-      const response = await http.fetch(`http://${await poolHost()}:${PORT}${path}`, { method: 'POST', body: JSON.stringify({ ...input, history }) })
-      if (response.status !== 200) throw new Error(`${NAME}: the program answered ${response.status}: ${response.text}`)
-      return JSON.parse(response.text)
-    }
 
     const read = new Map<string, Promise<Recall>>()
     const agentRecall = (): Promise<Recall> => {
@@ -94,7 +89,7 @@ export const totalrecall = defineMod({
             required: ['id'],
           },
           isDeferred: false,
-          execute: async (input) => ((await post('/zoom', input)) as { content: unknown[] }).content,
+          execute: async (input) => (await recall()).zoom(history, input as Zoom),
         }),
       )
       mod.use(
@@ -103,7 +98,7 @@ export const totalrecall = defineMod({
           description: 'The date and time of message id.',
           inputSchema: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] },
           isDeferred: false,
-          execute: async (input) => ((await post('/date', input)) as { text: string }).text,
+          execute: async (input) => (await recall()).date(history, Number((input as { id: unknown }).id)),
         }),
       )
       mod.state.memory.hasTools = true
@@ -142,7 +137,7 @@ export const totalrecall = defineMod({
 
     sessions.current.beforeContextEnd(async () => {
       if (!isOn) return undefined
-      const view = await post('/view', { session: sessions.current.id }).then((answer) => (answer as { text: string }).text, () => undefined)
+      const view = await recall().then((found) => found.view(history, String(sessions.current.id))).catch(() => undefined)
       return view === undefined
         ? { refuse: 'Total recall can\'t reach its program, so a compaction now would drop turns the chat hasn\'t logged yet. Try again once it answers.' }
         : { summary: view }
