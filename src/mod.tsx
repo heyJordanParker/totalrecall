@@ -181,12 +181,12 @@ export const totalrecall = defineMod({
 
     sessions.current.beforeSend(async (mail) => {
       const copyOf = own().copyOf
-      if (!isOn || copyOf === undefined || String(mail.session) === copyOf) return undefined
+      if (copyOf === undefined || String(mail.session) === copyOf) return undefined
       return { from: SessionId.parse(copyOf) }
     })
 
     sessions.current.onTurnEnd(async () => {
-      if (isOn && own().copyOf !== undefined) {
+      if (own().copyOf !== undefined) {
         if ((await sessions.get(sessions.current.id)).process?.hasBackgroundWork !== true) await sessions.current.end()
         return
       }

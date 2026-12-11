@@ -360,7 +360,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.7.0";
+var coreVersion = "20.8.0";
 var oldestCmodVersion = "20.6.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -2404,11 +2404,12 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
     relist(next);
   };
   const keyOf = (scope) => scope.session ?? current.id;
+  const tellings = new Set;
   const subscribe = (key) => {
     if (queued.has(key))
       return;
     queued.add(key);
-    Promise.resolve().then(async () => {
+    const telling = Promise.resolve().then(async () => {
       queued.delete(key);
       const heard = (from) => [...from.get(key) ?? []].map(({ event, matcher, options, scope }) => ({ event, matcher: matcher === undefined ? undefined : sentMatcher(matcher), scope, ...options.onFailure === "refuse" ? { onFailure: "refuse" } : {}, ...options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs } }));
       const tracksTasks = [...listening.get(key) ?? [], ...deciding.get(key) ?? []].some(({ scope }) => scope.task !== undefined || scope.isEveryAgent === true);
@@ -2418,6 +2419,12 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
       if (tracksTasks)
         await Promise.resolve(parentsOf(SessionId.parse(key))).catch((error) => report(`tasks:${key}`, "Could not read the tasks it listens under", error));
     });
+    tellings.add(telling);
+    telling.finally(() => tellings.delete(telling));
+  };
+  const subscribed = async () => {
+    while (tellings.size > 0)
+      await Promise.all(tellings);
   };
   const parentsOf = (session) => {
     const known = parents.get(session);
@@ -2965,6 +2972,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
     return currentSession;
   };
   return {
+    subscribed,
     sessions: {
       get current() {
         return currentSession;
@@ -7250,6 +7258,7 @@ async function createMod(definition, runtime) {
   const returned = await failsAs("its setup function threw", () => definition.setup(mod));
   api = apiOf(definition.name, returned);
   await failsAs("its open panes did not load", () => area.restorePanes());
+  await client.subscribed();
   area.started();
   removeUndeclaredServices().catch((error) => report({ id: "program:services", message: "Could not stop a service it no longer runs", error }));
   return { mod, added, imports, raise: client.raise, settingsLoaded, area };
@@ -7906,10 +7915,10 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-shvP8M/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-2TYOWs/release/src/state.ts
 var initialState = { session: { isOn: false }, memory: { hasTools: false } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-shvP8M/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-2TYOWs/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8078,12 +8087,12 @@ var totalrecall = defineMod({
     });
     sessions.current.beforeSend(async (mail) => {
       const copyOf = own().copyOf;
-      if (!isOn || copyOf === undefined || String(mail.session) === copyOf)
+      if (copyOf === undefined || String(mail.session) === copyOf)
         return;
       return { from: SessionId.parse(copyOf) };
     });
     sessions.current.onTurnEnd(async () => {
-      if (isOn && own().copyOf !== undefined) {
+      if (own().copyOf !== undefined) {
         if ((await sessions.get(sessions.current.id)).process?.hasBackgroundWork !== true)
           await sessions.current.end();
         return;
@@ -8122,7 +8131,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-shvP8M/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-2TYOWs/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

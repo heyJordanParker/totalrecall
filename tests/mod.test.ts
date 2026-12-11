@@ -10,7 +10,7 @@ type Agent = { name: string; metadata: Record<string, unknown> }
 
 const DEVBOX = { id: 'devbox-id', name: 'devbox' }
 
-const setup = (options: { onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: { session: { isOn: boolean } }; status?: string; hasBackgroundWork?: boolean } = {}) => {
+const setup = (options: { onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: { session: { isOn: boolean } }; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[] } = {}) => {
   const filters: { method: string; input: object }[] = []
   const asked: { method: string; args: unknown[]; device: string }[] = []
   const device = options.onDevice?.name ?? 'mac-studio'
@@ -25,7 +25,8 @@ const setup = (options: { onDevice?: { id: string; name: string }; isServing?: b
   const tested = testMod(totalrecall, {
     files,
     ...(options.state === undefined ? {} : { state: options.state }),
-    ...(options.status === undefined ? {} : { sessions: [{ id: 'test-session', isRunning: true, process: { pid: 4242, startedAt: '2026-12-11T09:00:00.000Z', status: options.status, hasBackgroundWork: options.hasBackgroundWork ?? false } }] as never }),
+    ...(options.status === undefined ? {} : { sessions: [{ id: 'test-session', isRunning: true, process: { pid: 4242, startedAt: '2026-12-11T09:00:00.000Z', status: options.status, hasBackgroundWork: options.hasBackgroundWork ?? false } }, ...(options.sessions ?? [])] as never }),
+    ...(options.mail === undefined ? {} : { mail: options.mail as never }),
     providers: options.isServing === false ? [] : [{ name: 'totalrecall/Recall', mod: 'totalrecall', program: 'totalrecall', ...(options.onDevice === undefined ? {} : { device: options.onDevice }), methods: recall as never }],
     dependencies: {
       oneclaude: {
@@ -187,8 +188,8 @@ test('a recall session compacts Claude Code’s own copy once it passes 80% of t
 
 const MAIL = { id: 7, session: 'test-session', from: 'jarvis', fromTitle: 'jarvis', type: 'prompt', text: 'Ship the release notes\nThen tell me.', via: [], asUser: false, sentAt: '2026-12-11T10:00:00.000Z' }
 
-const branched = async () => {
-  const set = setup({ status: 'ready', agents: [{ name: 'architect', metadata: { memory: 'user', history: 'branched' } }] })
+const branched = async (given: { sessions?: object[]; mail?: object[] } = {}) => {
+  const set = setup({ ...given, status: 'ready', agents: [{ name: 'architect', metadata: { memory: 'user', history: 'branched' } }] })
   await claudeCodeOf(set.tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await set.tested.settle()
   return set
@@ -211,6 +212,34 @@ test('a branched session hands an agent’s mail to a new child that forks it, o
     forkedFrom: SessionId.parse('test-session'),
     metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'test-session' } },
   })
+})
+
+test('more mail from the same agent reaches the running child working on its first mail', async () => {
+  const { tested } = await branched()
+  const first = (await tested.raise.beforeMail(MAIL as never)) as { session: SessionId }
+  expect(await tested.raise.beforeMail({ ...MAIL, id: 8, text: 'Also bump the version.' } as never)).toEqual(first)
+  expect((await (await sessions.get(first.session)).mail()).map((mail) => [mail.text, mail.via])).toEqual([
+    [MAIL.text, [SessionId.parse('test-session')]],
+    ['Also bump the version.', [SessionId.parse('test-session')]],
+  ])
+})
+
+test('a reply to the mail a running child sent as its branched session reaches that child', async () => {
+  const { tested } = await branched({
+    sessions: [{ id: 'child', parent: 'test-session', isRunning: true }],
+    mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), sender: SessionId.parse('child'), text: 'Which notes?' }],
+  })
+  expect(await tested.raise.beforeMail({ ...MAIL, from: 'reviewer', fromTitle: 'reviewer', replyTo: 3, text: 'The 0.7 notes.' } as never)).toEqual({ session: SessionId.parse('child') })
+})
+
+test('a reply to a child that already ended starts a new child', async () => {
+  const { tested } = await branched({
+    sessions: [{ id: 'child', parent: 'test-session', isRunning: false }],
+    mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), sender: SessionId.parse('child'), text: 'Shipped.' }],
+  })
+  const answer = (await tested.raise.beforeMail({ ...MAIL, replyTo: 3, text: 'Now the changelog.' } as never)) as { session: SessionId }
+  expect(answer.session).not.toBe(SessionId.parse('child'))
+  expect((await sessions.get(answer.session)).parent).toBe(SessionId.parse('test-session'))
 })
 
 test('a child’s report reaches its branched session as a note, which starts no turn', async () => {
@@ -236,6 +265,17 @@ test('a child sends its mail as the session it forked, except to that session it
   await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
   expect(await tested.raise.beforeSend({ session: SessionId.parse('jarvis'), text: 'Shipped.' })).toEqual({ from: SessionId.parse('source') })
   expect(await tested.raise.beforeSend({ session: SessionId.parse('source'), text: 'Shipped.' })).toBeUndefined()
+})
+
+test('a child sends as the session it forked and ends from its first turn, before its filter is in place', async () => {
+  const { tested } = setup({ status: 'ready' })
+  await tested.start()
+  await sessions.current.update({ metadata: { memory: 'user', history: 'branched', copyOf: 'source' } })
+  expect(await tested.raise.beforeSend({ session: SessionId.parse('jarvis'), text: 'Shipped.' })).toEqual({ from: SessionId.parse('source') })
+  await tested.add({ type: Prompt, text: 'Ship the release notes' })
+  await tested.endTurn()
+  await tested.settle()
+  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
 })
 
 test('a session that is no child sends its mail as itself', async () => {
