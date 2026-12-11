@@ -1,4 +1,4 @@
-import { agents, commands, defineMod, device, Note, Prompt, providers, SessionId, sessions, type CurrentSession } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, commands, defineMod, device, Note, Prompt, providers, SessionId, sessions, type Mail } from '../node_modules/@cmodjs/core/mod.js'
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
@@ -23,8 +23,6 @@ type Lines = (typeof LINES)[number]
 type Recall = { readonly memory?: Memory | 'off'; readonly team?: string; readonly history?: Lines; readonly copyOf?: string }
 const FIRST_LINE_CHARACTERS = 80
 const RECENT_MAIL = 200
-
-type Mail = Awaited<ReturnType<CurrentSession['mail']>>[number]
 const HOME = /^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(?=\/|$)/
 
 const recallIn = (value: unknown): Recall => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Recall) : {})
