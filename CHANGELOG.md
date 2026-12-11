@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.5.2]
+
+### Fixed
+- totalrecall runs on cmod 20.3.0 or later, which keeps the copy of a busy branched session marked as a copy, so the copy ends once its turn lands and never logs the copied conversation again.
+
 ## [0.5.1]
 
 ### Fixed

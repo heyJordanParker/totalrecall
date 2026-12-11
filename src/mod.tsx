@@ -26,7 +26,6 @@ const HOME = /^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(?=\/|$)/
 
 const recallIn = (value: unknown): Recall => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Recall) : {})
 
-
 const keptTokens = async (): Promise<number> => {
   const turns = await (await sessions.current.context()).turns()
   const messages = (await Promise.all(turns.map((turn) => turn.messages()))).flat()
