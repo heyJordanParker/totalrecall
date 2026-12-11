@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.2]
+
+### Fixed
+- A branched agent's child answers as the agent and ends after its turn as soon as its mods run, without waiting for its history to be set up.
+
 ## [0.7.1]
 
 ### Changed

@@ -5,14 +5,14 @@
     "": {
       "name": "totalrecall",
       "dependencies": {
-        "@cmodjs/core": "^20.7.0",
+        "@cmodjs/core": "^20.8.0",
       },
     },
   },
   "packages": {
     "@babel/runtime": ["@babel/runtime@7.29.10", "", {}, "sha512-NpugTzbKgGrNe45Ui32cN8vCFFMxVtP/9rtfwv0nP5FRDAjvYBxJcLVpYA9mr1jxP6cnIT7x9LUzuDTbWYYNRA=="],
 
-    "@cmodjs/core": ["@cmodjs/core@20.7.0", "", { "dependencies": { "bun-types": "^1.4.2", "json-schema-to-ts": "^3.1.1" } }, "sha512-w6qYNVf9oRhY8YTi9WqNnNZ8iTN27Qmpsf5hXhi8N68OSo4hfWn+TgCcTaBQhnjY14ShzGZDRWTVVfBDJ0jcaA=="],
+    "@cmodjs/core": ["@cmodjs/core@20.8.0", "", { "dependencies": { "bun-types": "^1.4.2", "json-schema-to-ts": "^3.1.1" } }, "sha512-0b0CfRzuyqj3iDU06deAvkIPHF6IrB/AKyaj9cwxok6D1E3w645oW94SHMSmuNx3CkIKWypfCAzqTFWaWybzQw=="],
 
     "@types/node": ["@types/node@26.6.5", "", { "dependencies": { "undici-types": "~8.9.0" } }, "sha512-uMzsv9stDdofIZBx4UGh4Z9ZgXnGC9seRDscilBcTHAeOFk67MZg/k9bWVfO+bk4qZmG+l52hRnLwUiH2LnJTg=="],
 
