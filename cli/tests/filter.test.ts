@@ -278,6 +278,39 @@ test('words the person sends while Claude works log as theirs, without Claude Co
   ])
 })
 
+const mail = (from: string, title: string, body: string) => ({
+  type: 'text',
+  text: `<system-reminder>\nNote from the cmod plugin, not from the user:\n<cmod-message from="${from}" title="${title}" reply="cmod sessions send ${from.slice(0, 8)} --reply-to 16558">\n${body}\n</cmod-message>\n</system-reminder>`,
+})
+
+test('a message another session mails starts a turn and logs as that session’s words, without Claude Code’s wrapper', async () => {
+  const { filter, chat } = setup()
+  const surfaced = {
+    type: 'text',
+    text: 'The cmod plugin sent a message:\nMessage 16558 from Release &quot;notes&quot; (c302147e)\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns. It starts this turn in the user\'s place. Address the message above.',
+  }
+  const answered = { role: 'assistant', content: [{ type: 'text', text: 'hi' }] }
+  const mailed = { role: 'user', content: [mail('c302147e-7487-459b-93f0-e87b9ee3a33b', 'Release &quot;notes&quot;', 'Ship the notes.'), surfaced] }
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING, answered, mailed]) })
+  expect([0, 1, 2].map((id) => chat.message(id))).toMatchObject([
+    { kind: 'user', text: 'say hi' },
+    { kind: 'claude', text: 'hi' },
+    { kind: 'work', text: '[Release "notes"] Ship the notes.' },
+  ])
+  expect(chat.total).toBe(3)
+})
+
+test('a message another session mails while Claude works logs after the tool result it came with', async () => {
+  const { filter, chat } = setup()
+  const call = { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }] }
+  const result = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a.txt' }, mail('a359c8d2-0d9d-435e-8915-3e38c1a0af98', 'jarvis', 'Also bump the version.')] }
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING, call, result]) })
+  expect([2, 3].map((id) => chat.message(id))).toMatchObject([
+    { kind: 'echo', text: 'a.txt' },
+    { kind: 'work', text: '[jarvis] Also bump the version.' },
+  ])
+})
+
 const NOTIFICATION_PREAMBLE =
   '<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT]\nThis is an automated background-task event, NOT a message from the user.\nDo NOT interpret this as user acknowledgement, confirmation, or response to any pending question.\n\n'
 

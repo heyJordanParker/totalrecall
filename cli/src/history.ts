@@ -42,9 +42,30 @@ const isNotice = (block: Block): boolean => block.type === 'text' && NOTICE.test
 
 const NOTIFICATION = /^\s*<task-notification>/
 
+const MAIL = /<cmod-message\b([^>]*)>\n?([\s\S]*?)\n?<\/cmod-message>/g
+const PLUGIN_PROMPT = /^\s*The [\w-]+ plugin sent a message:\n[\s\S]*\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns\b[^\n]*$/
+
+const attribute = (attributes: string, name: string): string | undefined =>
+  new RegExp(`\\b${name}="([^"]*)"`).exec(attributes)?.[1]?.replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&')
+
+const contextTexts = (blocks: readonly Block[]): string[] =>
+  blocks.flatMap((block) => {
+    if (block.type === 'tool_result' && Array.isArray(block['content'])) return contextTexts(block['content'] as Block[])
+    return isContext(block) ? [textOf(block)] : []
+  })
+
+const mailOf = (blocks: readonly Block[]): Item[] =>
+  contextTexts(blocks).flatMap((text) =>
+    [...text.matchAll(MAIL)].map(([whole, attributes, body]) => {
+      const name = attribute(attributes!, 'title') ?? attribute(attributes!, 'from') ?? 'a session'
+      return { key: `mail:${hash(whole)}`, kind: 'work' as const, text: `[${name}] ${body}`, images: [] }
+    }),
+  )
+
 const isWords = (block: Block): boolean =>
   block.type === 'text' &&
   !isContext(block) &&
+  !PLUGIN_PROMPT.test(textOf(block)) &&
   !isCompactionText(block) &&
   !isNotice(block) &&
   !NOTIFICATION.test(textOf(block)) &&
@@ -154,10 +175,11 @@ export const itemsOf = (message: ApiMessage, device: string, callOf: (id: string
     }
     return items
   }
-  if (message.role === 'system') return blocks.filter(isNotice).map((block) => noticeOf(block, agents))
+  if (message.role === 'system') return [...blocks.filter(isNotice).map((block) => noticeOf(block, agents)), ...mailOf(blocks)]
   if (message.role !== 'user') return items
   for (const block of blocks) if (block.type === 'tool_result') items.push(resultOf(block, callOf(String(block['tool_use_id'])), agents))
   for (const block of blocks) if (isNotice(block)) items.push(noticeOf(block, agents))
+  items.push(...mailOf(blocks))
   const images = imagesOf(blocks)
   const command = typedCommand(blocks)
   const words = command === undefined ? wordsOf(blocks).map((block) => wordsIn(textOf(block))) : [command]
@@ -175,7 +197,7 @@ export const turnStart = (messages: readonly ApiMessage[]): number => {
     if (blocks.some(isNotice) && endsTurn(messages, index)) return index
     if (message.role !== 'user') continue
     if (blocks.some((block) => block.type === 'tool_result')) continue
-    if (wordsOf(blocks).length > 0 || blocks.some((block) => block.type === 'image')) return index
+    if (wordsOf(blocks).length > 0 || blocks.some((block) => block.type === 'image') || blocks.some((block) => block.type === 'text' && PLUGIN_PROMPT.test(textOf(block)))) return index
   }
   return 0
 }

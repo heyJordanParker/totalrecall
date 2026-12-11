@@ -1,4 +1,4 @@
-import { agents, commands, defineMod, device, providers, sessions } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, commands, defineMod, device, Note, Prompt, providers, SessionId, sessions, type CurrentSession } from '../node_modules/@cmodjs/core/mod.js'
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
@@ -22,6 +22,9 @@ const LINES = ['linear', 'branched'] as const
 type Lines = (typeof LINES)[number]
 type Recall = { readonly memory?: Memory | 'off'; readonly team?: string; readonly history?: Lines; readonly copyOf?: string }
 const FIRST_LINE_CHARACTERS = 80
+const RECENT_MAIL = 200
+
+type Mail = Awaited<ReturnType<CurrentSession['mail']>>[number]
 const HOME = /^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(?=\/|$)/
 
 const recallIn = (value: unknown): Recall => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Recall) : {})
@@ -143,21 +146,50 @@ export const totalrecall = defineMod({
         : { summary: view }
     })
 
+    const isMine = async (session: SessionId | null | undefined): Promise<boolean> => {
+      if (typeof session !== 'string' || session === sessions.current.id) return false
+      const found = await sessions.get(session).catch(() => undefined)
+      return found?.parent === sessions.current.id && found.isRunning
+    }
+
+    const childFor = async (mail: Mail): Promise<SessionId | undefined> => {
+      const answered = typeof mail.replyTo !== 'number' ? [] : await sessions.current.mail({ id: mail.replyTo })
+      const exchanged = typeof mail.from !== 'string' ? [] : (await sessions.current.mail({ last: RECENT_MAIL })).filter((earlier) => earlier.id !== mail.id).reverse()
+      const candidates = [
+        ...answered.map((earlier) => earlier.sender),
+        ...exchanged.map((earlier) => (earlier.from === mail.from ? earlier.session : earlier.session === mail.from ? earlier.sender : undefined)),
+      ]
+      for (const child of new Set(candidates.filter((candidate): candidate is SessionId => typeof candidate === 'string'))) if (await isMine(child)) return child
+      return undefined
+    }
+
     sessions.current.beforeMail(async (mail) => {
-      if (!isOn || !isBranched || own().copyOf !== undefined || sessions.current.process?.status !== 'running') return undefined
-      const { memory, team } = await memoryOf()
-      const copy = await sessions.start({
+      if (own().copyOf !== undefined || mail.asUser) return undefined
+      const chosen = await memoryOf()
+      if (chosen.memory === undefined || !chosen.isBranched) return undefined
+      if (typeof mail.task === 'string') return mail.type === Prompt ? { type: Note } : undefined
+      if (await isMine(mail.from)) return undefined
+      const child = await childFor(mail)
+      if (child !== undefined) return { session: child }
+      const started = await sessions.start({
+        parent: sessions.current.id,
         fork: { source: sessions.current.id },
         title: (mail.text.split('\n').find((line) => line.trim() !== '') ?? sessions.current.title).trim().slice(0, FIRST_LINE_CHARACTERS),
         ...(sessions.current.agentType === undefined ? {} : { agentType: sessions.current.agentType }),
-        metadata: { ...own(), ...(memory === undefined ? {} : { memory }), ...(team === undefined ? {} : { team }), history: 'branched', copyOf: String(sessions.current.id) },
+        metadata: { ...own(), memory: chosen.memory, ...(chosen.team === undefined ? {} : { team: chosen.team }), history: 'branched', copyOf: String(sessions.current.id) },
       })
-      return { session: copy.id }
+      return { session: started.id }
+    })
+
+    sessions.current.beforeSend(async (mail) => {
+      const copyOf = own().copyOf
+      if (!isOn || copyOf === undefined || String(mail.session) === copyOf) return undefined
+      return { from: SessionId.parse(copyOf) }
     })
 
     sessions.current.onTurnEnd(async () => {
       if (isOn && own().copyOf !== undefined) {
-        await sessions.current.end()
+        if ((await sessions.get(sessions.current.id)).process?.hasBackgroundWork !== true) await sessions.current.end()
         return
       }
       if (!isOn) return

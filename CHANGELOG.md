@@ -2,6 +2,15 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.0]
+
+### Changed
+- A branched agent is one address to every other agent. Each new agent's mail starts a background child that forks the agent, so its terminal stays free, and a reply reaches the child still working on that thread. A child answers as the agent, logs its turn into the agent's history, and ends once its turn lands with no background work left.
+- A child's report reaches its agent as a note, which starts no turn.
+
+### Fixed
+- A message another session mails is logged as that session's words, where the chat logged only Claude Code's "The cmod plugin sent a message" line and lost what was asked.
+
 ## [0.6.0]
 
 ### Changed
