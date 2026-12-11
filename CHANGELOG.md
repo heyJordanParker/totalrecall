@@ -2,7 +2,7 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
-## [Unreleased]
+## [0.5.0]
 
 ### Added
 - Each agent can keep its own recall. An agent file sets it in its frontmatter, as `metadata:` then `totalrecall:` then `memory: project`. `global` is the one chat every session shared until now. `user` is one history per agent, `project` one per agent and project on every computer, and `local` one per agent and folder on one computer. Each agent keeps its own instructions, its agent file's body.
