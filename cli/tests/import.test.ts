@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
-import { hostname, tmpdir } from 'node:os'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 import { Chat } from '../src/chat.ts'
-import { Imports, picked, sources, summaries } from '../src/import.ts'
+import { Imports, picked, sources, summaries, type Cmod, type Listed, type Message } from '../src/import.ts'
 import { Sessions } from '../src/sessions.ts'
 
 const folders: string[] = []
@@ -19,61 +19,134 @@ const temporary = (): string => {
 }
 
 const jsonl = (records: unknown[]): string => records.map((record) => JSON.stringify(record)).join('\n') + '\n'
-const host = hostname()
 const ALL = { since: '', tools: true }
 const SAYS = { since: '', tools: false }
+const device = { id: 'd1', name: 'mac' }
 
-const claudeSession = (home: string): string => {
-  const folder = join(home, '.claude', 'projects', '-work')
-  mkdirSync(join(folder, 'subagents'), { recursive: true })
-  const at = (second: number) => `2026-06-01T10:00:0${second}.000Z`
-  writeFileSync(
-    join(folder, 's1.jsonl'),
-    jsonl([
-      { type: 'user', isMeta: true, cwd: '/work', timestamp: at(0), message: { role: 'user', content: '<system-reminder>CLAUDE.md</system-reminder>' } },
-      { type: 'user', cwd: '/work', timestamp: at(1), message: { role: 'user', content: [{ type: 'text', text: 'fix the build' }] } },
-      { type: 'assistant', cwd: '/work', timestamp: at(2), message: { role: 'assistant', content: [{ type: 'thinking', thinking: 'hm' }, { type: 'text', text: 'Running make.' }] } },
-      { type: 'assistant', cwd: '/work', timestamp: at(3), message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'make' } }] } },
-      { type: 'user', cwd: '/work', timestamp: at(4), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } },
-      { type: 'assistant', isSidechain: true, cwd: '/work', timestamp: at(5), message: { role: 'assistant', content: [{ type: 'text', text: 'a sidechain' }] } },
-      'not json {',
-    ]),
-  )
-  writeFileSync(join(folder, 'subagents', 'agent.jsonl'), jsonl([{ type: 'user', cwd: '/work', message: { role: 'user', content: 'agent' } }]))
-  return home
-}
+const cmodOf = (sessions: Listed[], messages: Record<string, Message[]>): Cmod => ({
+  device: () => device,
+  sessions: () => sessions,
+  messages: (session) => messages[session] ?? [],
+})
 
-test('a Claude Code session imports the person’s words, Claude’s as ai, and its tool calls with their device, behind a note', () => {
-  const home = claudeSession(temporary())
-  const found = sources([], home, {})
+const none = cmodOf([], {})
+
+const at = (second: number): string => `2026-06-01T10:00:0${second}.000Z`
+
+const claudeSession = cmodOf(
+  [
+    { id: 's1', project: '/work', lastAt: at(5), device },
+    { id: 'elsewhere', project: '/work', lastAt: at(5), device: { id: 'd2', name: 'server' } },
+  ],
+  {
+    s1: [
+      { type: 'instructionFile', at: at(0), text: 'CLAUDE.md' },
+      { type: 'note', at: at(0), text: 'a mod note' },
+      { type: 'prompt', at: at(1), text: 'fix the build' },
+      { type: 'reply', at: at(2), text: 'Running make.' },
+      { type: 'toolCall', at: at(3), callId: 't1', name: 'Bash', input: { command: 'make' }, cwd: '/work/app' },
+      { type: 'toolResult', at: at(4), callId: 't1', name: 'Bash', input: { command: 'make' }, output: 'ok' },
+      { type: 'reply', at: at(5), task: 'a1', text: 'a subagent' },
+    ],
+  },
+)
+
+test('a Claude Code session on this computer imports the person’s words, Claude’s as ai, and its tool calls with their device, behind a note', () => {
+  const found = sources([], claudeSession, '/nowhere', {})
   expect(found.map((source) => source.key)).toEqual(['claude-code:s1'])
   expect(picked(found[0]!, ALL, undefined)).toEqual([
-    { kind: 'note', text: `Claude Code session in /work on ${host}, from ${new Date('2026-06-01T10:00:01.000Z').toLocaleString('sv-SE').slice(0, 16)} (imported)`, date: '2026-06-01T10:00:01.000Z' },
-    { kind: 'user', text: 'fix the build', date: '2026-06-01T10:00:01.000Z' },
-    { kind: 'claude', text: 'Running make.', date: '2026-06-01T10:00:02.000Z' },
-    { kind: 'tool', text: `Bash {"command":"make","device":"${host}:/work"}`, date: '2026-06-01T10:00:03.000Z' },
-    { kind: 'echo', text: 'ok', date: '2026-06-01T10:00:04.000Z' },
+    { kind: 'note', text: `Claude Code session in /work on mac, from ${new Date(at(1)).toLocaleString('sv-SE').slice(0, 16)} (imported)`, date: at(1) },
+    { kind: 'user', text: 'fix the build', date: at(1) },
+    { kind: 'claude', text: 'Running make.', date: at(2) },
+    { kind: 'tool', text: 'Bash {"command":"make","device":"mac:/work/app"}', date: at(3) },
+    { kind: 'echo', text: 'ok', date: at(4) },
   ])
   expect(picked(found[0]!, SAYS, undefined).map((entry) => entry.kind)).toEqual(['note', 'user', 'claude'])
-  expect(picked(found[0]!, SAYS, '2026-06-01T10:00:01.000Z').map((entry) => entry.kind)).toEqual(['note', 'claude'])
+  expect(picked(found[0]!, SAYS, at(1)).map((entry) => entry.kind)).toEqual(['note', 'claude'])
   expect(picked(found[0]!, { since: '2026-07-01', tools: false }, undefined)).toEqual([])
 })
 
+test('a Claude Code session with nothing past its last import is never read again', () => {
+  let reads = 0
+  const counting: Cmod = { ...claudeSession, messages: (session) => ((reads += 1), claudeSession.messages(session)) }
+  const [source] = sources([], counting, '/nowhere', {})
+  expect(picked(source!, ALL, at(5))).toEqual([])
+  expect(picked(source!, { since: '2026-07-01', tools: true }, undefined)).toEqual([])
+  expect(reads).toBe(0)
+})
+
 test('an imported subagent’s report is its work, with no pointer to a chat the import never brought', () => {
-  const home = temporary()
-  const folder = join(home, '.claude', 'projects', '-work')
-  mkdirSync(folder, { recursive: true })
-  const at = '2026-06-03T10:00:00.000Z'
-  writeFileSync(
-    join(folder, 's2.jsonl'),
-    jsonl([
-      { type: 'user', cwd: '/work', timestamp: at, message: { role: 'user', content: 'check the ads' } },
-      { type: 'assistant', cwd: '/work', timestamp: at, message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Agent', input: { description: 'Check the ads' } }] } },
-      { type: 'user', cwd: '/work', timestamp: at, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'All ads are live.\nagentId: a1b2c3' }] } },
-    ]),
+  const when = '2026-06-03T10:00:00.000Z'
+  const [source] = sources(
+    [],
+    cmodOf([{ id: 's2', project: '/work', lastAt: when, device }], {
+      s2: [
+        { type: 'prompt', at: when, text: 'check the ads' },
+        { type: 'toolCall', at: when, callId: 't1', name: 'Agent', input: { description: 'Check the ads' } },
+        { type: 'toolResult', at: when, callId: 't1', name: 'Agent', input: { description: 'Check the ads' }, output: 'All ads are live.\nagentId: a1b2c3' },
+      ],
+    }),
+    '/nowhere',
+    {},
   )
-  const [source] = sources([], home, {})
-  expect(picked(source!, SAYS, undefined).at(-1)).toEqual({ kind: 'work', text: '[Check the ads] All ads are live.\nagentId: a1b2c3', date: at })
+  expect(picked(source!, SAYS, undefined).at(-1)).toEqual({ kind: 'work', text: '[Check the ads] All ads are live.\nagentId: a1b2c3', date: when })
+})
+
+test('a background subagent’s later report is named by its Agent call', () => {
+  const when = '2026-06-03T10:00:00.000Z'
+  const [source] = sources(
+    [],
+    cmodOf([{ id: 's3', project: '/work', lastAt: when, device }], {
+      s3: [
+        { type: 'prompt', at: when, text: 'check the ads' },
+        { type: 'toolCall', at: when, callId: 't1', name: 'Agent', input: { description: 'Check the ads' } },
+        { type: 'toolResult', at: when, callId: 't1', name: 'Agent', input: { description: 'Check the ads' }, output: 'Async agent launched successfully.\nagentId: a1b2c3' },
+        { type: 'note', at: when, from: { type: 'task', id: 'a1b2c3' }, text: 'Agent "Check the ads" completed', result: 'All ads are live.' },
+        { type: 'note', at: when, from: { type: 'task', id: 'b9' }, text: 'Background command "make" completed (exit code 0)' },
+      ],
+    }),
+    '/nowhere',
+    {},
+  )
+  expect(picked(source!, ALL, undefined).slice(-2)).toEqual([
+    { kind: 'work', text: '[Check the ads] All ads are live.', date: when },
+    { kind: 'echo', text: 'Background command "make" completed (exit code 0)', date: when },
+  ])
+})
+
+test('a tool result keeps the tools a search loaded and the images Claude read', () => {
+  const when = '2026-06-03T10:00:00.000Z'
+  const [source] = sources(
+    [],
+    cmodOf([{ id: 's4', project: '/work', lastAt: when, device }], {
+      s4: [
+        { type: 'prompt', at: when, text: 'look' },
+        { type: 'toolResult', at: when, callId: 't1', name: 'ToolSearch', output: '', loadedTools: ['mcp__dent__schema'] },
+        { type: 'toolResult', at: when, callId: 't2', name: 'Read', output: '', images: [{ mediaType: 'image/png', data: 'iVBORw0' }] },
+      ],
+    }),
+    '/nowhere',
+    {},
+  )
+  expect(picked(source!, ALL, undefined).slice(-2).map((entry) => entry.text)).toEqual(['[loaded mcp__dent__schema]', '[image]\n[image]'])
+})
+
+test('a Skill the person typed imports as their words, and a command Claude Code ran itself is left out', () => {
+  const when = '2026-06-03T10:00:00.000Z'
+  const [source] = sources(
+    [],
+    cmodOf([{ id: 's5', project: '/work', lastAt: when, device }], {
+      s5: [
+        { type: 'command', at: when, name: '/reload-plugins', args: '' },
+        { type: 'command', at: when, name: '/prompt-audit', args: 'agents/ponytail.md' },
+        { type: 'skill', at: when, name: 'prompt-audit', text: 'Base directory for this skill' },
+        { type: 'reply', at: when, text: 'Audited.' },
+      ],
+    }),
+    '/nowhere',
+    {},
+  )
+  expect(picked(source!, SAYS, undefined).slice(1).map((entry) => entry.text)).toEqual(['/prompt-audit agents/ponytail.md', 'Audited.'])
 })
 
 test('a Codex session imports its messages and calls, and an agent’s own rollout imports nothing', () => {
@@ -92,15 +165,15 @@ test('a Codex session imports its messages and calls, and an agent’s own rollo
     ]),
   )
   writeFileSync(join(folder, 'rollout-2.jsonl'), jsonl([{ type: 'session_meta', timestamp: at, payload: { cwd: '/app', source: { subagent: 'review' } } }, { type: 'response_item', timestamp: at, payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: 'review' }] } }]))
-  const found = sources([], home, {})
+  const found = sources([], none, home, {})
   const [main, agent] = [found.find((source) => source.key === 'codex:rollout-1')!, found.find((source) => source.key === 'codex:rollout-2')!]
   expect(picked(main, ALL, undefined).slice(1)).toEqual([
     { kind: 'user', text: 'add a test', date: at },
-    { kind: 'tool', text: `shell {"command":["ls"],"device":"${host}:/app"}`, date: at },
+    { kind: 'tool', text: 'shell {"command":["ls"],"device":"mac:/app"}', date: at },
     { kind: 'echo', text: 'a.ts', date: at },
     { kind: 'claude', text: 'Added it.', date: at },
   ])
-  expect(picked(main, ALL, undefined)[0]!.text).toStartWith(`Codex session in /app on ${host}, from `)
+  expect(picked(main, ALL, undefined)[0]!.text).toStartWith('Codex session in /app on mac, from ')
   expect(picked(agent, ALL, undefined)).toEqual([])
 })
 
@@ -146,7 +219,7 @@ test('a ChatGPT export in its zip imports the thread shown, never a hidden messa
   }
   const path = join(folder, 'export.zip')
   writeFileSync(path, zip('conversations.json', JSON.stringify([chat])))
-  const [source] = sources([path], join(folder, 'nowhere'), {})
+  const [source] = sources([path], none, join(folder, 'nowhere'), {})
   expect(source!.key).toBe('chatgpt:c1')
   expect(picked(source!, SAYS, undefined).map((entry) => [entry.kind, entry.text])).toEqual([
     ['note', expect.stringMatching(/^ChatGPT chat "Trip", from /)],

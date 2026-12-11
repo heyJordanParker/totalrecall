@@ -14,8 +14,9 @@ export type Message = {
   readonly date: string
   readonly images?: readonly Image[]
   readonly imported?: true
+  readonly agent?: string
 }
-export type Entry = { readonly kind: Kind; readonly text: string; readonly date?: string; readonly images?: readonly Image[] }
+export type Entry = { readonly kind: Kind; readonly text: string; readonly date?: string; readonly images?: readonly Image[]; readonly agent?: string }
 
 export const LINE_BYTES = 512
 const IMPORTED = 1
@@ -25,7 +26,9 @@ const NAMES = 'names.json'
 export const shownKind = ({ kind, imported }: { readonly kind: Kind; readonly imported?: boolean }): string =>
   imported === true && (kind === 'claude' || kind === 'tool') ? 'ai' : kind
 
-export const shown = (message: { readonly kind: Kind; readonly text: string; readonly imported?: boolean }): string => `${shownKind(message)}: ${message.text}`
+export const spoken = ({ text, agent }: { readonly text: string; readonly agent?: string }): string => (agent === undefined ? text : `[${agent}] ${text}`)
+
+export const shown = (message: { readonly kind: Kind; readonly text: string; readonly imported?: boolean; readonly agent?: string }): string => `${shownKind(message)}: ${spoken(message)}`
 
 type Node = { readonly l: number; readonly i: number; readonly text: string; readonly size: number }
 type SavedView = { lines: [number, number][]; isMerging: boolean }
@@ -158,8 +161,12 @@ export class Chat implements Lines {
     return `${flat(this.text(a)!)}\n${flat(this.text(b)!)}`
   }
 
-  log(kind: Kind, text: string, images: readonly Image[] = [], now = new Date()): number[] {
-    return this.append([{ kind, text, images }], false, now)
+  log(kind: Kind, text: string, images: readonly Image[] = [], agent?: string, now = new Date()): number[] {
+    return this.append([{ kind, text, images, ...(agent === undefined ? {} : { agent }) }], false, now)
+  }
+
+  logBlock(entries: readonly Entry[], now = new Date()): number[] {
+    return this.append(entries, false, now)
   }
 
   logImported(entries: readonly Entry[], now = new Date()): number[] {
@@ -179,6 +186,7 @@ export class Chat implements Lines {
           date: entry.date ?? now.toISOString(),
           ...(images.length > 0 ? { images } : {}),
           ...(isImported ? { imported: true as const } : {}),
+          ...(entry.agent === undefined ? {} : { agent: entry.agent }),
         })
       })
     }

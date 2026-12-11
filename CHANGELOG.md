@@ -4,8 +4,16 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 
 ## [Unreleased]
 
+### Added
+- Each agent can keep its own recall. An agent file sets it in its frontmatter, as `metadata:` then `totalrecall:` then `memory: project`. `global` is the one chat every session shared until now. `user` is one history per agent, `project` one per agent and project on every computer, and `local` one per agent and folder on one computer. Each agent keeps its own instructions, its agent file's body.
+- `team: <name>` in the same place lets several agents share one history inside that scope, such as an architect and an orchestrator. Each message in it names the agent that wrote it.
+- `history: branched` lets an agent take a new message while it works. cmod hands the message to a copy of the busy session, which answers it at once and ends once its turn lands. Each turn of a branched session lands in the history as one block when it ends, in the order they finish. Every other turn lists the turns still open, and `zoom("<its first line>")` reads one.
+- `/totalrecall global|user|project|local|off` and `/totalrecall linear|branched` set the session's own value, over its agent's.
+
 ### Changed
-- totalrecall runs on cmod 18.1.0 or later, and bundles the newest cmod library, 19.0.4. A recall turn that mail from another session starts now compacts the session at 80%, as a typed prompt's turn does.
+- The `agents` option is gone: an agent file's `memory` replaces it. A session that had recall on keeps it, on the `global` history.
+- The import reads Claude Code sessions through cmod. A message another session sent imports as the person's words, as live turns log it, and a background subagent's report is named by its Agent call.
+- totalrecall runs on cmod 20.1.0 or later, and bundles cmod's 20.1.0 library. A recall turn that mail from another session starts now compacts the session at 80%, as a typed prompt's turn does.
 
 ## [0.4.2]
 

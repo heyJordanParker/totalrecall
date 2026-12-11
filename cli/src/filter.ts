@@ -1,3 +1,4 @@
+import type { Branches } from './branches.ts'
 import type { Chat } from './chat.ts'
 import type { Compactor } from './compactor.ts'
 import { blocksOf, isCompaction, isContext, itemsOf, turnStart, type ApiMessage, type Item } from './history.ts'
@@ -14,6 +15,7 @@ const STATE_BLOCKS = new Set(['tool_addition', 'tool_removal'])
 
 export type FilteredRequest = { id: string; path: string; headers: Record<string, string>; body: unknown }
 export type FilteredResponse = { id: string; body: unknown; endOfStream: boolean }
+export type Speaker = { readonly agent?: string; readonly isBranched?: boolean; readonly copyOf?: string }
 export type RequestAnswer = { headers?: Record<string, string | null>; body?: unknown }
 export type ResponseAnswer = { body?: unknown; clearBody?: true }
 
@@ -91,6 +93,8 @@ export class Filter {
   private readonly turnViews = new Map<string, string[]>()
   private readonly joining = new Map<string, Span>()
   private readonly passing = new Set<string>()
+  private readonly speakers = new Map<string, Speaker>()
+  private readonly turnBranches = new Map<string, string>()
 
   constructor(
     private readonly chat: Chat,
@@ -98,15 +102,18 @@ export class Filter {
     private readonly sessions: Sessions,
     private readonly wasImported: (session: string) => boolean = () => false,
     private readonly waitMs = 100_000,
+    private readonly branches?: Branches,
   ) {}
 
-  async request(device: string, { id, path, headers, body }: FilteredRequest): Promise<RequestAnswer> {
+  async request(device: string, { id, path, headers, body }: FilteredRequest, speaker: Speaker = {}): Promise<RequestAnswer> {
     const session = headers['x-claude-code-session-id']
     const request = body as Body
     if (session === undefined || !Array.isArray(request.messages) || request.messages.length === 0) return {}
     const agent = headers['x-claude-code-agent-id']
     const history = agent === undefined || agent === 'main' ? session : `${session}/${agent}`
     const isMain = history === session
+    this.speakers.set(session, speaker)
+    if (speaker.copyOf !== undefined && this.sessions.keys(session).length === 0) this.sessions.keep(session, this.sessions.keys(speaker.copyOf), 0)
     if (path === MESSAGES && isCompaction(request.messages)) {
       const items = this.itemsIn(device, request.messages).flat()
       this.logFrom(history, isMain, items, this.matched(history, items))
@@ -114,12 +121,12 @@ export class Filter {
     }
     if (!Array.isArray(request.tools) || request.tools.length === 0) return {}
     if (path === COUNT_TOKENS) {
-      return this.passing.has(history) ? {} : { body: this.rewrite(request, this.turnViews.get(history) ?? this.chat.rendered(), isMain, device) }
+      return this.passing.has(history) ? {} : { body: this.rewrite(request, this.turnViews.get(history) ?? this.chat.rendered(), isMain, device, this.turnBranches.get(history) ?? '') }
     }
     if (path !== MESSAGES) return {}
     const view = await this.ingest(history, isMain, device, request.messages)
     this.pending.set(id, { history, isMain, device, reply: new Accumulator() })
-    return view === undefined ? {} : { body: this.rewrite(request, view, isMain, device) }
+    return view === undefined ? {} : { body: this.rewrite(request, view, isMain, device, this.turnBranches.get(history) ?? '') }
   }
 
   response({ id, body, endOfStream }: FilteredResponse): ResponseAnswer {
@@ -150,7 +157,9 @@ export class Filter {
   }
 
   private log(history: string, isMain: boolean, item: Item): void {
-    if (isMain) this.chat.log(item.kind, item.text, item.images)
+    const { agent, isBranched } = this.speakers.get(history.split('/')[0]!) ?? {}
+    if (isMain && isBranched === true && this.branches !== undefined) this.branches.add(history, { kind: item.kind, text: item.text, images: item.images, ...(agent === undefined ? {} : { agent }) })
+    else if (isMain) this.chat.log(item.kind, item.text, item.images, agent)
     else this.chat.logAgent(history.split('/')[1]!, item.kind, item.text, item.images)
   }
 
@@ -181,6 +190,7 @@ export class Filter {
     if (items.length === 0) return
     for (const item of items) this.log(pending.history, pending.isMain, item)
     this.sessions.keep(pending.history, items.map((item) => item.key), this.sessions.keys(pending.history).length)
+    if (pending.isMain && !pending.reply.content.some((block) => block.type === 'tool_use')) this.branches?.land(pending.history)
   }
 
   private async ingest(history: string, isMain: boolean, device: string, messages: ApiMessage[]): Promise<string[] | undefined> {
@@ -219,14 +229,16 @@ export class Filter {
     }
     this.joining.delete(history)
     this.passing.delete(history)
+    this.branches?.land(history)
     await Promise.race([this.compactor.whenSummarized(this.chat.total), Bun.sleep(this.waitMs)])
     const view = this.chat.rendered()
     this.turnViews.set(history, view)
+    this.turnBranches.set(history, this.branches?.shown(history) ?? '')
     this.logFrom(history, isMain, all, turnFrom)
     return view
   }
 
-  private rewrite(request: Body, viewLines: string[], isMain: boolean, device: string): Body {
+  private rewrite(request: Body, viewLines: string[], isMain: boolean, device: string, branches: string): Body {
     const messages = request.messages!
     const view = chatBlocks(viewLines)
     const start = isMain ? turnStart(messages) : 0
@@ -245,7 +257,7 @@ export class Filter {
     const rest = messages.slice(start === 0 && opensWithSystem ? 2 : start + 1)
     const places: Place[] = instructions.length === 0 ? [] : [{ message: 0, block: instructions.length - 1 }]
     if (view.marked >= 0) places.push({ message: 0, block: instructions.length + view.marked })
-    const here = { type: 'text', text: `device: ${device}` }
+    const here = { type: 'text', text: `device: ${device}${branches}` }
     const out: { role: string; content: Block[] }[] = [{ role: 'user', content: [...instructions, ...view.blocks, here, ...turn] }]
     for (const message of joined(rest)) {
       const previous = out.at(-1)!

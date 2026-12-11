@@ -1,14 +1,35 @@
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync, renameSync } from 'node:fs'
-import { homedir, hostname } from 'node:os'
+import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { inflateRawSync } from 'node:zlib'
 import { LINE_BYTES, type Chat, type Entry, type Kind } from './chat.ts'
 import { pages } from './clip.ts'
-import { itemsOf, type AgentNames, type ApiMessage } from './history.ts'
+import { imageBlock, itemsOf, type AgentNames, type ApiMessage } from './history.ts'
 import type { Block } from './pool.ts'
 import type { Sessions } from './sessions.ts'
 
-export type Source = { readonly key: string; readonly app: string; readonly where: string; readonly read: () => Entry[] }
+export type Source = { readonly key: string; readonly app: string; readonly where: string; readonly lastAt?: string; readonly read: () => Entry[] }
+export type Device = { readonly id: string; readonly name: string }
+export type Listed = { readonly id: string; readonly project: string; readonly lastAt: string; readonly device: Device }
+type Picture = { readonly mediaType?: string; readonly data?: string }
+export type Message = {
+  readonly type: string
+  readonly at: string
+  readonly task?: string
+  readonly text?: string
+  readonly images?: readonly Picture[]
+  readonly from?: { readonly type: string; readonly id?: string }
+  readonly callId?: string
+  readonly name?: string
+  readonly args?: string
+  readonly input?: unknown
+  readonly output?: unknown
+  readonly loadedTools?: readonly string[]
+  readonly isError?: boolean
+  readonly result?: string
+  readonly cwd?: string
+}
+export type Cmod = { readonly device: () => Device; readonly sessions: () => Listed[]; readonly messages: (session: string) => Message[] }
 export type Want = { readonly since: string; readonly tools: boolean }
 export type ImportState = { readonly done: Readonly<Record<string, string>>; readonly logged: readonly string[]; readonly total: number; readonly waiting: number }
 export type Imported = { readonly key: string; readonly entries: readonly Entry[] }
@@ -69,43 +90,56 @@ const withDevice = (input: unknown, device: string): string => {
   return JSON.stringify(typeof value === 'object' && value !== null && !Array.isArray(value) ? { ...value, device } : { input, device })
 }
 
-const claudeCode = (path: string, host: string): Source => {
-  const key = `claude-code:${basename(path, '.jsonl')}`
-  let where = ''
-  const read = (): Entry[] => {
-    const entries: Entry[] = []
-    const calls = new Map<string, Block>()
-    let date = ''
-    for (const line of linesOf(path)) {
-      const record = parsed(line)
-      if (record === undefined) continue
-      date = dateOf(record['timestamp'], date)
-      if (typeof record['cwd'] === 'string' && where === '') where = `session in ${record['cwd']} on ${host}`
-      if (record['type'] === 'attachment' && record['attachment']?.type === 'queued_command') {
-        const queued: ApiMessage = { role: 'user', content: String(record['attachment'].prompt ?? '') }
-        for (const item of itemsOf(queued, '', () => undefined, unnamed)) entries.push({ kind: item.kind, text: item.text, date })
-        continue
-      }
-      const isOwn = (record['type'] === 'user' || record['type'] === 'assistant') && record['isMeta'] !== true && record['isSidechain'] !== true && record['isCompactSummary'] !== true
-      const message = record['message'] as ApiMessage | undefined
-      if (!isOwn || message === undefined || (typeof message.content !== 'string' && !Array.isArray(message.content))) continue
-      if (Array.isArray(message.content)) for (const block of message.content) if (block.type === 'tool_use') calls.set(String(block['id']), block)
-      const device = `${host}:${String(record['cwd'] ?? '')}`
-      for (const item of itemsOf(message, device, (id) => calls.get(id), unnamed)) {
-        entries.push({ kind: item.kind, text: item.text + '\n[image]'.repeat(item.images.length), date })
-      }
-    }
-    return entries
-  }
-  return {
-    key,
-    app: 'Claude Code',
-    get where() {
-      return where
-    },
-    read,
-  }
+const imageBlocks = (images: readonly Picture[] = []): Block[] =>
+  images.flatMap((image) => (image.mediaType === undefined || image.data === undefined ? [] : [imageBlock({ media_type: image.mediaType, data: image.data })]))
+
+const outputBlocks = (message: Message): Block[] => {
+  const output = typeof message.output === 'string' ? message.output : JSON.stringify(message.output ?? '')
+  const loaded = (message.loadedTools ?? []).map((name) => ({ type: 'tool_reference', tool_name: name }))
+  return [...(output === '' ? [] : [{ type: 'text', text: output }]), ...loaded, ...imageBlocks(message.images)]
 }
+
+const apiOf = (message: Message): ApiMessage | undefined => {
+  switch (message.type) {
+    case 'prompt':
+      return { role: 'user', content: [{ type: 'text', text: String(message.text ?? '') }, ...imageBlocks(message.images)] }
+    case 'reply':
+      return { role: 'assistant', content: [{ type: 'text', text: String(message.text ?? '') }] }
+    case 'toolCall':
+      return { role: 'assistant', content: [{ type: 'tool_use', id: message.callId, name: message.name, input: message.input }] }
+    case 'toolResult':
+      return { role: 'user', content: [{ type: 'tool_result', tool_use_id: message.callId, is_error: message.isError === true, content: outputBlocks(message) }] }
+  }
+  return undefined
+}
+
+const reportOf = (message: Message, names: ReadonlyMap<string, string>): Entry[] => {
+  if (message.type !== 'note' || message.from?.type !== 'task') return []
+  const name = names.get(message.from.id ?? '') ?? message.from.id ?? String(message.text ?? '')
+  return message.result === undefined ? entryOf('echo', String(message.text ?? ''), message.at) : entryOf('work', `[${name}] ${message.result}`, message.at)
+}
+
+const claudeCode = (session: Listed, cmod: Cmod): Source => ({
+  key: `claude-code:${session.id}`,
+  app: 'Claude Code',
+  where: `session in ${session.project} on ${session.device.name}`,
+  lastAt: session.lastAt,
+  read: () => {
+    const calls = new Map<string, Block>()
+    const names = new Map<string, string>()
+    const agents: AgentNames = { nameAgent: (id, task) => (names.set(id, task), task), agentName: () => undefined }
+    const messages = cmod.messages(session.id)
+    return messages.flatMap((message, k) => {
+      if (message.task !== undefined) return []
+      if (message.type === 'command') return messages[k + 1]?.type === 'skill' && `/${messages[k + 1]!.name}` === message.name ? entryOf('user', `${message.name} ${message.args ?? ''}`.trim(), message.at) : []
+      const api = apiOf(message)
+      if (api === undefined) return reportOf(message, names)
+      if (Array.isArray(api.content)) for (const block of api.content) if (block.type === 'tool_use') calls.set(String(block['id']), block)
+      const device = `${session.device.name}:${message.cwd ?? session.project}`
+      return itemsOf(api, device, (id) => calls.get(id), agents).map((item) => ({ kind: item.kind, text: item.text + '\n[image]'.repeat(item.images.length), date: message.at }))
+    })
+  },
+})
 
 const codexItem = (payload: Record<string, any>, date: string, device: string): Entry[] => {
   switch (payload['type']) {
@@ -229,18 +263,29 @@ const exported = (path: string): Source[] => {
 const sessionFiles = (folder: string): string[] => {
   if (!existsSync(folder)) return []
   return (readdirSync(folder, { recursive: true }) as string[])
-    .filter((path) => path.endsWith('.jsonl') && !path.split('/').includes('subagents'))
+    .filter((path) => path.endsWith('.jsonl'))
     .map((path) => join(folder, path))
     .filter((path) => statSync(path).isFile())
 }
 
-export const sources = (exports: readonly string[], home = homedir(), environment = process.env): Source[] => {
-  const host = hostname()
-  const claude = join(environment['CLAUDE_CONFIG_DIR'] ?? join(home, '.claude'), 'projects')
+const cmodJson = (args: readonly string[]): unknown => {
+  const run = Bun.spawnSync(['cmod', ...args, '--json'])
+  if (run.exitCode !== 0) throw new Error(`cmod ${args.join(' ')} failed: ${run.stderr.toString().trim()}`)
+  return JSON.parse(run.stdout.toString())
+}
+
+export const cmod: Cmod = {
+  device: () => cmodJson(['device']) as Device,
+  sessions: () => cmodJson(['sessions', 'list', '--every-project']) as Listed[],
+  messages: (session) => cmodJson(['sessions', 'read', 'messages', session]) as Message[],
+}
+
+export const sources = (exports: readonly string[], claude: Cmod = cmod, home = homedir(), environment = process.env): Source[] => {
+  const device = claude.device()
   const codexHome = environment['CODEX_HOME'] ?? join(home, '.codex')
   return [
-    ...sessionFiles(claude).map((path) => claudeCode(path, host)),
-    ...[join(codexHome, 'sessions'), join(codexHome, 'archived_sessions')].flatMap(sessionFiles).map((path) => codex(path, host)),
+    ...claude.sessions().filter((session) => session.device.id === device.id).map((session) => claudeCode(session, claude)),
+    ...[join(codexHome, 'sessions'), join(codexHome, 'archived_sessions')].flatMap(sessionFiles).map((path) => codex(path, device.name)),
     ...exports.flatMap(exported),
   ]
 }
@@ -252,6 +297,7 @@ export const noteOf = (source: Source, start: string): Entry => ({
 })
 
 export const picked = (source: Source, want: Want, last: string | undefined): Entry[] => {
+  if (source.lastAt !== undefined && (source.lastAt.slice(0, 10) < want.since || (last !== undefined && source.lastAt <= last))) return []
   const entries = source.read()
   if (source.where === '' || entries.length === 0) return []
   const fresh = entries.filter((entry) => (want.tools || SAYS.has(entry.kind)) && (entry.date ?? '') >= want.since && (last === undefined || (entry.date ?? '') > last))

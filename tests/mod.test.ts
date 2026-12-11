@@ -1,17 +1,23 @@
 import { expect, test } from 'bun:test'
-import { DeviceId, Prompt } from '../node_modules/@cmodjs/core/mod.js'
+import { DeviceId, Prompt, sessions } from '../node_modules/@cmodjs/core/mod.js'
 import { testMod } from '../node_modules/@cmodjs/core/testing.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
 import { totalrecall } from '../src/mod.js'
 
 const VIEW = '<chat>\n0+1|user: hello\n</chat>'
 
-const setup = (options: { pool?: string; isServing?: boolean; agents?: string[] } = {}) => {
+type Agent = { name: string; metadata: Record<string, unknown> }
+
+const setup = (options: { pool?: string; isServing?: boolean; agents?: Agent[]; state?: { session: { isOn: boolean } }; status?: string } = {}) => {
   const filters: { method: string; input: object }[] = []
-  const posted: string[] = []
+  const posted: { url: string; body: Record<string, unknown> }[] = []
   const ran: string[] = []
+  const agents = options.agents ?? []
+  const files = Object.fromEntries(agents.map((agent) => [`/test/home/.claude/agents/${agent.name}.md`, `---\nname: ${agent.name}\ndescription: ${agent.name}\nmetadata:\n  totalrecall: ${JSON.stringify(agent.metadata)}\n---\nYou are the ${agent.name}.\n`]))
   const tested = testMod(totalrecall, {
-    ...(options.agents === undefined ? {} : { options: { agents: options.agents } }),
+    files,
+    ...(options.state === undefined ? {} : { state: options.state }),
+    ...(options.status === undefined ? {} : { sessions: [{ id: 'test-session', isRunning: true, process: { pid: 4242, startedAt: '2026-12-11T09:00:00.000Z', status: options.status } }] as never }),
     dependencies: {
       oneclaude: {
         addFilter: async (input: object) => void filters.push({ method: 'addFilter', input }),
@@ -31,8 +37,9 @@ const setup = (options: { pool?: string; isServing?: boolean; agents?: string[] 
     ran.push(command)
     return {}
   }) as never
-  tested.fakes.http.fetch = (async (url: string) => {
-    posted.push(url)
+  tested.fakes.session.usage = (async () => ({ startedAt: Date.now(), context: { window: 1_000_000, breakdown: { agents: agents.map((agent) => ({ agentType: agent.name, source: 'userSettings' })) } }, rateLimits: [] })) as never
+  tested.fakes.http.fetch = (async (url: string, init: { body: string }) => {
+    posted.push({ url, body: JSON.parse(init.body) as Record<string, unknown> })
     if (options.isServing === false) throw new Error('connection refused')
     const path = new URL(url).pathname
     const answer = path === '/zoom' ? { content: [{ type: 'text', text: '0+1|user: hello' }] } : path === '/view' ? { text: VIEW } : { text: 'Friday' }
@@ -41,23 +48,30 @@ const setup = (options: { pool?: string; isServing?: boolean; agents?: string[] 
   return { tested, filters, posted, ran }
 }
 
-test('/totalrecall puts the session through the filter with its device, and gives Claude zoom and date', async () => {
+const urlOf = (filters: { method: string; input: object }[]): URL => new URL((filters.at(-1)!.input as { url: string }).url)
+
+test('/totalrecall puts the session through the filter on the global history, and gives Claude zoom and date', async () => {
   const { tested, filters, posted } = setup()
-  expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is on. This session joins the one chat that never ends.' })
+  expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is on. This session\'s history is everything.' })
   const added = filters.at(-1)!.input as { url: string }
   expect(filters.at(-1)).toEqual({ method: 'addFilter', input: { name: 'totalrecall', url: added.url, responses: true, timeoutSeconds: 120, failOpen: true } })
-  expect(added.url).toStartWith('http://127.0.0.1:8320/on?device=mac-studio%3A%2F')
+  expect(urlOf(filters).searchParams.get('device')).toStartWith('mac-studio:/')
+  expect(urlOf(filters).searchParams.get('history')).toBe('everything')
   expect(await tested.callTool('zoom', { id: 0, n: 1 })).toEqual({ result: [{ type: 'text', text: '0+1|user: hello' }] })
   expect(await tested.callTool('date', { id: 0 })).toEqual({ result: 'Friday' })
-  expect(posted).toEqual(['http://127.0.0.1:8320/zoom', 'http://127.0.0.1:8320/date'])
+  expect(posted).toEqual([
+    { url: 'http://127.0.0.1:8320/zoom', body: { id: 0, n: 1, history: 'everything' } },
+    { url: 'http://127.0.0.1:8320/date', body: { id: 0, history: 'everything' } },
+  ])
+  expect(tested.state.session.isOn).toBe(false)
 })
 
 test('a session whose pool is on another machine asks that machine’s program, and still registers the filter on loopback', async () => {
   const { tested, filters, posted } = setup({ pool: 'http://devbox:8317' })
   await tested.type('/totalrecall')
   await tested.callTool('zoom', { id: 0, n: 1 })
-  expect(posted).toEqual(['http://devbox:8320/zoom'])
-  expect((filters.at(-1)!.input as { url: string }).url).toStartWith('http://127.0.0.1:8320/on?')
+  expect(posted.map(({ url }) => url)).toEqual(['http://devbox:8320/zoom'])
+  expect(urlOf(filters).origin).toBe('http://127.0.0.1:8320')
 })
 
 test('every prompt puts a session with total recall on back through the filter', async () => {
@@ -74,27 +88,69 @@ test('turning it off mid-session keeps the filter only to take its tools out', a
   expect(filters.at(-1)).toEqual({ method: 'addFilter', input: { name: 'totalrecall', url: 'http://127.0.0.1:8320/strip', timeoutSeconds: 120, failOpen: true } })
 })
 
-test('a session that runs a listed agent starts with total recall on', async () => {
-  const { tested, filters } = setup({ agents: ['orchestrator'] })
+test('a session that runs an agent whose file sets a memory starts on that agent’s history', async () => {
+  const { tested, filters, posted } = setup({ agents: [{ name: 'architect', metadata: { memory: 'user' } }] })
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
+  await tested.settle()
+  expect(urlOf(filters).searchParams.get('history')).toBe('user/architect')
+  expect(urlOf(filters).searchParams.get('agent')).toBeNull()
+  await tested.callTool('date', { id: 0 })
+  expect(posted.at(-1)!.body).toEqual({ id: 0, history: 'user/architect' })
+})
+
+test('a project memory is one per agent and project, the same on every computer that keeps the project under its home', async () => {
+  const { tested, filters } = setup({ agents: [{ name: 'architect', metadata: { memory: 'project' } }] })
+  await tested.moveTo('/Users/me/Developer/dent')
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
+  await tested.settle()
+  expect(urlOf(filters).searchParams.get('history')).toBe('project/architect/~/Developer/dent')
+})
+
+test('a local memory is one per agent and folder on this computer', async () => {
+  const { tested, filters } = setup({ agents: [{ name: 'triage', metadata: { memory: 'local' } }] })
+  await tested.moveTo('/Users/me/Developer/dent')
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'triage' })
+  await tested.settle()
+  expect(urlOf(filters).searchParams.get('history')).toBe('local/triage/mac-studio:/Users/me/Developer/dent')
+})
+
+test('agents of one team share its history, and each message names the agent that wrote it', async () => {
+  const { tested, filters } = setup({ agents: [{ name: 'orchestrator', metadata: { memory: 'project', team: 'dent' } }] })
+  await tested.moveTo('/home/me/dent')
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'orchestrator' })
   await tested.settle()
-  expect(tested.state.session.isOn).toBe(true)
-  expect((filters.at(-1)!.input as { url: string }).url).toStartWith('http://127.0.0.1:8320/on?device=mac-studio%3A%2F')
+  expect(urlOf(filters).searchParams.get('history')).toBe('project/dent/~/dent')
+  expect(urlOf(filters).searchParams.get('agent')).toBe('orchestrator')
 })
 
-test('a listed agent’s session comes back with total recall on when another computer resumes it', async () => {
-  const { tested } = setup({ agents: ['orchestrator'] })
-  await claudeCodeOf(tested).fire('SessionStart', { source: 'resume', agent_type: 'orchestrator' })
+test('the session’s own value wins over its agent’s, and /totalrecall off turns an agent’s recall off', async () => {
+  const { tested, filters } = setup({ agents: [{ name: 'architect', metadata: { memory: 'user' } }] })
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await tested.settle()
-  expect(tested.state.session.isOn).toBe(true)
+  expect(await tested.type('/totalrecall global')).toMatchObject({ text: 'Total recall is on. This session\'s history is everything.' })
+  expect(await tested.type('/totalrecall off')).toMatchObject({ text: 'Total recall is off in this session.' })
+  expect(filters.at(-1)!.input).toMatchObject({ url: 'http://127.0.0.1:8320/strip' })
+  expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is on. This session\'s history is user/architect.' })
 })
 
-test('a session that runs an agent nobody listed starts with total recall off', async () => {
-  const { tested, filters } = setup({ agents: ['orchestrator'] })
+test('/totalrecall refuses a memory it does not know', async () => {
+  const { tested } = setup()
+  expect(await tested.type('/totalrecall team')).toMatchObject({ text: 'totalrecall takes global, user, project, local, or off, and linear or branched, not team.' })
+})
+
+test('a session that runs an agent with no memory starts with total recall off', async () => {
+  const { tested, filters } = setup({ agents: [{ name: 'architect', metadata: { memory: 'user' } }] })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'Explore' })
   await tested.settle()
+  expect(filters.every(({ method }) => method === 'removeFilter')).toBe(true)
+})
+
+test('a session that had total recall on before this release keeps it, on the global history', async () => {
+  const { tested, filters } = setup({ state: { session: { isOn: true } } })
+  await tested.raise.beforePrompt({ text: 'hello' })
+  expect(urlOf(filters).searchParams.get('history')).toBe('everything')
   expect(tested.state.session.isOn).toBe(false)
-  expect(filters.map(({ method }) => method)).toEqual(['removeFilter'])
+  expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is off in this session.' })
 })
 
 test('a session that never turned it on stays out of the filter', async () => {
@@ -105,11 +161,12 @@ test('a session that never turned it on stays out of the filter', async () => {
 })
 
 test('a recall session’s compaction starts the new context from the chat’s view, and no model runs', async () => {
-  const { tested } = setup()
+  const { tested, posted } = setup()
   await tested.add({ type: Prompt, text: 'hello' })
   expect(await tested.raise.beforeContextEnd()).toBeUndefined()
-  await tested.type('/totalrecall')
+  await tested.type('/totalrecall project')
   expect(await tested.raise.beforeContextEnd()).toEqual({ summary: VIEW })
+  expect(posted.at(-1)!.body['history']).toStartWith('project/claude/')
 })
 
 test('a recall session refuses a compaction while its program does not answer', async () => {
@@ -131,4 +188,28 @@ test('a recall session compacts Claude Code’s own copy once it passes 80% of t
   await tested.endTurn()
   await tested.settle()
   expect(ran).toEqual(['compact'])
+})
+
+const MAIL = { id: 7, session: 'test-session', from: 'jarvis', fromTitle: 'jarvis', type: 'prompt', text: 'Ship the release notes\nThen tell me.', via: [], asUser: false, sentAt: '2026-12-11T10:00:00.000Z' }
+
+test('a branched session that is idle takes its mail itself', async () => {
+  const { tested } = setup({ status: 'ready' })
+  await tested.type('/totalrecall branched')
+  expect(await tested.raise.beforeMail(MAIL as never)).toBeUndefined()
+})
+
+test('a linear session that is busy takes its mail itself, after its turn', async () => {
+  const { tested } = setup({ status: 'running' })
+  await tested.type('/totalrecall linear')
+  expect(await tested.raise.beforeMail(MAIL as never)).toBeUndefined()
+})
+
+test('a copy ends once its turn lands', async () => {
+  const { tested } = setup()
+  await tested.type('/totalrecall branched')
+  await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
+  await tested.add({ type: Prompt, text: 'Ship the release notes' })
+  await tested.endTurn()
+  await tested.settle()
+  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
 })
