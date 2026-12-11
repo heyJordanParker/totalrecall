@@ -74,13 +74,6 @@ test('a session whose pool is on another machine asks that machine’s program, 
   expect(urlOf(filters).origin).toBe('http://127.0.0.1:8320')
 })
 
-test('every prompt puts a session with total recall on back through the filter', async () => {
-  const { tested, filters } = setup()
-  await tested.type('/totalrecall')
-  await tested.raise.beforePrompt({ text: 'hello' })
-  expect(filters.slice(-2).map(({ method }) => method)).toEqual(['addFilter', 'addFilter'])
-})
-
 test('turning it off mid-session keeps the filter only to take its tools out', async () => {
   const { tested, filters } = setup()
   await tested.type('/totalrecall')
@@ -147,7 +140,8 @@ test('a session that runs an agent with no memory starts with total recall off',
 
 test('a session that had total recall on before this release keeps it, on the global history', async () => {
   const { tested, filters } = setup({ state: { session: { isOn: true } } })
-  await tested.raise.beforePrompt({ text: 'hello' })
+  await tested.start()
+  await tested.settle()
   expect(urlOf(filters).searchParams.get('history')).toBe('everything')
   expect(tested.state.session.isOn).toBe(false)
   expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is off in this session.' })
@@ -155,9 +149,9 @@ test('a session that had total recall on before this release keeps it, on the gl
 
 test('a session that never turned it on stays out of the filter', async () => {
   const { tested, filters } = setup()
+  await tested.start()
   await tested.settle()
-  await tested.raise.beforePrompt({ text: 'hello' })
-  expect(filters.map(({ method }) => method)).toEqual(['removeFilter', 'removeFilter'])
+  expect(filters.map(({ method }) => method)).toEqual(['removeFilter'])
 })
 
 test('a recall session’s compaction starts the new context from the chat’s view, and no model runs', async () => {
@@ -196,6 +190,16 @@ test('a branched session that is idle takes its mail itself', async () => {
   const { tested } = setup({ status: 'ready' })
   await tested.type('/totalrecall branched')
   expect(await tested.raise.beforeMail(MAIL as never)).toBeUndefined()
+})
+
+test('a branched session that is busy hands new mail to a copy of itself, on the same history', async () => {
+  const { tested } = setup({ status: 'running', agents: [{ name: 'architect', metadata: { memory: 'user', history: 'branched' } }] })
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
+  await tested.settle()
+  const answer = (await tested.raise.beforeMail(MAIL as never)) as { session: string }
+  const started = tested.calls.flatMap(({ call, args }) => (call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:start' ? [(args[0] as { input: unknown }).input] : []))
+  expect(started).toEqual([{ fork: { source: 'test-session' }, title: 'Ship the release notes', agentType: 'architect', metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'test-session' } } }])
+  expect((await sessions.get(answer.session as never)).metadata['totalrecall']).toMatchObject({ copyOf: 'test-session' })
 })
 
 test('a linear session that is busy takes its mail itself, after its turn', async () => {
