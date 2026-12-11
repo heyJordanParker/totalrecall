@@ -5,7 +5,7 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 ## [Unreleased]
 
 ### Changed
-- totalrecall runs on cmod 18.0.2 or later, and bundles the newest cmod library, 18.0.2. A recall turn that mail from another session starts now compacts the session at 80%, as a typed prompt's turn does.
+- totalrecall runs on cmod 18.1.0 or later, and bundles the newest cmod library, 19.0.4. A recall turn that mail from another session starts now compacts the session at 80%, as a typed prompt's turn does.
 
 ## [0.4.2]
 
