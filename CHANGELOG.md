@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.1]
+
+### Changed
+- totalrecall needs cmod 20.7.0 or later, which waits for a session's mods to start before it hands the session mail.
+
 ## [0.7.0]
 
 ### Changed
