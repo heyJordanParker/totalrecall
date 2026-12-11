@@ -8,9 +8,17 @@ const VIEW = '<chat>\n0+1|user: hello\n</chat>'
 
 type Agent = { name: string; metadata: Record<string, unknown> }
 
-const setup = (options: { pool?: string; isServing?: boolean; agents?: Agent[]; state?: { session: { isOn: boolean } }; status?: string } = {}) => {
+const DEVBOX = { id: 'devbox-id', name: 'devbox' }
+
+const setup = (options: { onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: { session: { isOn: boolean } }; status?: string } = {}) => {
   const filters: { method: string; input: object }[] = []
-  const posted: { url: string; body: Record<string, unknown> }[] = []
+  const asked: { method: string; args: unknown[]; device: string }[] = []
+  const device = options.onDevice?.name ?? 'mac-studio'
+  const recall = {
+    zoom: (...args: unknown[]) => (asked.push({ method: 'zoom', args, device }), [{ type: 'text', text: '0+1|user: hello' }]),
+    date: (...args: unknown[]) => (asked.push({ method: 'date', args, device }), 'Friday'),
+    view: (...args: unknown[]) => (asked.push({ method: 'view', args, device }), VIEW),
+  }
   const ran: string[] = []
   const agents = options.agents ?? []
   const files = Object.fromEntries(agents.map((agent) => [`/test/home/.claude/agents/${agent.name}.md`, `---\nname: ${agent.name}\ndescription: ${agent.name}\nmetadata:\n  totalrecall: ${JSON.stringify(agent.metadata)}\n---\nYou are the ${agent.name}.\n`]))
@@ -18,6 +26,7 @@ const setup = (options: { pool?: string; isServing?: boolean; agents?: Agent[]; 
     files,
     ...(options.state === undefined ? {} : { state: options.state }),
     ...(options.status === undefined ? {} : { sessions: [{ id: 'test-session', isRunning: true, process: { pid: 4242, startedAt: '2026-12-11T09:00:00.000Z', status: options.status } }] as never }),
+    providers: options.isServing === false ? [] : [{ name: 'totalrecall/Recall', mod: 'totalrecall', program: 'totalrecall', ...(options.onDevice === undefined ? {} : { device: options.onDevice }), methods: recall as never }],
     dependencies: {
       oneclaude: {
         addFilter: async (input: object) => void filters.push({ method: 'addFilter', input }),
@@ -25,7 +34,6 @@ const setup = (options: { pool?: string; isServing?: boolean; agents?: Agent[]; 
       } as never,
     },
   })
-  tested.fakes.settings.read = (async () => (options.pool === undefined ? {} : { env: { ANTHROPIC_BASE_URL: options.pool } })) as never
   tested.fakes.device.read = async () => ({ id: DeviceId.parse('3043f03e21e649498c090b10de6b410d'), name: 'mac-studio', os: 'darwin', arch: 'arm64' })
   tested.fakes.process.spawn = (() => {
     const output = (async function* () {
@@ -38,20 +46,13 @@ const setup = (options: { pool?: string; isServing?: boolean; agents?: Agent[]; 
     return {}
   }) as never
   tested.fakes.session.usage = (async () => ({ startedAt: Date.now(), context: { window: 1_000_000, breakdown: { agents: agents.map((agent) => ({ agentType: agent.name, source: 'userSettings' })) } }, rateLimits: [] })) as never
-  tested.fakes.http.fetch = (async (url: string, init: { body: string }) => {
-    posted.push({ url, body: JSON.parse(init.body) as Record<string, unknown> })
-    if (options.isServing === false) throw new Error('connection refused')
-    const path = new URL(url).pathname
-    const answer = path === '/zoom' ? { content: [{ type: 'text', text: '0+1|user: hello' }] } : path === '/view' ? { text: VIEW } : { text: 'Friday' }
-    return { status: 200, ok: true, headers: {}, text: JSON.stringify(answer) }
-  }) as never
-  return { tested, filters, posted, ran }
+  return { tested, filters, asked, ran }
 }
 
 const urlOf = (filters: { method: string; input: object }[]): URL => new URL((filters.at(-1)!.input as { url: string }).url)
 
 test('/totalrecall puts the session through the filter on the global history, and gives Claude zoom and date', async () => {
-  const { tested, filters, posted } = setup()
+  const { tested, filters, asked } = setup()
   expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is on. This session\'s history is everything.' })
   const added = filters.at(-1)!.input as { url: string }
   expect(filters.at(-1)).toEqual({ method: 'addFilter', input: { name: 'totalrecall', url: added.url, responses: true, timeoutSeconds: 120, failOpen: true } })
@@ -59,18 +60,18 @@ test('/totalrecall puts the session through the filter on the global history, an
   expect(urlOf(filters).searchParams.get('history')).toBe('everything')
   expect(await tested.callTool('zoom', { id: 0, n: 1 })).toEqual({ result: [{ type: 'text', text: '0+1|user: hello' }] })
   expect(await tested.callTool('date', { id: 0 })).toEqual({ result: 'Friday' })
-  expect(posted).toEqual([
-    { url: 'http://127.0.0.1:8320/zoom', body: { id: 0, n: 1, history: 'everything' } },
-    { url: 'http://127.0.0.1:8320/date', body: { id: 0, history: 'everything' } },
+  expect(asked).toEqual([
+    { method: 'zoom', args: ['everything', { id: 0, n: 1 }], device: 'mac-studio' },
+    { method: 'date', args: ['everything', 0], device: 'mac-studio' },
   ])
   expect(tested.state.session.isOn).toBe(false)
 })
 
-test('a session whose pool is on another machine asks that machine’s program, and still registers the filter on loopback', async () => {
-  const { tested, filters, posted } = setup({ pool: 'http://devbox:8317' })
+test('a session whose chat another computer serves reaches that computer’s program through cmod, and still registers the filter on loopback', async () => {
+  const { tested, filters, asked } = setup({ onDevice: DEVBOX })
   await tested.type('/totalrecall')
-  await tested.callTool('zoom', { id: 0, n: 1 })
-  expect(posted.map(({ url }) => url)).toEqual(['http://devbox:8320/zoom'])
+  expect(await tested.callTool('zoom', { id: 0, n: 1 })).toEqual({ result: [{ type: 'text', text: '0+1|user: hello' }] })
+  expect(asked.map(({ device }) => device)).toEqual(['devbox'])
   expect(urlOf(filters).origin).toBe('http://127.0.0.1:8320')
 })
 
@@ -82,13 +83,13 @@ test('turning it off mid-session keeps the filter only to take its tools out', a
 })
 
 test('a session that runs an agent whose file sets a memory starts on that agent’s history', async () => {
-  const { tested, filters, posted } = setup({ agents: [{ name: 'architect', metadata: { memory: 'user' } }] })
+  const { tested, filters, asked } = setup({ agents: [{ name: 'architect', metadata: { memory: 'user' } }] })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await tested.settle()
   expect(urlOf(filters).searchParams.get('history')).toBe('user/architect')
   expect(urlOf(filters).searchParams.get('agent')).toBeNull()
   await tested.callTool('date', { id: 0 })
-  expect(posted.at(-1)!.body).toEqual({ id: 0, history: 'user/architect' })
+  expect(asked.at(-1)!.args).toEqual(['user/architect', 0])
 })
 
 test('a project memory is one per agent and project, the same on every computer that keeps the project under its home', async () => {
@@ -155,12 +156,12 @@ test('a session that never turned it on stays out of the filter', async () => {
 })
 
 test('a recall session’s compaction starts the new context from the chat’s view, and no model runs', async () => {
-  const { tested, posted } = setup()
+  const { tested, asked } = setup()
   await tested.add({ type: Prompt, text: 'hello' })
   expect(await tested.raise.beforeContextEnd()).toBeUndefined()
   await tested.type('/totalrecall project')
   expect(await tested.raise.beforeContextEnd()).toEqual({ summary: VIEW })
-  expect(posted.at(-1)!.body['history']).toStartWith('project/claude/')
+  expect(asked.at(-1)).toEqual({ method: 'view', args: [expect.stringMatching(/^project\/claude\//), 'test-session'], device: 'mac-studio' })
 })
 
 test('a recall session refuses a compaction while its program does not answer', async () => {

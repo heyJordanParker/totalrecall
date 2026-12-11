@@ -7473,13 +7473,6 @@ var sessions = {
   get: (id) => bound().sessions.get(id),
   search: (text, matcher, options) => bound().sessions.search(text, matcher, options)
 };
-var settings = {
-  user: { read: () => bound().settings.user.read(), update: (values) => bound().settings.user.update(values) },
-  project: { read: () => bound().settings.project.read(), update: (values) => bound().settings.project.update(values) },
-  local: { read: () => bound().settings.local.read(), update: (values) => bound().settings.local.update(values) },
-  beforeChange: (matcherOrListener, listener) => bound().settings.beforeChange(matcherOrListener, listener),
-  onChange: (matcherOrListener, listener) => bound().settings.onChange(matcherOrListener, listener)
-};
 var commands = {
   list: () => bound().commands.list(),
   run: (name, args) => bound().commands.run(name, args),
@@ -7490,12 +7483,10 @@ var agents = {
   list: () => bound().agents.list(),
   onChange: (listener) => bound().agents.onChange(listener)
 };
-var http = {
-  fetch: (url, options) => bound().http.fetch(url, options)
-};
 var device = {
   read: () => bound().device.read()
 };
+var providers = (name) => bound().providers(name);
 function defineMod(definition) {
   if (definition.name.trim() === "")
     throw new Error("defineMod: the mod needs a name, such as the name in .claude-plugin/plugin.json.");
@@ -7904,19 +7895,19 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-X71DnY/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-eEoS20/release/src/state.ts
 var initialState = { session: { isOn: false }, memory: { hasTools: false } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-X71DnY/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-eEoS20/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
-var LOCAL_POOL = "http://127.0.0.1:8317";
 var FILTER = `http://127.0.0.1:${PORT}`;
 var COMPACT_AT = 0.8;
-var poolHost = async () => {
-  const env = (await settings.user.read())["env"];
-  const base = typeof env === "object" && env !== null ? env["ANTHROPIC_BASE_URL"] : undefined;
-  return new URL(typeof base === "string" && base !== "" ? base : LOCAL_POOL).hostname;
+var recall = async () => {
+  const [found] = await providers("totalrecall/Recall");
+  if (found === undefined)
+    throw new Error(`${NAME}: no computer serves the chat. Its program serves it on the computer that runs the pool.`);
+  return found;
 };
 var MEMORIES = ["global", "user", "project", "local"];
 var LINES = ["linear", "branched"];
@@ -7934,12 +7925,6 @@ var totalrecall = defineMod({
   setup(mod) {
     mod.use(program({ command: ["totalrecall", "serve"], isService: true }));
     let history = "everything";
-    const post = async (path, input) => {
-      const response = await http.fetch(`http://${await poolHost()}:${PORT}${path}`, { method: "POST", body: JSON.stringify({ ...input, history }) });
-      if (response.status !== 200)
-        throw new Error(`${NAME}: the program answered ${response.status}: ${response.text}`);
-      return JSON.parse(response.text);
-    };
     const read = new Map;
     const agentRecall = () => {
       const type = sessions.current.agentType;
@@ -7988,14 +7973,14 @@ var totalrecall = defineMod({
           required: ["id"]
         },
         isDeferred: false,
-        execute: async (input) => (await post("/zoom", input)).content
+        execute: async (input) => (await recall()).zoom(history, input)
       }));
       mod.use(tool({
         name: "date",
         description: "The date and time of message id.",
         inputSchema: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
         isDeferred: false,
-        execute: async (input) => (await post("/date", input)).text
+        execute: async (input) => (await recall()).date(history, Number(input.id))
       }));
       mod.state.memory.hasTools = true;
     };
@@ -8031,7 +8016,7 @@ var totalrecall = defineMod({
     sessions.current.beforeContextEnd(async () => {
       if (!isOn)
         return;
-      const view = await post("/view", { session: sessions.current.id }).then((answer) => answer.text, () => {
+      const view = await recall().then((found) => found.view(history, String(sessions.current.id))).catch(() => {
         return;
       });
       return view === undefined ? { refuse: "Total recall can't reach its program, so a compaction now would drop turns the chat hasn't logged yet. Try again once it answers." } : { summary: view };
@@ -8088,7 +8073,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-X71DnY/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-eEoS20/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

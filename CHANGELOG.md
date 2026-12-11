@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.6.0]
+
+### Changed
+- `zoom`, `date`, and a compaction's view reach the chat through cmod, on whichever computer runs the pool, so a session no longer reads the pool's address from Claude Code's settings to find it.
+
 ## [0.5.2]
 
 ### Fixed
