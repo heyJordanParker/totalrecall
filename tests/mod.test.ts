@@ -294,6 +294,17 @@ test('a child ends once its turn lands', async () => {
   expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
 })
 
+test('a child stays when the turn it forked open ends before its own prompt runs', async () => {
+  const { tested } = setup()
+  await tested.type('/totalrecall branched')
+  await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
+  await tested.add({ type: Prompt, text: 'Read the three files' })
+  await tested.startSession({ source: 'resume' })
+  await tested.endTurn()
+  await tested.settle()
+  expect(tested.shown.ended).toEqual([])
+})
+
 test('a child whose background work still runs stays until a later turn ends with none', async () => {
   const { tested } = setup({ status: 'running', hasBackgroundWork: true })
   await tested.type('/totalrecall branched')
