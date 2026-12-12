@@ -7915,10 +7915,10 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-QPCXc5/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-klobpK/release/src/state.ts
 var initialState = { session: { isOn: false }, memory: { hasTools: false } };
 
-// ../../var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-QPCXc5/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-klobpK/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8135,7 +8135,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-QPCXc5/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-klobpK/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
