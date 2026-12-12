@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { afterEach, expect, setSystemTime, test } from 'bun:test'
 import { DeviceId, Note, Prompt, SessionId, sessions } from '../node_modules/@cmodjs/core/mod.js'
 import { testMod } from '../node_modules/@cmodjs/core/testing.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
@@ -10,7 +10,10 @@ type Agent = { name: string; metadata: Record<string, unknown> }
 
 const DEVBOX = { id: 'devbox-id', name: 'devbox' }
 
-const setup = (options: { onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: { session: { isOn: boolean } }; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[] } = {}) => {
+afterEach(() => void setSystemTime())
+
+const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: { session: { isOn: boolean } }; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[] } = {}) => {
+  setSystemTime(new Date(options.setUpAt ?? '2025-12-31T00:00:00.000Z'))
   const filters: { method: string; input: object }[] = []
   const asked: { method: string; args: unknown[]; device: string }[] = []
   const device = options.onDevice?.name ?? 'mac-studio'
@@ -295,14 +298,24 @@ test('a child ends once its turn lands', async () => {
 })
 
 test('a child stays when the turn it forked open ends before its own prompt runs', async () => {
-  const { tested } = setup()
+  const { tested } = setup({ setUpAt: '2027-01-01T00:00:00.000Z' })
   await tested.type('/totalrecall branched')
   await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
   await tested.add({ type: Prompt, text: 'Read the three files' })
-  await tested.startSession({ source: 'resume' })
   await tested.endTurn()
   await tested.settle()
   expect(tested.shown.ended).toEqual([])
+})
+
+test('a child ends after its own prompt even when that prompt opened before its session started', async () => {
+  const { tested } = setup()
+  await tested.type('/totalrecall branched')
+  await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
+  await tested.add({ type: Prompt, text: 'Reply with the word PLOVER' })
+  await tested.startSession({ source: 'resume' })
+  await tested.endTurn()
+  await tested.settle()
+  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
 })
 
 test('a child whose background work still runs stays until a later turn ends with none', async () => {
