@@ -105,6 +105,7 @@ export const totalrecall = defineMod({
       mod.state.memory.hasTools = true
     }
 
+    let forkedTurn: string | undefined
     let isOn = false
     let isBranched = false
     const sync = async (): Promise<void> => {
@@ -185,9 +186,9 @@ export const totalrecall = defineMod({
       return { from: SessionId.parse(copyOf) }
     })
 
-    sessions.current.onTurnEnd(async () => {
+    sessions.current.onTurnEnd(async (turn) => {
       if (own().copyOf !== undefined) {
-        if ((await sessions.get(sessions.current.id)).process?.hasBackgroundWork !== true) await sessions.current.end()
+        if (turn.prompt.id !== forkedTurn && (await sessions.get(sessions.current.id)).process?.hasBackgroundWork !== true) await sessions.current.end()
         return
       }
       if (!isOn) return
@@ -216,7 +217,10 @@ export const totalrecall = defineMod({
       }),
     )
 
-    sessions.current.onSessionStart(() => sync())
+    sessions.current.onSessionStart(async () => {
+      forkedTurn = (await sessions.current.turn())?.prompt.id
+      await sync()
+    })
     agents.onChange(() => {
       read.clear()
       resync()

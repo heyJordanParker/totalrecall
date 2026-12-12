@@ -7915,10 +7915,10 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Aivs9v/release/src/state.ts
+// ../../var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-QPCXc5/release/src/state.ts
 var initialState = { session: { isOn: false }, memory: { hasTools: false } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Aivs9v/release/src/mod.tsx
+// ../../var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-QPCXc5/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8005,6 +8005,7 @@ var totalrecall = defineMod({
       }));
       mod.state.memory.hasTools = true;
     };
+    let forkedTurn;
     let isOn = false;
     let isBranched = false;
     const sync = async () => {
@@ -8091,9 +8092,9 @@ var totalrecall = defineMod({
         return;
       return { from: SessionId.parse(copyOf) };
     });
-    sessions.current.onTurnEnd(async () => {
+    sessions.current.onTurnEnd(async (turn) => {
       if (own().copyOf !== undefined) {
-        if ((await sessions.get(sessions.current.id)).process?.hasBackgroundWork !== true)
+        if (turn.prompt.id !== forkedTurn && (await sessions.get(sessions.current.id)).process?.hasBackgroundWork !== true)
           await sessions.current.end();
         return;
       }
@@ -8122,7 +8123,10 @@ var totalrecall = defineMod({
         return isOn ? `Total recall is on. This session's history is ${history}${isBranched ? ", branched" : ""}.` : "Total recall is off in this session.";
       }
     }));
-    sessions.current.onSessionStart(() => sync());
+    sessions.current.onSessionStart(async () => {
+      forkedTurn = (await sessions.current.turn())?.prompt.id;
+      await sync();
+    });
     agents.onChange(() => {
       read.clear();
       resync();
@@ -8131,7 +8135,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Aivs9v/release/hooks/register.ts
+// ../../var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-QPCXc5/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.5]
+
+### Fixed
+- A branched session mailed right after its turn ended now answers the mail. Its forked child could end on the turn it copied from the session, before the mail ran, and the mail came back as "Its session ended before it answered".
+
 ## [0.7.4]
 
 ### Fixed
