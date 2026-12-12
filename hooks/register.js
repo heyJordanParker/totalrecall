@@ -360,7 +360,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.8.0";
+var coreVersion = "20.9.3";
 var oldestCmodVersion = "20.6.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -6046,6 +6046,8 @@ var drawsPerMs = 1000;
 var cmodWaitMs = 60000;
 var cmodSlowCheckMs = 1e4;
 var startHoldMs = hookMs / 2;
+var parentAskMs = 60000;
+var parentRetryMs = 1000;
 var stallTicks = 3;
 var stallMs = 60000;
 var settingsLoadMs = 500;
@@ -6765,12 +6767,19 @@ async function createMod(definition, runtime) {
   const askParent = async () => {
     if (definition.name === cmodPluginName)
       return;
-    try {
-      const parent = await claude.cmod.call({ to: cmodPluginName, method: "forkParent", input: null });
-      return SessionId.is(parent) ? parent : undefined;
-    } catch (error) {
-      claude.ui.warn("fork:values", `${definition.name} starts without the session values of the conversation it was forked from: ${messageOf(error)}`);
-      return;
+    const givesUpAt = await claude.clock.now() + parentAskMs;
+    for (;; ) {
+      try {
+        const parent = await claude.cmod.call({ to: cmodPluginName, method: "forkParent", input: null });
+        return SessionId.is(parent) ? parent : undefined;
+      } catch (error) {
+        if (isStillInstalling(cmodPluginName, error) && await claude.clock.now() < givesUpAt) {
+          await new Promise((resolve) => claude.clock.after(parentRetryMs, resolve));
+          continue;
+        }
+        claude.ui.warn("fork:values", `${definition.name} starts without the session values of the conversation it was forked from: ${messageOf(error)}`);
+        return;
+      }
     }
   };
   const forkParent = () => parentAsked ??= askParent().then((parent) => {
@@ -7259,6 +7268,7 @@ async function createMod(definition, runtime) {
   agentType = await failsAs("its session info did not load", async () => (await claude.session.info()).agentType);
   await failsAs("the details of its session did not load", () => followCurrent(session, undefined));
   const returned = await failsAs("its setup function threw", () => definition.setup(mod));
+  conversations?.ready();
   api = apiOf(definition.name, returned);
   await failsAs("its open panes did not load", () => area.restorePanes());
   await client.subscribed();
@@ -7918,7 +7928,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-t4Nbnq/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-YKaFXz/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -7936,10 +7946,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-t4Nbnq/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-YKaFXz/release/src/state.ts
 var initialState = { session: { isOn: false }, memory: { hasTools: false } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-t4Nbnq/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-YKaFXz/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8172,7 +8182,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-t4Nbnq/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-YKaFXz/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
