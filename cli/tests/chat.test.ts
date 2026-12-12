@@ -137,7 +137,10 @@ test('a view over 128 KB still holds its summarized imported lines', () => {
 test('a restarted server shows an import its summaries finished, in a view of 64 to 128 KB', () => {
   const { folder, chat, ready } = open()
   chat.logImported(Array.from({ length: 1_024 }, (_, k) => ({ kind: 'user' as const, text: `${k} ${'x'.repeat(600)}`, date: '2026-06-01T10:00:00.000Z' })))
-  while (ready.length > 0) chat.build(ready.shift()!, 's'.repeat(500))
+  while (ready.length > 0) {
+    const next = ready.reduce((best, line, k) => (end(line) < end(ready[best]!) || (end(line) === end(ready[best]!) && line.l > ready[best]!.l) ? k : best), 0)
+    chat.build(ready.splice(next, 1)[0]!, 's'.repeat(500))
+  }
   const again = new Chat(folder)
   expect(again.view.size).toBeGreaterThanOrEqual(64_000)
   expect(again.view.size).toBeLessThanOrEqual(128_000)

@@ -59,7 +59,7 @@ const TOOLS: Tool[] = [
   { name: 'Bash', description: 'Runs a command.', input_schema: { type: 'object' } },
   { name: OWN_TOOLS.zoom, description: 'zoom', input_schema: { type: 'object' } },
 ]
-const CONTEXT = { type: 'text', text: '<system-reminder>\nCLAUDE.md says hello.\n</system-reminder>' }
+const CONTEXT = { type: 'text', text: '<system-reminder>\nCodebase and user instructions are shown below.\n\nContents of /work/CLAUDE.md (project instructions, checked into the codebase):\n\nHello.\n</system-reminder>' }
 const OPENING = { role: 'user', content: [CONTEXT, { type: 'text', text: 'say hi' }] }
 const SESSION_START = { role: 'system', content: [{ type: 'text', text: 'SessionStart hook additional context: memory' }] }
 
@@ -87,7 +87,7 @@ const expectValidRoles = (messages: readonly { role: string }[]): void => {
 
 const MARK = { type: 'ephemeral', ttl: '1h' }
 
-test('a turn reads the system prompt and the person’s instructions, then the view, then its words', async () => {
+test('a turn reads the system prompt and the person’s instruction files, then the view, then the session’s own notes and its words', async () => {
   const { filter, chat } = setup()
   const answer = await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING, SESSION_START]) })
   const sent = answer.body as ReturnType<typeof body> & { messages: { role: string; content: Block[] }[] }
@@ -97,9 +97,9 @@ test('a turn reads the system prompt and the person’s instructions, then the v
     {
       role: 'user',
       content: [
-        CONTEXT,
-        { type: 'text', text: 'SessionStart hook additional context: memory', cache_control: MARK },
+        { ...CONTEXT, cache_control: MARK },
         { type: 'text', text: '<chat>\n</chat>' },
+        { type: 'text', text: 'SessionStart hook additional context: memory' },
         { type: 'text', text: `device: ${DEVICE}` },
         { type: 'text', text: 'say hi', cache_control: MARK },
       ],
@@ -154,7 +154,7 @@ test('the next turn reads the earlier turn as summary lines, never whole', async
   })
   const sent = answer.body as { messages: { role: string; content: Block[] }[] }
   expect(sent.messages.map((message) => message.content.map((block) => block['text']))).toEqual([
-    [CONTEXT.text, 'SessionStart hook additional context: memory', '<chat>\n0+1|user: say hi\n1+1|claude: hi there\n</chat>', `device: ${DEVICE}`, 'second turn'],
+    [CONTEXT.text, '<chat>\n0+1|user: say hi\n1+1|claude: hi there\n</chat>', 'SessionStart hook additional context: memory', `device: ${DEVICE}`, 'second turn'],
     ['UserPromptSubmit hook additional context: more'],
   ])
   expect(sent.messages.map((message) => message.role)).toEqual(['user', 'system'])
@@ -200,7 +200,7 @@ test('every request of a turn reads the same view, so the cache holds', async ()
   const result = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a.txt' }] }
   const answer = await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body([OPENING, SESSION_START, call, result]) })
   const sent = answer.body as { messages: { role: string; content: Block[] }[] }
-  expect(sent.messages[0]!.content[2]!['text']).toBe('<chat>\n</chat>')
+  expect(sent.messages[0]!.content[1]!['text']).toBe('<chat>\n</chat>')
   expect(sent.messages.map((message) => message.role)).toEqual(['user', 'assistant', 'user'])
   expectValidRoles(sent.messages)
 })
