@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.8]
+
+### Fixed
+- A recall turn's view shows every imported line that is summarized, as UniiChat's does. It hid the whole import while the view was over 128 KB, so a large import could vanish from the view.
+
 ## [0.7.7]
 
 ### Fixed
