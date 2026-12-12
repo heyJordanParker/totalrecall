@@ -2,6 +2,14 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.11]
+
+### Fixed
+- A new recall session's first turn reads the chat's view from the cache. Claude Code's startup notes, such as cmod's note of when the session started, differ in every session and sat before the view, so each new session paid to write the whole view again. They now follow the view, beside the `device:` line, and the instruction files stay before it.
+
+### Changed
+- totalrecall needs cmod 20.10.0 or later.
+
 ## [0.7.10]
 
 ### Changed
