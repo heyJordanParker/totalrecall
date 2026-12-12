@@ -1,7 +1,8 @@
-import { agents, commands, defineMod, device, Note, Prompt, providers, SessionId, sessions, type Mail } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, commands, defineMod, device, Note, Prompt, providers, Reply, SessionId, sessions, ToolCall, ToolResult, type Mail, type Message } from '../node_modules/@cmodjs/core/mod.js'
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
+import { page } from './clip.js'
 import type { Zoom } from './protocol.js'
 import { initialState } from './state.js'
 
@@ -26,6 +27,17 @@ const RECENT_MAIL = 200
 const HOME = /^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(?=\/|$)/
 
 const recallIn = (value: unknown): Recall => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Recall) : {})
+
+const spokenIn = (message: Message): string[] => {
+  if (message.type === Prompt) return [`user: ${message.text}`]
+  if (message.type === Reply) return [`claude: ${message.text}`]
+  if (message.type === ToolCall) return [`tool: ${message.name} ${JSON.stringify(message.input)}`]
+  if (message.type === ToolResult) return [`echo: ${message.output}`]
+  return []
+}
+
+const subagentChat = async (id: string, at: number): Promise<string> =>
+  page((await (await sessions.get(SessionId.parse(id))).messages()).flatMap(spokenIn).join('\n\n'), at)
 
 const keptTokens = async (): Promise<number> => {
   const turns = await (await sessions.current.context()).turns()
@@ -90,7 +102,12 @@ export const totalrecall = defineMod({
             required: ['id'],
           },
           isDeferred: false,
-          execute: async (input) => (await recall()).zoom(history, input as Zoom),
+          execute: async (input) => {
+            const asked = input as Zoom
+            const found = await recall()
+            const subagent = typeof asked.id === 'string' ? await found.agent(history, asked.id) : undefined
+            return typeof subagent === 'string' ? [{ type: 'text', text: await subagentChat(subagent, asked.at ?? 0) }] : found.zoom(history, asked)
+          },
         }),
       )
       mod.use(

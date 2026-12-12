@@ -544,6 +544,9 @@ ${text}
 // node_modules/@cmodjs/core/session/context/turn/message/prompt.js
 var Prompt = "prompt";
 
+// node_modules/@cmodjs/core/session/context/turn/message/reply.js
+var Reply = "reply";
+
 // node_modules/@cmodjs/core/session/context/turn/message/sender.js
 var Person = "person";
 var Mod = "mod";
@@ -7915,10 +7918,28 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-KiCLRm/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-t4Nbnq/release/src/clip.ts
+var PAGE_CHARACTERS = 30000;
+var pageEnd = (text, at) => {
+  if (text.length - at <= PAGE_CHARACTERS)
+    return text.length;
+  const newline = text.lastIndexOf(`
+`, at + PAGE_CHARACTERS - 1);
+  if (newline >= at)
+    return newline + 1;
+  const isLowSurrogate = text.charCodeAt(at + PAGE_CHARACTERS) >> 10 === 55;
+  return at + PAGE_CHARACTERS - (isLowSurrogate ? 1 : 0);
+};
+var page = (text, at) => {
+  const end = pageEnd(text, at);
+  return end < text.length ? `${text.slice(at, end)}
+[characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
+};
+
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-t4Nbnq/release/src/state.ts
 var initialState = { session: { isOn: false }, memory: { hasTools: false } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-KiCLRm/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-t4Nbnq/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -7935,6 +7956,20 @@ var FIRST_LINE_CHARACTERS = 80;
 var RECENT_MAIL = 200;
 var HOME = /^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(?=\/|$)/;
 var recallIn = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+var spokenIn2 = (message) => {
+  if (message.type === Prompt)
+    return [`user: ${message.text}`];
+  if (message.type === Reply)
+    return [`claude: ${message.text}`];
+  if (message.type === ToolCall)
+    return [`tool: ${message.name} ${JSON.stringify(message.input)}`];
+  if (message.type === ToolResult)
+    return [`echo: ${message.output}`];
+  return [];
+};
+var subagentChat = async (id, at) => page((await (await sessions.get(SessionId.parse(id))).messages()).flatMap(spokenIn2).join(`
+
+`), at);
 var keptTokens = async () => {
   const turns = await (await sessions.current.context()).turns();
   const messages = (await Promise.all(turns.map((turn) => turn.messages()))).flat();
@@ -7994,7 +8029,12 @@ var totalrecall = defineMod({
           required: ["id"]
         },
         isDeferred: false,
-        execute: async (input) => (await recall()).zoom(history, input)
+        execute: async (input) => {
+          const asked = input;
+          const found = await recall();
+          const subagent = typeof asked.id === "string" ? await found.agent(history, asked.id) : undefined;
+          return typeof subagent === "string" ? [{ type: "text", text: await subagentChat(subagent, asked.at ?? 0) }] : found.zoom(history, asked);
+        }
       }));
       mod.use(tool({
         name: "date",
@@ -8132,7 +8172,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-KiCLRm/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-t4Nbnq/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

@@ -8,6 +8,7 @@ declare module 'claude-code' {
       methods: {
         zoom(history: string, input: Zoom): Block[]
         date(history: string, id: number): string
+        agent(history: string, name: string): string | null
         view(history: string, session: string): string
       }
       events: Record<never, never>
