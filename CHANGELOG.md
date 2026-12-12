@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.10]
+
+### Changed
+- totalrecall needs cmod 20.9.3 or later. A forked session, such as a branched session's child, starts with its parent's recall state, so cmod's Log no longer warns that totalrecall starts without the session values of the conversation it was forked from.
+
 ## [0.7.9]
 
 ### Changed
