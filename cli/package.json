@@ -16,6 +16,6 @@
     "typescript": "^7.0.2"
   },
   "dependencies": {
-    "@cmodjs/core": "^20.9.3"
+    "@cmodjs/core": "^20.10.0"
   }
 }
