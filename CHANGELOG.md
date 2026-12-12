@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.4]
+
+### Fixed
+- A compaction of a recall session no longer logs the chat's view as your words. Since cmod hands Claude the view as the new context's first prompt, each compaction logged the whole view, about 70 KB, into the chat.
+
 ## [0.7.3]
 
 ### Fixed

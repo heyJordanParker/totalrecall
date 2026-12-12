@@ -461,6 +461,16 @@ test('a compaction passes through unchanged, logs what the chat missed, and its 
   expect(chat.total).toBe(3)
 })
 
+test('the view a compaction answered with, which opens the next context, is never the person’s words', async () => {
+  const { filter, chat } = setup()
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) })
+  const view = { role: 'user', content: [{ type: 'text', text: '<chat>\n0+1|user: say hi\n</chat>' }] }
+  const after = { role: 'user', content: [{ type: 'text', text: 'carry on' }] }
+  await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body([view, after]) })
+  expect(chat.message(1).text).toBe('carry on')
+  expect(chat.total).toBe(2)
+})
+
 test('an imported backlog is summarized from the moment it lands, before any turn, with no tools', async () => {
   const { chat, calls } = setup(['user: an old long question'])
   chat.logImported([{ kind: 'user', text: 'w'.repeat(1_000), date: '2026-06-01T10:00:00.000Z' }])

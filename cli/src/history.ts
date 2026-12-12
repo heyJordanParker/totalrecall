@@ -24,9 +24,10 @@ export const isContext = (block: Block): boolean => block.type === 'text' && CON
 
 const COMPACTION_TASK = 'Your task is to create a detailed summary of the conversation so far'
 const CONTINUED = /^\s*This session is being continued from a previous conversation/
+const VIEW = /^\s*<chat>\n[\s\S]*<\/chat>\s*$/
 
 const isCompactionText = (block: Block): boolean =>
-  block.type === 'text' && (textOf(block).includes(COMPACTION_TASK) || CONTINUED.test(textOf(block)))
+  block.type === 'text' && (textOf(block).includes(COMPACTION_TASK) || CONTINUED.test(textOf(block)) || VIEW.test(textOf(block)))
 
 export const isCompaction = (messages: readonly ApiMessage[]): boolean => {
   const last = messages.at(-1)
