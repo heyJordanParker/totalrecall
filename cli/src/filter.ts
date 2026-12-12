@@ -3,7 +3,7 @@ import type { Chat } from './chat.ts'
 import type { Compactor } from './compactor.ts'
 import { blocksOf, isCompaction, isContext, itemsOf, turnStart, type ApiMessage, type Item } from './history.ts'
 import { Accumulator, type Block, type StreamEvent } from './pool.ts'
-import { SUBAGENT, SYSTEM } from './prompt.ts'
+import { SYSTEM } from './prompt.ts'
 import { CACHE, chatBlocks, mark, markedEnd, unmarked, type CacheMark, type Place } from './render.ts'
 import type { Sessions } from './sessions.ts'
 
@@ -21,7 +21,7 @@ export type ResponseAnswer = { body?: unknown; clearBody?: true }
 
 export type Tool = { name: string; cache_control?: unknown; [field: string]: unknown }
 type Body = { system?: string | Block[]; tools?: Tool[]; messages?: ApiMessage[]; metadata?: unknown; [field: string]: unknown }
-type Pending = { readonly history: string; readonly isMain: boolean; readonly device: string; readonly reply: Accumulator }
+type Pending = { readonly history: string; readonly device: string; readonly reply: Accumulator }
 type Span = { readonly from: number; readonly to: number }
 
 const isOwn = (tool: unknown): boolean => tool === OWN_TOOLS.zoom || tool === OWN_TOOLS.date
@@ -109,23 +109,23 @@ export class Filter {
     const request = body as Body
     if (session === undefined || !Array.isArray(request.messages) || request.messages.length === 0) return {}
     const agent = headers['x-claude-code-agent-id']
-    const history = agent === undefined || agent === 'main' ? session : `${session}/${agent}`
-    const isMain = history === session
+    if (agent !== undefined && agent !== 'main') return {}
+    const history = session
     this.speakers.set(session, speaker)
     if (speaker.copyOf !== undefined && this.sessions.keys(session).length === 0) this.sessions.keep(session, this.sessions.keys(speaker.copyOf), 0)
     if (path === MESSAGES && isCompaction(request.messages)) {
       const items = this.itemsIn(device, request.messages).flat()
-      this.logFrom(history, isMain, items, this.matched(history, items))
+      this.logFrom(history, items, this.matched(history, items))
       return {}
     }
     if (!Array.isArray(request.tools) || request.tools.length === 0) return {}
     if (path === COUNT_TOKENS) {
-      return this.passing.has(history) ? {} : { body: this.rewrite(request, this.turnViews.get(history) ?? this.chat.rendered(), isMain, device, this.turnBranches.get(history) ?? '') }
+      return this.passing.has(history) ? {} : { body: this.rewrite(request, this.turnViews.get(history) ?? this.chat.rendered(), device, this.turnBranches.get(history) ?? '') }
     }
     if (path !== MESSAGES) return {}
-    const view = await this.ingest(history, isMain, device, request.messages)
-    this.pending.set(id, { history, isMain, device, reply: new Accumulator() })
-    return view === undefined ? {} : { body: this.rewrite(request, view, isMain, device, this.turnBranches.get(history) ?? '') }
+    const view = await this.ingest(history, device, request.messages)
+    this.pending.set(id, { history, device, reply: new Accumulator() })
+    return view === undefined ? {} : { body: this.rewrite(request, view, device, this.turnBranches.get(history) ?? '') }
   }
 
   response({ id, body, endOfStream }: FilteredResponse): ResponseAnswer {
@@ -155,16 +155,15 @@ export class Filter {
     return changed ? { body: { ...request, ...(tools === undefined ? {} : { tools }), messages } } : {}
   }
 
-  private log(history: string, isMain: boolean, item: Item): void {
-    const { agent, isBranched } = this.speakers.get(history.split('/')[0]!) ?? {}
-    if (isMain && isBranched === true && this.branches !== undefined) this.branches.add(history, { kind: item.kind, text: item.text, images: item.images, ...(agent === undefined ? {} : { agent }) })
-    else if (isMain) this.chat.log(item.kind, item.text, item.images, agent)
-    else this.chat.logAgent(history.split('/')[1]!, item.kind, item.text, item.images)
+  private log(history: string, item: Item): void {
+    const { agent, isBranched } = this.speakers.get(history) ?? {}
+    if (isBranched === true && this.branches !== undefined) this.branches.add(history, { kind: item.kind, text: item.text, images: item.images, ...(agent === undefined ? {} : { agent }) })
+    else this.chat.log(item.kind, item.text, item.images, agent)
   }
 
-  private logFrom(history: string, isMain: boolean, items: readonly Item[], from: number): void {
+  private logFrom(history: string, items: readonly Item[], from: number): void {
     const fresh = items.slice(from)
-    for (const item of fresh) this.log(history, isMain, item)
+    for (const item of fresh) this.log(history, item)
     this.sessions.keep(history, fresh.map((item) => item.key), from)
   }
 
@@ -187,27 +186,27 @@ export class Filter {
   private logReply(pending: Pending): void {
     const items = itemsOf({ role: 'assistant', content: pending.reply.content }, pending.device, () => undefined, this.chat)
     if (items.length === 0) return
-    for (const item of items) this.log(pending.history, pending.isMain, item)
+    for (const item of items) this.log(pending.history, item)
     this.sessions.keep(pending.history, items.map((item) => item.key), this.sessions.keys(pending.history).length)
-    if (pending.isMain && !pending.reply.content.some((block) => block.type === 'tool_use')) this.branches?.land(pending.history)
+    if (!pending.reply.content.some((block) => block.type === 'tool_use')) this.branches?.land(pending.history)
   }
 
-  private async ingest(history: string, isMain: boolean, device: string, messages: ApiMessage[]): Promise<string[] | undefined> {
+  private async ingest(history: string, device: string, messages: ApiMessage[]): Promise<string[] | undefined> {
     const start = turnStart(messages)
     const items = this.itemsIn(device, messages)
     const before = items.slice(0, start).flat()
     const all = [...before, ...items.slice(start).flat()]
     const same = this.matched(history, all)
     const isFirstRequest = !messages.slice(start + 1).some((message) => message.role === 'assistant')
-    if (!isFirstRequest || !isMain) {
-      this.logFrom(history, isMain, all, same)
+    if (!isFirstRequest) {
+      this.logFrom(history, all, same)
       if (this.passing.has(history)) return undefined
       if (!this.turnViews.has(history)) this.turnViews.set(history, this.chat.rendered())
       return this.turnViews.get(history)!
     }
     const known = this.turnViews.get(history)
     if (same > before.length && known !== undefined) {
-      this.logFrom(history, isMain, all, same)
+      this.logFrom(history, all, same)
       return this.passing.has(history) ? undefined : known
     }
     const logged = Math.min(same, before.length)
@@ -215,7 +214,7 @@ export class Filter {
       this.sessions.keep(history, before.slice(logged).map((item) => item.key), logged)
     } else if (logged < before.length) {
       const from = this.chat.total
-      this.logFrom(history, isMain, before, logged)
+      this.logFrom(history, before, logged)
       this.joining.set(history, { from, to: this.chat.total })
     }
     const joining = this.joining.get(history)
@@ -223,7 +222,7 @@ export class Filter {
     if (joining !== undefined && !this.compactor.isSummarized(joining.from, joining.to)) {
       this.passing.add(history)
       this.turnViews.delete(history)
-      this.logFrom(history, isMain, all, turnFrom)
+      this.logFrom(history, all, turnFrom)
       return undefined
     }
     this.joining.delete(history)
@@ -233,18 +232,18 @@ export class Filter {
     const view = this.chat.rendered()
     this.turnViews.set(history, view)
     this.turnBranches.set(history, this.branches?.shown(history) ?? '')
-    this.logFrom(history, isMain, all, turnFrom)
+    this.logFrom(history, all, turnFrom)
     return view
   }
 
-  private rewrite(request: Body, viewLines: string[], isMain: boolean, device: string, branches: string): Body {
+  private rewrite(request: Body, viewLines: string[], device: string, branches: string): Body {
     const messages = request.messages!
     const view = chatBlocks(viewLines)
-    const start = isMain ? turnStart(messages) : 0
+    const start = turnStart(messages)
     const opening = blocksOf(messages[0]!)
-    const opensWithSystem = isMain && messages[1]?.role === 'system'
+    const opensWithSystem = messages[1]?.role === 'system'
     const preamble = opensWithSystem ? blocksOf(messages[1]!) : []
-    const instructions = isMain ? instructionsOf(messages) : []
+    const instructions = instructionsOf(messages)
     const state = preamble.filter((block) => STATE_BLOCKS.has(block.type))
     for (let index = opensWithSystem ? 2 : 1; index < start; index += 1) {
       for (const block of blocksOf(messages[index]!)) {
@@ -252,7 +251,7 @@ export class Filter {
         else if (block.type === 'tool_result') state.push(...loadedTools(block))
       }
     }
-    const turn = start > 0 ? blocksOf(messages[start]!) : isMain ? opening.filter((block) => !isContext(block)) : opening
+    const turn = start > 0 ? blocksOf(messages[start]!) : opening.filter((block) => !isContext(block))
     const rest = messages.slice(start === 0 && opensWithSystem ? 2 : start + 1)
     const places: Place[] = instructions.length === 0 ? [] : [{ message: 0, block: instructions.length - 1 }]
     if (view.marked >= 0) places.push({ message: 0, block: instructions.length + view.marked })
@@ -265,6 +264,6 @@ export class Filter {
     }
     places.push({ message: out.length - 1, block: out.at(-1)!.content.length - 1 })
     const cache = cacheOf(request)
-    return { ...request, system: markedEnd(withPrompt(request.system, isMain ? SYSTEM : SUBAGENT), cache), tools: toolsWith(request, state), messages: mark(out, places, cache) }
+    return { ...request, system: markedEnd(withPrompt(request.system, SYSTEM), cache), tools: toolsWith(request, state), messages: mark(out, places, cache) }
   }
 }

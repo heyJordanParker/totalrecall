@@ -1,6 +1,6 @@
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, writeSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { pages } from './clip.ts'
+import { pages } from '../../src/clip.ts'
 import { Log } from './log.ts'
 import { CHAT, children, COMPACTION, end, fit, flat, lineOf, parent, reach, render, slot, viewEnd, type Line, type Lines, type ViewState } from './view.ts'
 
@@ -269,17 +269,6 @@ export class Chat implements Lines {
     saveJson(join(this.folder, file), { lines: view.lines.map(({ l, i }) => [l, i]), isMerging: view.isMerging } satisfies SavedView)
   }
 
-  logAgent(id: string, kind: Kind, text: string, images: readonly Image[] = [], now = new Date()): void {
-    const record = { kind, text, date: now.toISOString(), ...(images.length > 0 ? { images } : {}) }
-    const fd = openSync(join(this.agents, `${encodeURIComponent(id)}.jsonl`), 'a')
-    try {
-      writeSync(fd, `${JSON.stringify(record)}\n`)
-      fsyncSync(fd)
-    } finally {
-      closeSync(fd)
-    }
-  }
-
   nameAgent(id: string, task: string): string {
     const known = this.names.get(id)
     if (known !== undefined) return known
@@ -295,19 +284,7 @@ export class Chat implements Lines {
     return this.names.get(id)
   }
 
-  agent(name: string): { text: string; images: Image[] } | undefined {
-    const id = [...this.names].find(([, each]) => each === name)?.[0] ?? name
-    const path = join(this.agents, `${encodeURIComponent(id)}.jsonl`)
-    if (!existsSync(path)) return undefined
-    const records = readFileSync(path, 'utf8')
-      .split('\n')
-      .flatMap((line) => {
-        try {
-          return line === '' ? [] : [JSON.parse(line) as { kind: Kind; text: string; images?: Image[] }]
-        } catch {
-          return []
-        }
-      })
-    return { text: records.map(({ kind, text }) => `${kind}: ${text}`).join('\n\n'), images: records.flatMap((record) => record.images ?? []) }
+  agentId(name: string): string | undefined {
+    return [...this.names].find(([, each]) => each === name)?.[0]
   }
 }

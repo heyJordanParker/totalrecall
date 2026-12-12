@@ -1,5 +1,5 @@
 import { shownKind, spoken, type Chat } from './chat.ts'
-import { page } from './clip.ts'
+import { page } from '../../src/clip.ts'
 import type { FilteredRequest, FilteredResponse, Speaker } from './filter.ts'
 import type { Histories, History } from './histories.ts'
 import { imageBlock } from './history.ts'
@@ -14,9 +14,7 @@ export const zoom = ({ chat, branches }: Pick<History, 'chat' | 'branches'>, inp
   if (typeof input.id === 'string') {
     const branch = branches.read(input.id)
     if (branch !== undefined) return [{ type: 'text', text: page(branch, at) }]
-    const log = chat.agent(input.id)
-    if (log === undefined) return [{ type: 'text', text: `No agent is named ${input.id}.` }]
-    return [{ type: 'text', text: page(log.text, at) }, ...(at === 0 ? log.images.map(imageBlock) : [])]
+    return [{ type: 'text', text: `No agent is named ${input.id}.` }]
   }
   const { id } = input
   const n = input.n ?? 1
@@ -45,6 +43,7 @@ const view = (chat: Chat): string =>
 export const recall = (histories: Histories) => ({
   zoom: (history: string, input: Zoom): Block[] => zoom(histories.get(history), input),
   date: (history: string, id: number): string => date(histories.get(history).chat, id),
+  agent: (history: string, name: string): string | null => histories.get(history).chat.agentId(name) ?? null,
   view: (history: string, session: string): string => {
     const { chat, branches } = histories.get(history)
     return view(chat) + branches.own(session)

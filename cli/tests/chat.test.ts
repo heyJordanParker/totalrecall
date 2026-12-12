@@ -3,7 +3,7 @@ import { appendFileSync, copyFileSync, mkdtempSync, readdirSync, rmSync } from '
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Chat, LINE_BYTES } from '../src/chat.ts'
-import { PAGE_CHARACTERS } from '../src/clip.ts'
+import { PAGE_CHARACTERS } from '../../src/clip.ts'
 import { end, first, type Line } from '../src/view.ts'
 
 const folders: string[] = []

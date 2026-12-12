@@ -1,12 +1,12 @@
 import { afterEach, expect, jest, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Chat } from '../src/chat.ts'
 import { Compactor } from '../src/compactor.ts'
 import { Filter, OWN_TOOLS, type Tool } from '../src/filter.ts'
 import { Pool, type Block } from '../src/pool.ts'
-import { SUBAGENT, SYSTEM } from '../src/prompt.ts'
+import { SYSTEM } from '../src/prompt.ts'
 import { Sessions } from '../src/sessions.ts'
 
 const folders: string[] = []
@@ -339,12 +339,8 @@ test('a background subagent’s report starts a turn and logs as its work, and i
   expectValidRoles(sent.messages)
 })
 
-test('a subagent is named by its task, a second with the same task gets a number, and zoom opens each by its name', async () => {
+test('a subagent is named by its task, a second with the same task gets a number, and each name finds its subagent', async () => {
   const { filter, chat } = setup()
-  const subagent = (id: string, task: string) =>
-    filter.request(DEVICE, { id: `r-${id}`, path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-agent-id': id }, body: body([{ role: 'user', content: [{ type: 'text', text: task }] }]) })
-  await subagent('a9039c355724d4bfe', 'Check every ad.')
-  await subagent('b5521c0e9d7f3a6b1', 'Check every ad again.')
   const call = { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Agent', input: { description: 'Check the ads' } }] }
   const launched = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'Async agent launched successfully.\nagentId: a9039c355724d4bfe (internal ID)' }] }
   const again = { role: 'assistant', content: [{ type: 'tool_use', id: 't2', name: 'Agent', input: { description: 'Check the ads' } }] }
@@ -359,8 +355,9 @@ test('a subagent is named by its task, a second with the same task gets a number
     "[Check the ads 2] Two ads are down.\nagentId: b5521c0e9d7f3a6b1 (use SendMessage with to: 'b5521c0e9d7f3a6b1' to continue this agent)\n\nFull chat: mcp__totalrecall__zoom(\"Check the ads 2\")",
     '[Check the ads] All 13 ads are live.\n\nFull chat: mcp__totalrecall__zoom("Check the ads")',
   ])
-  expect(chat.agent('Check the ads')?.text).toBe('user: Check every ad.')
-  expect(chat.agent('Check the ads 2')?.text).toBe('user: Check every ad again.')
+  expect(chat.agentId('Check the ads')).toBe('a9039c355724d4bfe')
+  expect(chat.agentId('Check the ads 2')).toBe('b5521c0e9d7f3a6b1')
+  expect(chat.agentId('Check the boats')).toBeUndefined()
 })
 
 test('a notice that arrives between tool calls stays in the running turn', async () => {
@@ -601,21 +598,12 @@ test('a turn’s view leaves out imported lines not summarized yet, and shows th
   expect(opening[1]!['text']).toBe('<chat>\n0+1|note: Claude Code session in /work on mac, from 2026-06-01 10:00 (imported)\n1+1|ai: an old reply\n</chat>')
 })
 
-test('a subagent reads the subagent prompt, not the main agent’s', async () => {
-  const { filter } = setup()
-  const task = { role: 'user', content: [{ type: 'text', text: 'Find the config file.' }] }
-  const answer = await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-agent-id': 'a1' }, body: body([task]) })
-  const system = (answer.body as { system: Block[] }).system.map((block) => block['text'])
-  expect(system).toContain(SUBAGENT)
-  expect(system).not.toContain(SYSTEM)
-})
-
 test('a request keeps the cache time Claude Code gave it, on the system prompt’s end and every mark after', async () => {
   const { filter } = setup()
   const fiveMinutes = { type: 'ephemeral' }
   const task = { role: 'user', content: [{ type: 'text', text: 'Find the config file.', cache_control: fiveMinutes }] }
   const system = SYSTEM_BLOCKS.map((block) => (block.cache_control === undefined ? block : { ...block, cache_control: fiveMinutes }))
-  const answer = await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-agent-id': 'a1' }, body: { ...body([task]), system } })
+  const answer = await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: { ...body([task]), system } })
   const sent = answer.body as { system: Block[]; messages: { content: Block[] }[] }
   expect(sent.system.map((block) => block['cache_control'])).toEqual([undefined, undefined, undefined, fiveMinutes])
   expect(sent.messages.flatMap((message) => message.content).flatMap((block) => (block['cache_control'] === undefined ? [] : [block['cache_control']]))).toEqual([fiveMinutes])
@@ -629,15 +617,15 @@ test('a rewound history logs what follows the rewind, and keeps what came before
   expect([0, 1, 2].map((id) => chat.message(id).text)).toEqual(['say hi', 'first answer', 'say bye'])
 })
 
-test('a subagent reads the view first, and its steps stay in its own log', async () => {
-  const { filter, chat } = setup()
+test('a subagent’s request passes through unchanged, and the chat logs none of it', async () => {
+  const { filter, chat, folder } = setup()
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) })
   const task = { role: 'user', content: [{ type: 'text', text: 'Find the config file.' }] }
   const answer = await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-agent-id': 'a1' }, body: body([task]) })
-  const sent = answer.body as { messages: { content: Block[] }[] }
-  expect(sent.messages[0]!.content.map((block) => block['text'])).toEqual(['<chat>\n0+1|user: say hi\n</chat>', `device: ${DEVICE}`, 'Find the config file.'])
+  reply(filter, 'r2', 'Found it.')
+  expect(answer).toEqual({})
   expect(chat.total).toBe(1)
-  expect(chat.agent('a1')).toEqual({ text: 'user: Find the config file.', images: [] })
+  expect(readdirSync(join(folder, 'agents')).filter((file) => file.endsWith('.jsonl'))).toEqual([])
 })
 
 test('a local command is never the person’s words, with or without a caveat before it', async () => {

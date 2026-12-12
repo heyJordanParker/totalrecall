@@ -1,5 +1,5 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test'
-import { DeviceId, Note, Prompt, SessionId, sessions } from '../node_modules/@cmodjs/core/mod.js'
+import { DeviceId, Note, Prompt, Reply, SessionId, sessions, ToolCall, ToolResult } from '../node_modules/@cmodjs/core/mod.js'
 import { testMod } from '../node_modules/@cmodjs/core/testing.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
 import { totalrecall } from '../src/mod.js'
@@ -21,6 +21,7 @@ const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: strin
     zoom: (...args: unknown[]) => (asked.push({ method: 'zoom', args, device }), [{ type: 'text', text: '0+1|user: hello' }]),
     date: (...args: unknown[]) => (asked.push({ method: 'date', args, device }), 'Friday'),
     view: (...args: unknown[]) => (asked.push({ method: 'view', args, device }), VIEW),
+    agent: (...args: unknown[]) => (asked.push({ method: 'agent', args, device }), args[1] === 'Check the ads' ? CHECKER : null),
   }
   const ran: string[] = []
   const agents = options.agents ?? []
@@ -28,7 +29,7 @@ const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: strin
   const tested = testMod(totalrecall, {
     files,
     ...(options.state === undefined ? {} : { state: options.state }),
-    ...(options.status === undefined ? {} : { sessions: [{ id: 'test-session', isRunning: true, process: { pid: 4242, startedAt: '2026-12-11T09:00:00.000Z', status: options.status, hasBackgroundWork: options.hasBackgroundWork ?? false } }, ...(options.sessions ?? [])] as never }),
+    ...(options.status === undefined ? (options.sessions === undefined ? {} : { sessions: options.sessions as never }) : { sessions: [{ id: 'test-session', isRunning: true, process: { pid: 4242, startedAt: '2026-12-11T09:00:00.000Z', status: options.status, hasBackgroundWork: options.hasBackgroundWork ?? false } }, ...(options.sessions ?? [])] as never }),
     ...(options.mail === undefined ? {} : { mail: options.mail as never }),
     providers: options.isServing === false ? [] : [{ name: 'totalrecall/Recall', mod: 'totalrecall', program: 'totalrecall', ...(options.onDevice === undefined ? {} : { device: options.onDevice }), methods: recall as never }],
     dependencies: {
@@ -52,6 +53,28 @@ const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: strin
   tested.fakes.session.usage = (async () => ({ startedAt: Date.now(), context: { window: 1_000_000, breakdown: { agents: agents.map((agent) => ({ agentType: agent.name, source: 'userSettings' })) } }, rateLimits: [] })) as never
   return { tested, filters, asked, ran }
 }
+
+const CHECKER = '5f0c8a52-7d4e-4c3b-9a61-2e8d4f1b7c90'
+
+test('zoom with a subagent’s name reads that subagent’s own session through cmod', async () => {
+  const messages = [
+    { type: Prompt, text: 'Check every ad.' },
+    { type: ToolCall, callId: 'c1', name: 'Bash', input: { command: 'ads list' } },
+    { type: ToolResult, callId: 'c1', name: 'Bash', input: { command: 'ads list' }, output: '13 ads, all live' },
+    { type: Reply, text: 'All 13 ads are live.' },
+  ]
+  const { tested, asked } = setup({ sessions: [{ id: CHECKER, title: 'Check the ads', messages }] })
+  await tested.type('/totalrecall')
+  expect(await tested.callTool('zoom', { id: 'Check the ads' })).toEqual({
+    result: [{ type: 'text', text: 'user: Check every ad.\n\ntool: Bash {"command":"ads list"}\n\necho: 13 ads, all live\n\nclaude: All 13 ads are live.' }],
+  })
+  expect(await tested.callTool('zoom', { id: 'Check the boats' })).toEqual({ result: [{ type: 'text', text: '0+1|user: hello' }] })
+  expect(asked.map(({ method, args }) => [method, ...args])).toEqual([
+    ['agent', 'everything', 'Check the ads'],
+    ['agent', 'everything', 'Check the boats'],
+    ['zoom', 'everything', { id: 'Check the boats' }],
+  ])
+})
 
 const urlOf = (filters: { method: string; input: object }[]): URL => new URL((filters.at(-1)!.input as { url: string }).url)
 

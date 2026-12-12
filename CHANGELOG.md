@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.9]
+
+### Changed
+- Subagents run without recall. Their requests reach Claude unchanged, with Claude Code's own subagent prompt and no view, and totalrecall keeps no log of their steps. A subagent's report still lands in the chat under its name, and `zoom("<name>")` reads that subagent's whole session through cmod.
+
 ## [0.7.8]
 
 ### Fixed
