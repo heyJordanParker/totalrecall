@@ -58,7 +58,7 @@ export class Histories {
     const sessions = new Sessions(join(folder, 'sessions'))
     const imports = new Imports(chat, sessions, join(folder, 'imported.json'))
     const branches = new Branches(join(folder, 'branches'), chat)
-    const filter = new Filter(chat, compactor, sessions, (session) => imports.has(session), undefined, branches)
+    const filter = new Filter(chat, compactor, sessions, (session) => imports.has(session), branches)
     chat.listen(compactor)
     const history = { key, chat, compactor, sessions, imports, branches, filter }
     this.open.set(key, history)

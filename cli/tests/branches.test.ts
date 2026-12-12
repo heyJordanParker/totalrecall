@@ -21,7 +21,7 @@ const setup = (folder = mkdtempSync(join(tmpdir(), 'totalrecall-branches-'))) =>
   const compactor = new Compactor(chat, new Pool('http://pool', (async () => new Response('', { status: 500 })) as unknown as typeof fetch), 'totalrecall-compaction', () => Promise.resolve())
   const sessions = new Sessions(join(folder, 'sessions'))
   const branches = new Branches(join(folder, 'branches'), chat)
-  const filter = new Filter(chat, compactor, sessions, () => false, 5_000, branches)
+  const filter = new Filter(chat, compactor, sessions, () => false, branches)
   return { folder, chat, branches, filter, sessions }
 }
 

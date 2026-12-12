@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, jest, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -44,7 +44,7 @@ const setup = (lines: (string | Response)[] = []) => {
   chat.listen(compactor)
   const sessions = new Sessions(join(folder, 'sessions'))
   const imported = new Set<string>()
-  const filter = new Filter(chat, compactor, sessions, (session) => imported.has(session), 5_000)
+  const filter = new Filter(chat, compactor, sessions, (session) => imported.has(session))
   return { folder, chat, compactor, sessions, filter, calls, imported }
 }
 
@@ -395,6 +395,31 @@ test('a long message waits for its summary before the next turn reads the view',
   expect(chat.text({ l: 0, i: 0 })).toBe('user: asked for a long thing')
 })
 
+test('a turn gets its view only after every earlier message is summarized, however long that takes', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'totalrecall-'))
+  folders.push(folder)
+  let release: () => void = () => {}
+  const released = new Promise<void>((resolve) => (release = resolve))
+  const send = (async () => (await released, sse('user: asked for a long thing'))) as unknown as typeof fetch
+  const chat = new Chat(folder)
+  const compactor = new Compactor(chat, new Pool('http://pool', send), 'totalrecall-compaction', briefly)
+  chat.listen(compactor)
+  const filter = new Filter(chat, compactor, new Sessions(join(folder, 'sessions')))
+  const long = { role: 'user', content: [{ type: 'text', text: 'x'.repeat(2_000) }] }
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([long]) })
+  const next = body([long, { role: 'assistant', content: [{ type: 'text', text: 'ok' }] }, { role: 'user', content: [{ type: 'text', text: 'next' }] }])
+  jest.useFakeTimers()
+  let isAnswered = false
+  const answer = filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: next }).then((sent) => ((isAnswered = true), sent))
+  jest.advanceTimersByTime(24 * 3_600_000)
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
+  jest.useRealTimers()
+  expect(isAnswered).toBe(false)
+  release()
+  const opening = ((await answer).body as { messages: { content: Block[] }[] }).messages[0]!.content
+  expect(opening[0]!['text']).toBe('<chat>\n0+1|user: asked for a long thing\n1+1|claude: ok\n</chat>')
+})
+
 test('a summary the pool is too busy for is tried again by itself, so the next turn never waits it out', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'totalrecall-'))
   folders.push(folder)
@@ -403,7 +428,7 @@ test('a summary the pool is too busy for is tried again by itself, so the next t
   const chat = new Chat(folder)
   const compactor = new Compactor(chat, new Pool('http://pool', send), 'totalrecall-compaction', briefly)
   chat.listen(compactor)
-  const filter = new Filter(chat, compactor, new Sessions(join(folder, 'sessions')), () => false, 5_000)
+  const filter = new Filter(chat, compactor, new Sessions(join(folder, 'sessions')))
   const long = { role: 'user', content: [{ type: 'text', text: 'x'.repeat(2_000) }] }
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([long]) })
   await Bun.sleep(50)

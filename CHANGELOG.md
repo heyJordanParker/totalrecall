@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.6]
+
+### Fixed
+- A recall turn waits until every earlier message is summarized, however long that takes, so its view never shows a line as "(not summarized yet: zoom it)". It gave up after 100 seconds before.
+
 ## [0.7.5]
 
 ### Fixed

@@ -186,7 +186,7 @@ const replay = () => {
   const chat = new Chat(join(folder, 'chat'))
   const compactor = new Compactor(chat, new Pool('http://pool', send), 'totalrecall-compaction', (ms) => after(ms))
   chat.listen(compactor)
-  const filter = new Filter(chat, compactor, new Sessions(join(folder, 'sessions')), () => false, 60_000)
+  const filter = new Filter(chat, compactor, new Sessions(join(folder, 'sessions')))
   const history: ApiMessage[] = []
   let requests = 0
 

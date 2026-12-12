@@ -101,7 +101,6 @@ export class Filter {
     private readonly compactor: Compactor,
     private readonly sessions: Sessions,
     private readonly wasImported: (session: string) => boolean = () => false,
-    private readonly waitMs = 100_000,
     private readonly branches?: Branches,
   ) {}
 
@@ -230,7 +229,7 @@ export class Filter {
     this.joining.delete(history)
     this.passing.delete(history)
     this.branches?.land(history)
-    await Promise.race([this.compactor.whenSummarized(this.chat.total), Bun.sleep(this.waitMs)])
+    await this.compactor.whenSummarized(this.chat.total)
     const view = this.chat.rendered()
     this.turnViews.set(history, view)
     this.turnBranches.set(history, this.branches?.shown(history) ?? '')
