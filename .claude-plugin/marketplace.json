@@ -10,8 +10,8 @@
       "description": "Claude remembers everything: every session you turn it on in shares one chat that never ends.",
       "source": {
         "source": "archive",
-        "url": "https://github.com/heyJordanParker/totalrecall/releases/download/v0.7.9/totalrecall-0.7.9.zip",
-        "sha256": "14f5aa0dc3f4ec80ea9651d9506c957ff592713849eb5e9f1651a7b19c320ace"
+        "url": "https://github.com/heyJordanParker/totalrecall/releases/download/v0.7.10/totalrecall-0.7.10.zip",
+        "sha256": "6ea7da4bf1caa49de89e6a4e833291098330da710531e926d03ebd3e08d9f167"
       }
     },
     {
