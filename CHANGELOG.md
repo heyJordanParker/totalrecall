@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.13]
+
+### Changed
+- A branched session's children start on the same Claude account as their parent, so each child reads the parent's cached chat instead of writing it again. This needs oneclaude 0.13.0 on the pool.
+
 ## [0.7.12]
 
 ### Fixed

@@ -16,6 +16,8 @@ const STATE_BLOCKS = new Set(['tool_addition', 'tool_removal'])
 export type FilteredRequest = { id: string; path: string; headers: Record<string, string>; body: unknown }
 export type FilteredResponse = { id: string; body: unknown; endOfStream: boolean }
 export type Speaker = { readonly agent?: string; readonly isBranched?: boolean; readonly copyOf?: string }
+const CACHE_KEY = 'x-oneclaude-cache-key'
+
 export type RequestAnswer = { headers?: Record<string, string | null>; body?: unknown }
 export type ResponseAnswer = { body?: unknown; clearBody?: true }
 
@@ -104,7 +106,15 @@ export class Filter {
     private readonly branches?: Branches,
   ) {}
 
-  async request(device: string, { id, path, headers, body }: FilteredRequest, speaker: Speaker = {}): Promise<RequestAnswer> {
+  async request(device: string, filtered: FilteredRequest, speaker: Speaker = {}): Promise<RequestAnswer> {
+    const session = filtered.headers['x-claude-code-session-id']
+    const agent = filtered.headers['x-claude-code-agent-id']
+    const answer = await this.answer(device, filtered, speaker)
+    if (session === undefined || (agent !== undefined && agent !== 'main') || !(speaker.isBranched === true || speaker.copyOf !== undefined)) return answer
+    return { ...answer, headers: { ...answer.headers, [CACHE_KEY]: `totalrecall-${speaker.copyOf ?? session}` } }
+  }
+
+  private async answer(device: string, { id, path, headers, body }: FilteredRequest, speaker: Speaker): Promise<RequestAnswer> {
     const session = headers['x-claude-code-session-id']
     const request = body as Body
     if (session === undefined || !Array.isArray(request.messages) || request.messages.length === 0) return {}

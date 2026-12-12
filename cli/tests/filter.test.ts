@@ -655,3 +655,12 @@ test('token counts read the same request the turn sends', async () => {
   const count = await filter.request(DEVICE, { id: 'r2', path: '/v1/messages/count_tokens', headers: HEADERS, body: body([OPENING]) })
   expect(count.body).toEqual(turn.body)
 })
+
+test('a branched session and its forked children name their parent to oneclaude, so they start on the account that cached it', async () => {
+  const { filter } = setup()
+  const parent = await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING, SESSION_START]) }, { isBranched: true })
+  const child = await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-session-id': 'child' }, body: body([OPENING, SESSION_START]) }, { isBranched: true, copyOf: 's1' })
+  const subagent = await filter.request(DEVICE, { id: 'r3', path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-agent-id': 'a1' }, body: body([OPENING]) }, { isBranched: true })
+  const linear = await filter.request(DEVICE, { id: 'r4', path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-session-id': 'other' }, body: body([OPENING, SESSION_START]) })
+  expect([parent, child, subagent, linear].map((answer) => answer.headers?.['x-oneclaude-cache-key'])).toEqual(['totalrecall-s1', 'totalrecall-s1', undefined, undefined])
+})
