@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.7]
+
+### Fixed
+- A branched session's child now ends after it answers. When the mail's prompt opened before the child's session start was heard, 0.7.5 took the child's own turn for the copied one, and the child stayed running.
+
 ## [0.7.6]
 
 ### Fixed
