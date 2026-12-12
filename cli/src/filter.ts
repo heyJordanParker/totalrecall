@@ -68,10 +68,6 @@ const toolsWith = (request: Body, changes: readonly Block[]): Tool[] => {
   return [...tools.values()]
 }
 
-const INSTRUCTION_FILE = /\nContents of [^\n]+:\n/
-
-const isInstructionFiles = (block: Block): boolean => block.type === 'text' && INSTRUCTION_FILE.test(String(block['text']))
-
 const instructionsOf = (messages: readonly ApiMessage[]): Block[] => {
   const preamble = messages[1]?.role === 'system' ? blocksOf(messages[1]!) : []
   return [...blocksOf(messages[0]!).filter(isContext).map(withoutAutoMemory), ...preamble.filter((block) => !STATE_BLOCKS.has(block.type))]
@@ -248,8 +244,6 @@ export class Filter {
     const opensWithSystem = messages[1]?.role === 'system'
     const preamble = opensWithSystem ? blocksOf(messages[1]!) : []
     const instructions = instructionsOf(messages)
-    const files = instructions.filter(isInstructionFiles)
-    const notes = instructions.filter((block) => !isInstructionFiles(block))
     const state = preamble.filter((block) => STATE_BLOCKS.has(block.type))
     for (let index = opensWithSystem ? 2 : 1; index < start; index += 1) {
       for (const block of blocksOf(messages[index]!)) {
@@ -259,10 +253,10 @@ export class Filter {
     }
     const turn = start > 0 ? blocksOf(messages[start]!) : opening.filter((block) => !isContext(block))
     const rest = messages.slice(start === 0 && opensWithSystem ? 2 : start + 1)
-    const places: Place[] = files.length === 0 ? [] : [{ message: 0, block: files.length - 1 }]
-    if (view.marked >= 0) places.push({ message: 0, block: files.length + view.marked })
+    const places: Place[] = instructions.length === 0 ? [] : [{ message: 0, block: instructions.length - 1 }]
+    if (view.marked >= 0) places.push({ message: 0, block: instructions.length + view.marked })
     const here = { type: 'text', text: `device: ${device}${branches}` }
-    const out: { role: string; content: Block[] }[] = [{ role: 'user', content: [...files, ...view.blocks, ...notes, here, ...turn] }]
+    const out: { role: string; content: Block[] }[] = [{ role: 'user', content: [...instructions, ...view.blocks, here, ...turn] }]
     for (const message of joined(rest)) {
       const previous = out.at(-1)!
       if (previous.role === message.role && message.role !== 'assistant') previous.content.push(...blocksOf(message))

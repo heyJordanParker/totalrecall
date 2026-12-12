@@ -21,6 +21,7 @@ const LOOK = 20
 const FIRST = 1500
 const TTL: Record<string, number> = { '5m': 300e3, '1h': 3600e3 }
 const DEVICE = 'mac:/work'
+const HEADERS = { 'x-claude-code-session-id': 's1' }
 const DEFERRED: Tool = { name: 'mcp__inbox__propose', description: 'Files a proposal.', input_schema: { type: 'object', description: 's'.repeat(30_000) }, defer_loading: true }
 const TOOLS: Tool[] = [
   { name: 'Bash', description: 'Runs a command.', input_schema: { type: 'object' } },
@@ -33,6 +34,8 @@ const SYSTEM: Block[] = [
   { type: 'text', text: `Claude Code's own prompt. ${'p'.repeat(20_000)}`, cache_control: { type: 'ephemeral', ttl: '1h' } },
 ]
 const CONTEXT: Block = { type: 'text', text: `<system-reminder>\nContents of /work/CLAUDE.md (project instructions, checked into the codebase):\n\n${'i'.repeat(30_000)}\n</system-reminder>` }
+const NOTE: Block = { type: 'text', text: '<system-reminder>\nNote from the cmod plugin, not from the user:\n<cmod_mod>\nAs of 2026-10-01T00:00:00.000Z, this session runs on mac.\n</cmod_mod>\n</system-reminder>' }
+const STARTUP: ApiMessage = { role: 'system', content: [{ type: 'text', text: `SessionStart:startup hook success: ${'s'.repeat(80_000)}` }] }
 
 const folders: string[] = []
 afterAll(() => {
@@ -186,7 +189,7 @@ const replay = () => {
   const compactor = new Compactor(chat, new Pool('http://pool', send), 'totalrecall-compaction', (ms) => after(ms))
   chat.listen(compactor)
   const filter = new Filter(chat, compactor, new Sessions(join(folder, 'sessions')))
-  const firsts: Use[] = []
+  const history: ApiMessage[] = []
   let requests = 0
 
   const claudeCode = (messages: ApiMessage[]): Body => ({
@@ -202,44 +205,37 @@ const replay = () => {
     ),
   })
 
-  const session = (id: string, note: string, searches = true) => {
-    const history: ApiMessage[] = []
-    const ask = async (messages: ApiMessage[], block: Block): Promise<void> => {
-      const request = `r${(requests += 1)}`
-      const body = claudeCode(messages)
-      const answer = await filter.request(DEVICE, { id: request, path: '/v1/messages', headers: { 'x-claude-code-session-id': id }, body: { ...body, max_tokens: 64_000, stream: true } })
-      const use = anthropic((answer.body ?? body) as Body)
-      if (messages.length === 1) firsts.push(use)
-      count(use, uses.turn)
-      const all = events(block, block.type === 'tool_use' ? 'tool_use' : 'end_turn')
-      await after(span(3000, 9000))
-      all.forEach((event, index) => filter.response({ id: request, body: event, endOfStream: index === all.length - 1 }))
-    }
-
-    return async ({ prompt, steps, reply }: Turn): Promise<void> => {
-      const opening: ApiMessage = {
-        role: 'user',
-        content: history.length === 0 ? [CONTEXT, { type: 'text', text: `<cmod_mod>\n${note}\n</cmod_mod>` }, { type: 'text', text: prompt }] : [{ type: 'text', text: prompt }],
-      }
-      const done: ApiMessage[] = []
-      if (history.length === 0 && searches) {
-        const search: Block = { type: 'tool_use', id: 'search', name: 'ToolSearch', input: { query: 'inbox' } }
-        await ask([opening], search)
-        done.push({ role: 'assistant', content: [search] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'search', content: [{ type: 'tool_reference', tool_name: DEFERRED.name }] }] })
-      }
-      for (const [k, step] of steps.entries()) {
-        const call: Block = { type: 'tool_use', id: `t${requests}-${k}`, name: 'Bash', input: { command: step.tool } }
-        await ask([...history, opening, ...done], call)
-        await after(step.echoMs)
-        done.push({ role: 'assistant', content: [call] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: call['id'], content: step.echo }] })
-      }
-      const answer: Block = { type: 'text', text: reply }
-      await ask([...history, opening, ...done], answer)
-      history.push(opening, ...done, { role: 'assistant', content: [answer] })
-    }
+  const ask = async (messages: ApiMessage[], block: Block): Promise<void> => {
+    const id = `r${(requests += 1)}`
+    const body = claudeCode(messages)
+    const answer = await filter.request(DEVICE, { id, path: '/v1/messages', headers: HEADERS, body: { ...body, max_tokens: 64_000, stream: true } })
+    count(anthropic((answer.body ?? body) as Body), uses.turn)
+    const all = events(block, block.type === 'tool_use' ? 'tool_use' : 'end_turn')
+    await after(span(3000, 9000))
+    all.forEach((event, index) => filter.response({ id, body: event, endOfStream: index === all.length - 1 }))
   }
 
-  return { chat, uses, firsts, session, turn: session('s1', 'As of 2026-10-01T00:00:00.000Z, this session runs on mac.') }
+  const turn = async ({ prompt, steps, reply }: Turn): Promise<void> => {
+    const isFirst = history.length === 0
+    const opening: ApiMessage = { role: 'user', content: isFirst ? [NOTE, CONTEXT, { type: 'text', text: prompt }] : [{ type: 'text', text: prompt }] }
+    const done: ApiMessage[] = isFirst ? [STARTUP] : []
+    if (isFirst) {
+      const search: Block = { type: 'tool_use', id: 'search', name: 'ToolSearch', input: { query: 'inbox' } }
+      await ask([opening, ...done], search)
+      done.push({ role: 'assistant', content: [search] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'search', content: [{ type: 'tool_reference', tool_name: DEFERRED.name }] }] })
+    }
+    for (const [k, step] of steps.entries()) {
+      const call: Block = { type: 'tool_use', id: `t${requests}-${k}`, name: 'Bash', input: { command: step.tool } }
+      await ask([...history, opening, ...done], call)
+      await after(step.echoMs)
+      done.push({ role: 'assistant', content: [call] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: call['id'], content: step.echo }] })
+    }
+    const answer: Block = { type: 'text', text: reply }
+    await ask([...history, opening, ...done], answer)
+    history.push(opening, ...done, { role: 'assistant', content: [answer] })
+  }
+
+  return { chat, uses, turn }
 }
 
 const synthetic = (messages: number): Turn[] => {
@@ -280,23 +276,6 @@ test('turns and compactions read at least 95% of their input from the cache, as 
   expect(share(uses.turn)).toBeGreaterThanOrEqual(0.95)
   expect(share(uses.compaction)).toBeGreaterThanOrEqual(0.95)
   expect(written(uses.compaction)).toBeLessThanOrEqual(0.05)
-}, 900e3)
-
-test('a new session of a history reads the instruction files and the view from the cache, whatever its own startup notes say', async () => {
-  const { firsts, session } = replay()
-  const turn = session('s1', 'As of 2026-10-01T00:00:00.000Z, this session runs on mac.', false)
-  let turns = Promise.resolve()
-  for (const each of synthetic(400)) later(each.at, () => (turns = turns.then(() => turn(each))))
-  await settle()
-  await turns
-  const next = session('s2', `As of ${new Date(now).toISOString()}, this session runs on mac.`, false)
-  later(60e3, () => (turns = turns.then(() => next({ at: 0, prompt: 'what did we decide?', steps: [], reply: 'that' }))))
-  await settle()
-  await turns
-  setSystemTime()
-  const first = firsts.at(-1)!
-  console.log(`a new session's first request: ${(100 * share(first)).toFixed(1)}% read`)
-  expect(share(first)).toBeGreaterThanOrEqual(0.95)
 }, 900e3)
 
 test('an import’s summaries read at least 95% of their input from the cache', async () => {

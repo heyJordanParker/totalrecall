@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.12]
+
+### Fixed
+- Each recall turn reads Claude Code's startup notes from the cache again. 0.7.11 moved them after the chat's view, so the first request of every turn wrote about 30,000 tokens to the cache again. They sit before the view again, as they did through 0.7.10.
+
 ## [0.7.11]
 
 ### Fixed
