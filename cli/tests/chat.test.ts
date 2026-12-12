@@ -123,12 +123,15 @@ test('a text too long for one message is logged as several in a row, each ending
   expect(chat.message(0).text).toEndWith('\n')
 })
 
-test('an import that does not fit the view yet stays out of every turn’s view, and the live chat stays in', () => {
+test('a view over 128 KB still holds its summarized imported lines', () => {
   const { chat } = open()
   chat.logImported(Array.from({ length: 500 }, (_, k) => ({ kind: 'user' as const, text: `${k} ${'x'.repeat(290)}`, date: '2026-06-01T10:00:00.000Z' })))
   chat.log('user', 'hello')
   expect(chat.view.size).toBeGreaterThan(128_000)
-  expect(chat.rendered()).toEqual(['500+1|user: hello'])
+  const shown = chat.rendered()
+  expect(shown).toHaveLength(501)
+  expect(shown[0]).toBe(`0+1|user: 0 ${'x'.repeat(290)}`)
+  expect(shown.at(-1)).toBe('500+1|user: hello')
 })
 
 test('a restarted server shows an import its summaries finished, in a view of 64 to 128 KB', () => {

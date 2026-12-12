@@ -7,6 +7,11 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 ### Fixed
 - A branched session's child now ends after it answers. When the mail's prompt opened before the child's session start was heard, 0.7.5 took the child's own turn for the copied one, and the child stayed running.
 
+## [0.7.7]
+
+### Fixed
+- A recall turn's view shows every imported line that is summarized, as UniiChat's does. It hid the whole import while the view was over 128 KB, so a large import could vanish from the view.
+
 ## [0.7.6]
 
 ### Fixed

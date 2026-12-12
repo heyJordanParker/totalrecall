@@ -151,8 +151,7 @@ export class Chat implements Lines {
   }
 
   rendered(): string[] {
-    const isImportShown = this.view.size <= CHAT.high
-    return this.view.lines.filter((line) => this.lineSide(line) === 0 || (isImportShown && this.isBuilt(line))).map((line) => render(line, this))
+    return this.view.lines.filter((line) => this.lineSide(line) === 0 || this.isBuilt(line)).map((line) => render(line, this))
   }
 
   source(line: Line): string {
