@@ -10,6 +10,6 @@
     "install": "./setup/install.sh"
   },
   "dependencies": {
-    "@cmodjs/core": "^20.17.6"
+    "@cmodjs/core": "^20.17.10"
   }
 }

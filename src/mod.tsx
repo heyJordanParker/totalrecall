@@ -243,6 +243,9 @@ export const totalrecall = defineMod({
     )
 
     sessions.current.onSessionStart(() => sync())
+    void (async () => {
+      for await (const event of sessions.current.subscribe()) if (event.kind === 'change' && event.part === 'metadata') resync()
+    })().catch((error: unknown) => mod.log(`stopped hearing metadata changes: ${String(error)}`))
     agents.onChange(() => {
       read.clear()
       resync()

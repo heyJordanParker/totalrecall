@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.23]
+
+### Fixed
+- A recall setting changed from outside the session, such as with `cmod sessions update --metadata`, takes effect at once. Before, the filter kept the old setting until totalrecall restarted. This needs cmod 20.17.10.
+
 ## [0.7.22]
 
 ### Fixed

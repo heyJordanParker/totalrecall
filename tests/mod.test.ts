@@ -166,6 +166,15 @@ test('the prompt shows which recall the session runs, and nothing once it is off
   expect((await tested.lines(BelowPrompt)).join('\n')).not.toContain('recall')
 })
 
+test('a metadata change from outside the session turns recall on without /totalrecall', async () => {
+  const { tested, filters } = setup()
+  await tested.start()
+  expect(filters.some(({ method }) => method === 'addFilter')).toBe(false)
+  await sessions.current.update({ metadata: { memory: 'global' } })
+  await tested.settle()
+  expect(urlOf(filters).searchParams.get('history')).toBe('everything')
+})
+
 test('/totalrecall refuses a memory it does not know', async () => {
   const { tested } = setup()
   expect(await tested.type('/totalrecall team')).toMatchObject({ text: 'totalrecall takes global, user, project, local, or off, and linear or branched, not team.' })
