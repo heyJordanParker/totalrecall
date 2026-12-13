@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.16]
+
+### Added
+- The prompt shows `recall: <memory>` in every session with recall on, such as `recall: global` or `recall: project, branched`, and nothing once it is off.
+
 ## [0.7.15]
 
 ### Changed

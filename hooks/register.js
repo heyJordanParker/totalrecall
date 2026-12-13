@@ -4165,6 +4165,8 @@ function filledButton({ key, label, hotkey, variant = "secondary", onPress }) {
 }
 
 // node_modules/@cmodjs/core/ui/areas.js
+var AbovePrompt = "abovePrompt";
+var BelowPrompt = "belowPrompt";
 var Working = "working";
 var TurnEnd2 = "turnEnd";
 
@@ -7969,7 +7971,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-cCLKc8/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-fM2Clm/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -7987,10 +7989,18 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-cCLKc8/release/src/state.ts
-var initialState = { session: { isOn: false }, memory: { hasTools: false } };
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-fM2Clm/release/src/state.ts
+var initialState = { session: { isOn: false }, memory: { hasTools: false, recall: "" } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-cCLKc8/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-fM2Clm/release/src/widgets/recall.tsx
+var recallWidget = {
+  id: "recall",
+  title: "Recall",
+  areas: [BelowPrompt, AbovePrompt],
+  render: (mod) => mod.state.memory.recall === "" ? undefined : /* @__PURE__ */ h(Text, null, "recall: ", mod.state.memory.recall)
+};
+
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-fM2Clm/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8107,6 +8117,7 @@ var totalrecall = defineMod({
       const { memory, team, ...lines } = await memoryOf();
       isOn = memory !== undefined;
       isBranched = lines.isBranched;
+      mod.state.memory.recall = memory === undefined ? "" : `${memory}${isBranched ? ", branched" : ""}`;
       if (memory !== undefined) {
         history = await historyOf(memory, team);
         addTools();
@@ -8196,6 +8207,7 @@ var totalrecall = defineMod({
         return;
       await commands.run("compact");
     });
+    mod.widgets.add(recallWidget);
     mod.use(slashCommand({
       name: "totalrecall",
       description: "Turn total recall on or off in this session, or set where its history lives",
@@ -8223,7 +8235,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-cCLKc8/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-fM2Clm/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

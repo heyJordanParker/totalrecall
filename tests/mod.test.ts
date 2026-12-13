@@ -1,5 +1,5 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test'
-import { DeviceId, Note, Prompt, Reply, SessionId, sessions, ToolCall, ToolResult } from '../node_modules/@cmodjs/core/mod.js'
+import { BelowPrompt, DeviceId, Note, Prompt, Reply, SessionId, sessions, ToolCall, ToolResult } from '../node_modules/@cmodjs/core/mod.js'
 import { testMod } from '../node_modules/@cmodjs/core/testing.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
 import { totalrecall } from '../src/mod.js'
@@ -152,6 +152,18 @@ test('the session’s own value wins over its agent’s, and /totalrecall off tu
   expect(await tested.type('/totalrecall off')).toMatchObject({ text: 'Total recall is off in this session.' })
   expect(filters.at(-1)!.input).toMatchObject({ url: 'http://127.0.0.1:8320/strip' })
   expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is on. This session\'s history is user/architect.' })
+})
+
+test('the prompt shows which recall the session runs, and nothing once it is off', async () => {
+  const { tested } = setup()
+  await tested.start()
+  expect((await tested.lines(BelowPrompt)).join('\n')).not.toContain('recall:')
+  await tested.type('/totalrecall')
+  expect((await tested.lines(BelowPrompt)).join('\n')).toContain('recall: global')
+  await tested.type('/totalrecall project branched')
+  expect((await tested.lines(BelowPrompt)).join('\n')).toContain('recall: project, branched')
+  await tested.type('/totalrecall off')
+  expect((await tested.lines(BelowPrompt)).join('\n')).not.toContain('recall:')
 })
 
 test('/totalrecall refuses a memory it does not know', async () => {
