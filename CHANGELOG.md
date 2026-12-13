@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.17]
+
+### Changed
+- The prompt's recall badge shows the memory as a colored chip after a dim `recall`: magenta for global, blue for user, green for project, yellow for local, with a dim `branched` after a branched session's.
+
 ## [0.7.16]
 
 ### Added
