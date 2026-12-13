@@ -5,6 +5,7 @@ import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
 import { page } from './clip.js'
 import type { Zoom } from './protocol.js'
 import { initialState } from './state.js'
+import { recallWidget } from './widgets/recall.js'
 
 const NAME = 'totalrecall'
 const PORT = 8320
@@ -133,6 +134,7 @@ export const totalrecall = defineMod({
       const { memory, team, ...lines } = await memoryOf()
       isOn = memory !== undefined
       isBranched = lines.isBranched
+      mod.state.memory.recall = memory === undefined ? '' : `${memory}${isBranched ? ', branched' : ''}`
       if (memory !== undefined) {
         history = await historyOf(memory, team)
         addTools()
@@ -213,6 +215,8 @@ export const totalrecall = defineMod({
       if (contextWindow.size === undefined || (await keptTokens()) < contextWindow.size * COMPACT_AT) return
       await commands.run('compact')
     })
+
+    mod.widgets.add(recallWidget)
 
     mod.use(
       slashCommand({
