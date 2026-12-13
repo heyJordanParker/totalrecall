@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.24]
+
+### Fixed
+- An idle recall session no longer reads cmod's program file every 5 seconds. This needs cmod 20.17.16.
+
 ## [0.7.23]
 
 ### Fixed
