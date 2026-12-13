@@ -1,3 +1,6 @@
+// node_modules/@cmodjs/core/runtime/claude.js
+var heldLock = "Lock file is already being held";
+
 // node_modules/@cmodjs/core/ids.js
 var idText = /^\S{1,128}$/;
 function idOf(name) {
@@ -360,7 +363,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.17.10";
+var coreVersion = "20.17.17";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -930,12 +933,12 @@ var beforeAnswerKeys = {
   taskStart: ["prompt", "title", "owner", "isAsync", "refuse"],
   turnEnd: ["refuse", "note"],
   contextEnd: ["refuse", "summary"],
-  mail: ["text", "type", "session", "refuse"],
+  mail: ["text", "type", "session", "refuse", "discard"],
   send: ["text", "type", "from", "refuse"],
   offer: ["refuse"]
 };
 function foldBefore(event, change, askers, report) {
-  return foldAnswers(methodOf("before", event), beforeAnswerKeys[event], ["refuse", "result", "session"], change, askers, report, withAnswer);
+  return foldAnswers(methodOf("before", event), beforeAnswerKeys[event], ["refuse", "discard", "result", "session"], change, askers, report, withAnswer);
 }
 function takenAnswer(method, takes, answer) {
   if (answer === undefined || answer === null || answer === false)
@@ -3310,6 +3313,8 @@ function createProviders({ name, call, changed, after, report }) {
 var lifetimes = ["memory", "session", "project", "global"];
 var keptProjects = 20;
 var listeners = new WeakMap;
+var writebackMs = 5000;
+var unread = Symbol("unread");
 function sessionKeyOf(name, key, session) {
   return `${name}.${key}.sessions.${session}`;
 }
@@ -3345,10 +3350,14 @@ function createState({ name, initial, session, root, claude, report, changed: re
   const ownersKey = (lifetime, key) => lifetime === "project" ? `${name}.${key}.projects.` : sessionKeyOf(name, key, "");
   const storeKey = (lifetime, key, owner) => lifetime === "global" ? `${name}.${key}` : `${ownersKey(lifetime, key)}${owner}`;
   const read = (lifetime, key, owner) => claude.store.get(storeKey(lifetime, key, owner));
-  const write = async (lifetime, key, value, owner) => {
+  const write = async (lifetime, key, value, owner, seen) => {
+    const stored = storeKey(lifetime, key, owner);
+    const before = await claude.store.get(stored);
+    if (seen.value !== unread && JSON.stringify(before) !== JSON.stringify(seen.value))
+      return;
+    seen.value = before;
     if (lifetime !== "project") {
-      const stored = storeKey(lifetime, key, owner);
-      if (JSON.stringify(await claude.store.get(stored)) === JSON.stringify(value))
+      if (JSON.stringify(before) === JSON.stringify(value))
         return;
       return claude.store.set(stored, value);
     }
@@ -3357,6 +3366,33 @@ function createState({ name, initial, session, root, claude, report, changed: re
     const owners = (await claude.store.keys()).filter((stored) => stored.startsWith(ownersKey(lifetime, key)));
     for (const oldest of owners.slice(0, -keptProjects))
       await claude.store.delete(oldest);
+  };
+  const unwritten = new Map;
+  let isWritebackDue = false;
+  let isEnding = false;
+  const writeBack = () => {
+    isWritebackDue = false;
+    for (const { lifetime, key, value, owner, seen } of unwritten.values())
+      keep(lifetime, key, value, owner, seen);
+  };
+  const keep = (lifetime, key, value, owner, seenBefore) => {
+    const stored = storeKey(lifetime, key, owner);
+    const seen = { value: seenBefore };
+    return inTurn(() => write(lifetime, key, value, owner, seen)).then(() => void unwritten.delete(stored), (error) => {
+      const failed = (cause) => {
+        unwritten.delete(stored);
+        report({ id: `state:${lifetime}.${key}`, message: `Could not keep state.${lifetime}.${key}`, error: cause });
+      };
+      if (!messageOf(error).includes(heldLock))
+        return failed(error);
+      if (isEnding)
+        return failed(new Error(`Another Claude Code held the store's lock until this session ended: ${messageOf(error)}`));
+      unwritten.set(stored, { lifetime, key, value, owner, seen: unwritten.get(stored)?.seen ?? seen.value });
+      if (isWritebackDue)
+        return;
+      isWritebackDue = true;
+      claude.clock.after(writebackMs, writeBack);
+    });
   };
   const transcriptsKey = `${name}.$transcripts.`;
   const forgetEndedSessions = async (current) => {
@@ -3390,7 +3426,7 @@ function createState({ name, initial, session, root, claude, report, changed: re
     for (const key of Object.keys(declared.session)) {
       const saved = await read("session", key, from);
       if (saved !== undefined)
-        await write("session", key, saved, to);
+        await write("session", key, saved, to, { value: unread });
     }
   };
   const hasSaved = async (owner) => (await claude.store.keys()).some((key) => key.startsWith(`${name}.`) && key.endsWith(`.sessions.${owner}`));
@@ -3410,9 +3446,7 @@ function createState({ name, initial, session, root, claude, report, changed: re
       target[key] = frozen(name, `${lifetime}.${key}`, value);
       if (lifetime !== "memory") {
         const owner = lifetime === "project" ? projectRoot : sessionId;
-        inTurn(() => write(lifetime, key, value, owner)).catch((error) => {
-          report({ id: `state:${lifetime}.${key}`, message: `Could not keep state.${lifetime}.${key}`, error });
-        });
+        keep(lifetime, key, value, owner, unread);
       }
       changed(`${lifetime}.${key}`);
       return true;
@@ -3444,7 +3478,12 @@ function createState({ name, initial, session, root, claude, report, changed: re
       if (source === "fork")
         await copySession(sessionId, nextSession);
       return loadGroups(["memory", "session"], { root: projectRoot, session: nextSession });
-    })
+    }),
+    async end() {
+      isEnding = true;
+      await Promise.all([...unwritten.values()].map(({ lifetime, key, value, owner, seen }) => keep(lifetime, key, value, owner, seen)));
+      isEnding = false;
+    }
   };
 }
 function declaredGroups(name, initial) {
@@ -4385,6 +4424,8 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
   let unheldRequests = 0;
   let collected;
   let collecting = 0;
+  let handOff;
+  let pressLeft;
   let queued;
   let isCooling = false;
   const partList = () => {
@@ -4494,10 +4535,12 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
   const collect = async (run) => {
     collecting += 1;
     collected ??= [];
+    const handedOff = new Promise((resolve) => handOff = resolve);
     try {
-      await run();
+      await Promise.race([run(), handedOff]);
     } finally {
       collecting -= 1;
+      handOff = undefined;
     }
     const mine = collected;
     collected = collecting === 0 ? undefined : [];
@@ -4949,6 +4992,15 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
     widgets: { add: addWidget },
     styles: { add: addStyle },
     asked,
+    async leavePress() {
+      if (handOff !== undefined) {
+        const release = handOff;
+        handOff = undefined;
+        pressLeft = new Promise((resolve) => claude.clock.after(0, () => resolve(pressLeft = undefined)));
+        release();
+      }
+      await pressLeft;
+    },
     isPersonActing: () => askedDepth > 0 || collecting > 0,
     async answerInput(run, passInput) {
       const before = unheldRequests;
@@ -5804,7 +5856,7 @@ function drawnParts({ claude, report, press }) {
     const generation = generationOf(mod, part);
     if (drawn.get(key)?.generation === generation)
       return;
-    const keep = (data, failure) => {
+    const keep = (data, failure, isInstalling = false) => {
       const before = drawn.get(key);
       const isChanged = before === undefined || before.failure !== failure || JSON.stringify(before.data?.tree) !== JSON.stringify(data?.tree);
       const rule = data === null ? undefined : refusal(data.tree, insideData);
@@ -5813,7 +5865,7 @@ function drawnParts({ claude, report, press }) {
         toldRefusals.add(told);
         report(`refused:${mod}/${part ?? "markdown"}`, `${name} drew what Claude Code refuses`, new Error(rule));
       }
-      remember(drawn, key, { data, ...failure === undefined ? {} : { failure }, isRefused: rule !== undefined, generation });
+      remember(drawn, key, { data, ...failure === undefined ? {} : { failure }, ...rule === undefined ? {} : { refusal: rule }, ...isInstalling ? { isInstalling: true } : {}, generation });
       if (data !== null && rule === undefined)
         remember(lastGood, shown, data);
       if (generationOf(mod, part) !== generation)
@@ -5822,7 +5874,7 @@ function drawnParts({ claude, report, press }) {
     };
     const pending = drawing.get(key) ?? claude.cmod.call({ to: mod, method: partMethods.draw, input }).then((data) => keep(data ?? null), (error) => {
       if (isStillInstalling(mod, error))
-        return keep(drawn.get(key)?.data ?? null);
+        return keep(drawn.get(key)?.data ?? null, undefined, true);
       if (isRefill && isUnanswered(error))
         return true;
       report(`draw:${mod}`, `${name} drew nothing`, error);
@@ -5840,7 +5892,7 @@ function drawnParts({ claude, report, press }) {
       const shown = shownBy.get(key) ?? "";
       if (entry !== undefined)
         remember(drawn, key, entry);
-      const data = entry !== undefined && entry.data !== null && !entry.isRefused ? entry.data : lastGood.get(shown);
+      const data = entry !== undefined && entry.data !== null && entry.refusal === undefined ? entry.data : lastGood.get(shown);
       if (data === undefined)
         return;
       remember(lastGood, shown, data);
@@ -5855,6 +5907,18 @@ function drawnParts({ claude, report, press }) {
     },
     failure(mod, cached) {
       return drawn.get(keyOf(mod, cached))?.failure;
+    },
+    emptyReason(mod, cached) {
+      const entry = drawn.get(keyOf(mod, cached));
+      if (entry === undefined)
+        return { kind: "waiting" };
+      if (entry.failure !== undefined)
+        return { kind: "failed" };
+      if (entry.refusal !== undefined)
+        return { kind: "refused", rule: entry.refusal };
+      if (entry.isInstalling === true && entry.data === null)
+        return { kind: "installing" };
+      return entry.data?.tree === null ? { kind: "null" } : { kind: "waiting" };
     },
     forget(mod, ids) {
       forgotten += 1;
@@ -6788,10 +6852,21 @@ ${String(asked.input.session)}`, asked);
     }
   };
 }
+function afterPress(claude, leavePress) {
+  if (claude.plugin.name === cmodPluginName)
+    return claude;
+  const call = async (input) => {
+    if (input.to === cmodPluginName)
+      await leavePress();
+    return claude.cmod.call(input);
+  };
+  return { ...claude, cmod: { call } };
+}
 async function createMod(definition, runtime) {
   const { router, toaster } = runtime;
   const report = (failure) => void toaster.fail(failure);
-  const claude = answeringOwnCalls(withBareRefusals(runtime.claude), router);
+  let leavePress = async () => {};
+  const claude = afterPress(answeringOwnCalls(withBareRefusals(runtime.claude), router), () => leavePress());
   const added = [];
   const announce = (feature) => {
     added.push(feature);
@@ -6820,6 +6895,7 @@ async function createMod(definition, runtime) {
     report: (error) => report({ id: "interfaces", message: "A provider listener failed", error })
   });
   const area = createUi({ name: definition.name, claude, router, report, announce, mod: () => mod, borrowed, nextDraw: runtime.nextDraw, provided: () => provided.provided() });
+  leavePress = area.leavePress;
   const files = createModFiles({ name: definition.name, served: () => provided.serveProvider(filesInterface), places, report });
   const askParent = async () => {
     if (definition.name === cmodPluginName)
@@ -7143,6 +7219,10 @@ async function createMod(definition, runtime) {
     });
     return next(e);
   });
+  router.add("classic.SessionEnd", async (e, next) => {
+    await modState.end();
+    return next(e);
+  });
   router.add("classic.UserPromptSubmit", async (e, next) => {
     staleCwd = undefined;
     await followSession();
@@ -7385,7 +7465,6 @@ var lifecycle;
 var permissionCheck;
 var registered;
 var lockedRetryMs = [100, 300, 600];
-var heldLock = "Lock file is already being held";
 var timers2 = globalThis;
 async function whenUnlocked(write) {
   for (const waitMs of lockedRetryMs) {
@@ -7766,13 +7845,21 @@ function program(options) {
       state = "starting";
       claude.clock.after(Math.random() * retryWithinMs, () => following(checkLease(file)));
     };
+    let trackedMs;
+    const trackChanged = async (file) => {
+      const changedMs = (await claude.fs.stat(file).catch(ifMissing(undefined)))?.mtimeMs;
+      if (changedMs === undefined || changedMs === trackedMs)
+        return;
+      trackedMs = changedMs;
+      await track(file);
+    };
     const follow = async (file) => {
       isFollowing = true;
       if (!isWatching) {
         isWatching = true;
         const programs = interfaces.serveProvider(programsInterface);
         programs.onChange({ mod: mod.name, program: basename3(executable) }, () => following(track(file)));
-        claude.clock.every(leaseCheckMs, () => following(checkLease(file).then(() => isFollowing && state === "starting" ? track(file) : undefined)));
+        claude.clock.every(leaseCheckMs, () => following(checkLease(file).then(() => isFollowing && state === "starting" ? trackChanged(file) : undefined)));
       }
       await track(file);
     };
@@ -8005,7 +8092,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-OEzSs7/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-5r09H5/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8023,10 +8110,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-OEzSs7/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-5r09H5/release/src/state.ts
 var initialState = { session: { isOn: false }, memory: { hasTools: false, recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-OEzSs7/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-5r09H5/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8046,7 +8133,7 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-OEzSs7/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-5r09H5/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8291,7 +8378,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-OEzSs7/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-5r09H5/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
