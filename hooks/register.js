@@ -360,7 +360,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.13.0";
+var coreVersion = "20.16.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -3312,9 +3312,22 @@ var listeners = new WeakMap;
 function sessionKeyOf(name, key, session) {
   return `${name}.${key}.sessions.${session}`;
 }
+var reading;
+function readsOf(run) {
+  const outer = reading;
+  const reads = new Set;
+  reading = reads;
+  try {
+    return [run(), reads];
+  } finally {
+    reading = outer;
+    for (const read of reads)
+      outer?.add(read);
+  }
+}
 function createState({ name, initial, session, root, claude, report, changed: redraw, forkParent }) {
-  const changed = () => {
-    redraw();
+  const changed = (key) => {
+    redraw(key);
     for (const listener of listeners.get(state) ?? [])
       listener();
   };
@@ -3381,6 +3394,11 @@ function createState({ name, initial, session, root, claude, report, changed: re
   };
   const hasSaved = async (owner) => (await claude.store.keys()).some((key) => key.startsWith(`${name}.`) && key.endsWith(`.sessions.${owner}`));
   const group = (lifetime) => new Proxy(current[lifetime], {
+    get(target, key) {
+      if (typeof key === "string")
+        reading?.add(`${lifetime}.${key}`);
+      return Reflect.get(target, key);
+    },
     set(target, key, value) {
       if (typeof key !== "string")
         throw new Error(`${name}: mod.state.${lifetime} keys are text, not ${String(key)}.`);
@@ -3395,7 +3413,7 @@ function createState({ name, initial, session, root, claude, report, changed: re
           report({ id: `state:${lifetime}.${key}`, message: `Could not keep state.${lifetime}.${key}`, error });
         });
       }
-      changed();
+      changed(`${lifetime}.${key}`);
       return true;
     }
   });
@@ -4343,6 +4361,8 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
   const readPanes = () => syncPanes().catch((error) => claude.ui.warn("panes:read", `${name} keeps its panes' open, shown, and focused state from before: ${messageOf(error)}`));
   const requestedSizes = new Map;
   const styles = new Set;
+  const styleReads = new Set;
+  const paneReads = new Set;
   const markdownRenders = new Map;
   let read;
   let stylers = [];
@@ -4622,7 +4642,10 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       readPanes();
       const table = claude.ui.resolve(e);
       try {
-        return drawWith(table, () => init.render(mod(), { ...e.props, surface: e.surface, params: added.params }), markdownIn(table, styledAt(e, e.props.bodyColumns)));
+        const [drawn, reads] = readsOf(() => drawWith(table, () => init.render(mod(), { ...e.props, surface: e.surface, params: added.params }), markdownIn(table, styledAt(e, e.props.bodyColumns))));
+        for (const read of reads)
+          paneReads.add(read);
+        return drawn;
       } catch (error) {
         paneLogs.get(init.id)?.(`threw: ${messageOf(error)}`);
         return drawWith(table, () => Text({ color: "error", children: `The ${init.title} pane could not draw: ${messageOf(error)}` }));
@@ -4794,7 +4817,12 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       throw new Error(`${name}: ${feature} is already added. Add one style per kind.`);
     styles.add(feature);
     announce(feature);
-    const Component = (props) => render(mod(), props);
+    const Component = (props) => {
+      const [drawn, reads] = readsOf(() => render(mod(), props));
+      for (const read of reads)
+        styleReads.add(read);
+      return drawn;
+    };
     const stop = (subscription) => () => {
       subscription?.remove();
       if (markdown !== undefined && markdownRenders.delete(markdown.markdown))
@@ -4947,6 +4975,7 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       return;
     },
     markdownIn,
+    markdownDrawing,
     restyled: (stylers) => hear(stylers, true),
     relisted() {
       send({ parts: partList() });
@@ -4956,13 +4985,13 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       beforeStart = undefined;
       send({ ...held, parts: partList(), isStart: true });
     },
-    changed() {
+    changed(key) {
       if (widgets.size > 0 || parts.size > 0)
         send({ redraw: true });
-      if (openPanes.size === 0 && styles.size === 0)
-        return;
-      claude.ui.invalidate("ui.render");
-      if (isResizeQueued)
+      const isDrawnFrom = key === undefined ? openPanes.size > 0 || styles.size > 0 : openPanes.size > 0 && paneReads.has(key) || styles.size > 0 && styleReads.has(key);
+      if (isDrawnFrom)
+        claude.ui.invalidate("ui.render");
+      if (openPanes.size === 0 || isResizeQueued)
         return;
       isResizeQueued = true;
       Promise.resolve().then(() => {
@@ -5744,6 +5773,7 @@ function shownAs(mod, input) {
   return `${mod}\x00${JSON.stringify(part)}`;
 }
 var keptDrawings = 200;
+var refilledParts = 20;
 function remember(kept, key, value) {
   kept.delete(key);
   kept.set(key, value);
@@ -5761,37 +5791,43 @@ function drawnParts({ claude, report, press }) {
   const keyOf = (mod, cached) => `${mod}\x00${cached}`;
   const generationOf = (mod, part) => Math.max(generations.get(mod) ?? 0, part === undefined ? 0 : generations.get(keyOf(mod, part)) ?? 0);
   const toldRefusals = new Set;
+  const asked = new Map;
+  const fill = (mod, cached, input, name) => {
+    const key = keyOf(mod, cached);
+    const part = partOf(input);
+    const shown = shownAs(mod, input);
+    remember(shownBy, key, shown);
+    remember(asked, key, { mod, cached, input, name });
+    const generation = generationOf(mod, part);
+    if (drawn.get(key)?.generation === generation)
+      return;
+    const keep = (data, failure) => {
+      const before = drawn.get(key);
+      const isChanged = before === undefined || before.failure !== failure || JSON.stringify(before.data?.tree) !== JSON.stringify(data?.tree);
+      const rule = data === null ? undefined : refusal(data.tree, insideData);
+      const told = `${mod}\x00${part ?? ""}\x00${rule}`;
+      if (rule !== undefined && !toldRefusals.has(told)) {
+        toldRefusals.add(told);
+        report(`refused:${mod}/${part ?? "markdown"}`, `${name} drew what Claude Code refuses`, new Error(rule));
+      }
+      remember(drawn, key, { data, ...failure === undefined ? {} : { failure }, isRefused: rule !== undefined, generation });
+      if (data !== null && rule === undefined)
+        remember(lastGood, shown, data);
+      if (generationOf(mod, part) !== generation)
+        claude.ui.invalidate("ui.render");
+      return isChanged;
+    };
+    const pending = drawing.get(key) ?? claude.cmod.call({ to: mod, method: partMethods.draw, input }).then((data) => keep(data ?? null), (error) => {
+      if (isStillInstalling(mod, error))
+        return keep(drawn.get(key)?.data ?? null);
+      report(`draw:${mod}`, `${name} drew nothing`, error);
+      return keep(drawn.get(key)?.data ?? null, messageOf(error));
+    }).finally(() => drawing.delete(key));
+    drawing.set(key, pending);
+    return pending;
+  };
   return {
-    fill(mod, cached, input, name) {
-      const key = keyOf(mod, cached);
-      const part = partOf(input);
-      const shown = shownAs(mod, input);
-      remember(shownBy, key, shown);
-      const generation = generationOf(mod, part);
-      if (drawn.get(key)?.generation === generation)
-        return;
-      const keep = (data, failure) => {
-        const rule = data === null ? undefined : refusal(data.tree, insideData);
-        const told = `${mod}\x00${part ?? ""}\x00${rule}`;
-        if (rule !== undefined && !toldRefusals.has(told)) {
-          toldRefusals.add(told);
-          report(`refused:${mod}/${part ?? "markdown"}`, `${name} drew what Claude Code refuses`, new Error(rule));
-        }
-        remember(drawn, key, { data, ...failure === undefined ? {} : { failure }, isRefused: rule !== undefined, generation });
-        if (data !== null && rule === undefined)
-          remember(lastGood, shown, data);
-        if (generationOf(mod, part) !== generation)
-          claude.ui.invalidate("ui.render");
-      };
-      const pending = drawing.get(key) ?? claude.cmod.call({ to: mod, method: partMethods.draw, input }).then((data) => keep(data ?? null), (error) => {
-        if (isStillInstalling(mod, error))
-          return keep(drawn.get(key)?.data ?? null);
-        report(`draw:${mod}`, `${name} drew nothing`, error);
-        keep(drawn.get(key)?.data ?? null, messageOf(error));
-      }).finally(() => drawing.delete(key));
-      drawing.set(key, pending);
-      return pending;
-    },
+    fill,
     element(mod, cached, keyPrefix, name, reportId) {
       const key = keyOf(mod, cached);
       const entry = drawn.get(key);
@@ -5818,6 +5854,15 @@ function drawnParts({ claude, report, press }) {
       forgotten += 1;
       for (const key of ids?.map((id) => keyOf(mod, id)) ?? [mod])
         generations.set(key, forgotten);
+    },
+    async refill(mod) {
+      const stale = [...asked].filter(([key, each]) => each.mod === mod && drawn.get(key)?.generation !== generationOf(mod, partOf(each.input))).map(([, each]) => each);
+      if (stale.length === 0)
+        return false;
+      if (stale.length > refilledParts || stale.some(({ input }) => ("markdown" in input) || input["turn"] !== undefined))
+        return true;
+      await new Promise((resolve) => claude.clock.after(0, resolve));
+      return (await Promise.all(stale.map(({ cached, input, name }) => fill(mod, cached, input, name) ?? false))).includes(true);
     }
   };
 }
@@ -6780,8 +6825,8 @@ async function createMod(definition, runtime) {
     forkedFrom = parent;
     return parent;
   });
-  const stateChanged = () => {
-    area.changed();
+  const stateChanged = (key) => {
+    area.changed(key);
     runtime.installer.changed();
   };
   const modState = createState({ name: definition.name, initial: definition.state ?? {}, session, root, claude, report, changed: stateChanged, forkParent });
@@ -7121,7 +7166,7 @@ async function createMod(definition, runtime) {
     tellRefusedPress(to, error);
   });
   parts = drawnParts({ claude, report: reportPart, press: (to, input) => servedParts === undefined ? pressElsewhere(to, input) : servedParts.press(to, input) });
-  const served = runtime.serveCmodPlugin?.({ claude, router, store: runtime.store, project: () => modState.root, report: reportPart, clear: (id) => toaster.toast.dismiss(id), tellRefusedPress, parts, markdownIn: area.markdownIn, tellStylers: area.restyled });
+  const served = runtime.serveCmodPlugin?.({ claude, router, store: runtime.store, project: () => modState.root, report: reportPart, clear: (id) => toaster.toast.dismiss(id), tellRefusedPress, parts, markdownIn: area.markdownIn, markdownDrawing: area.markdownDrawing, tellStylers: area.restyled });
   const conversations = served?.conversations;
   const widgets = served?.widgets;
   servedParts = served?.parts;
@@ -7924,7 +7969,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-XKTHjh/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-cCLKc8/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -7942,10 +7987,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-XKTHjh/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-cCLKc8/release/src/state.ts
 var initialState = { session: { isOn: false }, memory: { hasTools: false } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-XKTHjh/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-cCLKc8/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8178,7 +8223,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-XKTHjh/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-cCLKc8/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.15]
+
+### Changed
+- A session with totalrecall on redraws the conversation only when something it shows changed, so an idle session uses less CPU. This needs cmod 20.16.0.
+
 ## [0.7.14]
 
 ### Changed
