@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.19]
+
+### Fixed
+- A session whose recall is set by `/totalrecall`, not by its agent file, keeps recall on when totalrecall restarts. Before, a restart could turn it off until the next `/totalrecall`. This needs cmod 20.17.6.
+
 ## [0.7.18]
 
 ### Changed
