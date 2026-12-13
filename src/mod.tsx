@@ -205,14 +205,18 @@ export const totalrecall = defineMod({
       return { from: SessionId.parse(copyOf) }
     })
 
+    let compactedAt: number | undefined
     sessions.current.onTurnEnd(async (turn) => {
       if (own().copyOf !== undefined) {
         if (turn.openedAt >= setUpAt && (await sessions.get(sessions.current.id)).process?.hasBackgroundWork !== true) await sessions.current.end()
         return
       }
       if (!isOn) return
+      const contexts = (await sessions.current.contexts()).length
+      if (compactedAt === contexts) return
       const { contextWindow } = await sessions.current.usage()
       if (contextWindow.size === undefined || (await keptTokens()) < contextWindow.size * COMPACT_AT) return
+      compactedAt = contexts
       await commands.run('compact')
     })
 

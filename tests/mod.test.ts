@@ -224,6 +224,26 @@ test('a recall session compacts Claude Code’s own copy once it passes 80% of t
   expect(ran).toEqual(['compact'])
 })
 
+test('the /compact turn that ends a full context does not compact the next one again', async () => {
+  const { tested, ran } = setup()
+  tested.fakes.session.usage = (async () => ({ startedAt: Date.now(), context: { window: 1_000 }, rateLimits: [] })) as never
+  await tested.type('/totalrecall')
+  await tested.add({ type: Prompt, text: 'x'.repeat(4_000) })
+  await tested.endTurn()
+  await tested.settle()
+  expect(ran).toEqual(['compact'])
+  await tested.add({ type: Prompt, text: '/compact' })
+  await tested.add({ type: Prompt, text: '<chat>\n0+1|user: hello\n</chat>' })
+  await tested.endTurn()
+  await tested.settle()
+  await tested.compact()
+  expect(ran).toEqual(['compact'])
+  await tested.add({ type: Prompt, text: 'x'.repeat(4_000) })
+  await tested.endTurn()
+  await tested.settle()
+  expect(ran).toEqual(['compact', 'compact'])
+})
+
 const MAIL = { id: 7, session: 'test-session', from: 'jarvis', fromTitle: 'jarvis', type: 'prompt', text: 'Ship the release notes\nThen tell me.', via: [], asUser: false, sentAt: '2026-12-11T10:00:00.000Z' }
 
 const branched = async (given: { sessions?: object[]; mail?: object[] } = {}) => {
