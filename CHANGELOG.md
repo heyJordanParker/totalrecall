@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.18]
+
+### Changed
+- The recall badge draws as cmod's pill-shaped badge, with rounded ends where the terminal has a Nerd Font. This needs cmod 20.17.0.
+
 ## [0.7.17]
 
 ### Changed

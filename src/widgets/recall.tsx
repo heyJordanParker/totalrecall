@@ -1,8 +1,9 @@
 import { AbovePrompt, BelowPrompt, type WidgetInit } from '../../node_modules/@cmodjs/core/mod.js'
-import { Text } from '../../node_modules/@cmodjs/core/ui/elements.js'
+import { Badge } from '../../node_modules/@cmodjs/core/ui/components.js'
+import { Text, type Color } from '../../node_modules/@cmodjs/core/ui/elements.js'
 import type { Recall, TotalrecallState } from '../state.js'
 
-const COLORS: Record<Recall['memory'], string> = { global: 'magenta', user: 'blue', project: 'green', local: 'yellow' }
+const COLORS: Record<Recall['memory'], Color> = { global: 'magenta', user: 'blue', project: 'green', local: 'yellow' }
 
 export const recallWidget: WidgetInit<TotalrecallState> = {
   id: 'recall',
@@ -14,7 +15,7 @@ export const recallWidget: WidgetInit<TotalrecallState> = {
     return (
       <Text>
         <Text dimColor>recall </Text>
-        <Text bold color="black" backgroundColor={COLORS[recall.memory]}>{` ${recall.memory} `}</Text>
+        <Badge color={COLORS[recall.memory]}>{recall.memory}</Badge>
         {recall.isBranched ? <Text dimColor> branched</Text> : null}
       </Text>
     )
