@@ -360,7 +360,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.16.0";
+var coreVersion = "20.17.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -5794,7 +5794,7 @@ function drawnParts({ claude, report, press }) {
   const generationOf = (mod, part) => Math.max(generations.get(mod) ?? 0, part === undefined ? 0 : generations.get(keyOf(mod, part)) ?? 0);
   const toldRefusals = new Set;
   const asked = new Map;
-  const fill = (mod, cached, input, name) => {
+  const draw = (mod, cached, input, name, isRefill) => {
     const key = keyOf(mod, cached);
     const part = partOf(input);
     const shown = shownAs(mod, input);
@@ -5822,12 +5822,15 @@ function drawnParts({ claude, report, press }) {
     const pending = drawing.get(key) ?? claude.cmod.call({ to: mod, method: partMethods.draw, input }).then((data) => keep(data ?? null), (error) => {
       if (isStillInstalling(mod, error))
         return keep(drawn.get(key)?.data ?? null);
+      if (isRefill && isUnanswered(error))
+        return true;
       report(`draw:${mod}`, `${name} drew nothing`, error);
       return keep(drawn.get(key)?.data ?? null, messageOf(error));
     }).finally(() => drawing.delete(key));
     drawing.set(key, pending);
     return pending;
   };
+  const fill = (mod, cached, input, name) => draw(mod, cached, input, name, false);
   return {
     fill,
     element(mod, cached, keyPrefix, name, reportId) {
@@ -5860,11 +5863,15 @@ function drawnParts({ claude, report, press }) {
     async refill(mod) {
       const stale = [...asked].filter(([key, each]) => each.mod === mod && drawn.get(key)?.generation !== generationOf(mod, partOf(each.input))).map(([, each]) => each);
       if (stale.length === 0)
-        return false;
-      if (stale.length > refilledParts || stale.some(({ input }) => ("markdown" in input) || input["turn"] !== undefined))
-        return true;
+        return "none";
+      if (stale.some(({ input }) => ("markdown" in input)))
+        return "everything";
+      if (stale.some(({ input }) => input["turn"] !== undefined))
+        return "turns";
+      if (stale.length > refilledParts)
+        return "parts";
       await new Promise((resolve) => claude.clock.after(0, resolve));
-      return (await Promise.all(stale.map(({ cached, input, name }) => fill(mod, cached, input, name) ?? false))).includes(true);
+      return (await Promise.all(stale.map(({ cached, input, name }) => draw(mod, cached, input, name, true) ?? false))).includes(true) ? "parts" : "none";
     }
   };
 }
@@ -6057,7 +6064,15 @@ var ListItem = hostComponent("ListItem", ({ onOpenChange, ...props }) => ({ ...p
     return Box({ ...isSelected === true ? { backgroundColor: palette().accent } : {}, paddingX: 1, children: Text({ wrap: "truncate-end", ...isSelected === true ? { bold: true } : {}, children: shown }) });
   return Box({ paddingX: 1, children: Button({ plain: true, dimColor: true, key, onPress, children: shown }) });
 });
-var Badge = hostComponent("Badge", ({ tone = "neutral", children }) => ({ tone, children }), ({ tone, children }) => Text({ ...textOf2(tone), children }));
+var pillCaps = { start: "", end: "" };
+var fillOf = ({ tone, color }) => color ?? (tone === undefined || tone === "neutral" ? palette().mutedForeground : palette()[toneTokens[tone]]);
+var Badge = hostComponent("Badge", (given) => ("color" in given) ? { color: given.color, children: given.children } : { tone: given.tone ?? "neutral", children: given.children }, (badge) => {
+  const fill = fillOf(badge);
+  const body = { backgroundColor: fill, color: palette().background, bold: true };
+  if (!drawnIn().hasNerdFont)
+    return Text({ ...body, children: [" ", badge.children, " "] });
+  return Text({ children: [Text({ color: fill, children: pillCaps.start }), Text({ ...body, children: badge.children }), Text({ color: fill, children: pillCaps.end })] });
+});
 var wordsOf = (children) => {
   const all = [children].flat(Infinity).filter((each) => each !== null && each !== undefined && typeof each !== "boolean");
   return all.every((each) => typeof each === "string" || typeof each === "number") ? all.join("") : undefined;
@@ -7971,7 +7986,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-vFxPNy/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-OGgtCl/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -7989,10 +8004,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-vFxPNy/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-OGgtCl/release/src/state.ts
 var initialState = { session: { isOn: false }, memory: { hasTools: false, recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-vFxPNy/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-OGgtCl/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8004,17 +8019,15 @@ var recallWidget = {
       return;
     return /* @__PURE__ */ h(Text, null, /* @__PURE__ */ h(Text, {
       dimColor: true
-    }, "recall "), /* @__PURE__ */ h(Text, {
-      bold: true,
-      color: "black",
-      backgroundColor: COLORS[recall.memory]
-    }, ` ${recall.memory} `), recall.isBranched ? /* @__PURE__ */ h(Text, {
+    }, "recall "), /* @__PURE__ */ h(Badge, {
+      color: COLORS[recall.memory]
+    }, recall.memory), recall.isBranched ? /* @__PURE__ */ h(Text, {
       dimColor: true
     }, " branched") : null);
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-vFxPNy/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-OGgtCl/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8249,7 +8262,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-vFxPNy/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-OGgtCl/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
