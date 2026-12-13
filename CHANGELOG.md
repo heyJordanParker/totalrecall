@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.14]
+
+### Changed
+- An idle session with totalrecall on no longer polls for Skill, file, and agent changes, so it costs almost no CPU. This needs cmod 20.13.0.
+
 ## [0.7.13]
 
 ### Changed

@@ -360,8 +360,8 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.10.0";
-var oldestCmodVersion = "20.6.0";
+var coreVersion = "20.13.0";
+var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
 }
@@ -3659,7 +3659,7 @@ function locatingPrograms(claude) {
 }
 
 // node_modules/@cmodjs/core/runtime/listing.js
-var fileKinds = ["agents", "skills"];
+var watchedKinds = ["agents"];
 var globOf = { agents: "**/*.md", skills: "*/SKILL.md" };
 var nameOf = (kind, { path, name }) => {
   if (name !== undefined)
@@ -3730,12 +3730,12 @@ function createListing({ claude, files, places, watches, run, report }) {
   };
   const subscribe = (kind, listener) => {
     listeners[kind].add(listener);
-    if (kind !== "tools" && listeners[kind].size === 1)
+    if (kind === "agents" && listeners[kind].size === 1)
       watchFolders(kind);
     return {
       remove() {
         listeners[kind].delete(listener);
-        if (kind !== "tools" && listeners[kind].size === 0)
+        if (kind === "agents" && listeners[kind].size === 0)
           watchFolders(kind);
       }
     };
@@ -3775,7 +3775,7 @@ function createListing({ claude, files, places, watches, run, report }) {
       onChange: (listener) => subscribe("skills", listener)
     },
     changed() {
-      for (const kind of fileKinds)
+      for (const kind of watchedKinds)
         if (listeners[kind].size > 0)
           watchFolders(kind);
       for (const kind of Object.keys(listeners))
@@ -5824,97 +5824,37 @@ function drawnParts({ claude, report, press }) {
 
 // node_modules/@cmodjs/core/runtime/watches.js
 import { picomatch } from "./cmod-vendor.js";
-var watchMs = 500;
-var missingEvery = 4;
-var watchedFiles = 2000;
-function createWatches(claude, report) {
-  const watches = new Set;
-  let polling;
-  let isPolling = false;
-  let ticks = 0;
-  const stampsOf = async (watch) => {
-    const { paths } = watch;
-    const stamps = new Map;
-    const missing = new Set;
-    const skipped = ticks % missingEvery === 0 ? new Set : watch.missing;
-    const visit = async (path, isMatch, depthLeft) => {
-      const stat = await claude.fs.stat(path).catch(ifMissing(undefined));
-      if (stat === undefined)
-        return;
-      if (stat.kind !== "dir") {
-        if (!isMatch(path))
-          return;
-        if (stamps.size === watchedFiles)
-          throw new Error(`fs.onChange watches at most ${watchedFiles} files, and ${paths.join(", ")} holds more, so it stopped. Watch a smaller folder.`);
-        return void stamps.set(path, stat.mtimeMs);
-      }
-      if (depthLeft === 0)
-        return;
-      for (const entry of await claude.fs.list(path).catch(ifMissing([])))
-        await visit(`${path}/${entry.name}`, isMatch, depthLeft - 1);
-    };
-    for (const path of paths) {
-      const scanned = picomatch.scan(path);
-      const base = scanned.isGlob ? scanned.base : path;
-      if (skipped.has(base)) {
-        missing.add(base);
-        continue;
-      }
-      if (scanned.isGlob)
-        await visit(base, picomatch(path, { dot: true }), scanned.glob.includes("**") ? Number.POSITIVE_INFINITY : scanned.glob.split("/").length);
-      else
-        await visit(path, () => true, Number.POSITIVE_INFINITY);
-      if (![...stamps.keys()].some((seen) => seen === base || seen.startsWith(`${base}/`)))
-        missing.add(base);
-    }
-    watch.missing = missing;
-    return stamps;
-  };
-  const stop = (watch) => {
-    watches.delete(watch);
-    if (watches.size > 0)
-      return;
-    polling?.cancel();
-    polling = undefined;
-  };
-  const stampsOrStop = (watch) => stampsOf(watch).catch((error) => {
-    stop(watch);
-    report({ id: "fs:onChange", message: "Could not read the files fs.onChange watches", error });
-    return;
-  });
-  const poll = async () => {
-    if (isPolling)
-      return;
-    isPolling = true;
-    ticks += 1;
-    try {
-      for (const watch of watches) {
-        const now = await stampsOrStop(watch);
-        if (now === undefined)
-          continue;
-        const before = watch.seen;
-        watch.seen = now;
-        if (before === undefined)
-          continue;
-        const changes = [
-          ...[...now].filter(([path, at]) => before.has(path) && before.get(path) !== at).map(([path]) => ({ path, type: "change" })),
-          ...[...now.keys()].filter((path) => !before.has(path)).map((path) => ({ path, type: "add" })),
-          ...[...before.keys()].filter((path) => !now.has(path)).map((path) => ({ path, type: "unlink" }))
-        ];
-        for (const change of changes)
-          await Promise.resolve().then(() => watch.listener(change)).catch((error) => report({ id: "fs:onChange", message: "The fs.onChange listener failed", error }));
-      }
-    } finally {
-      isPolling = false;
-    }
-  };
+
+// node_modules/@cmodjs/core/runtime/watched-files.js
+function isUnder(path, root) {
+  return path === root || path.startsWith(root === "/" ? "/" : `${root}/`);
+}
+
+// node_modules/@cmodjs/core/runtime/watches.js
+function createWatches(files, report) {
   return {
     add(paths, listener) {
-      const watch = { paths, listener, seen: undefined, missing: new Set };
-      watches.add(watch);
-      stampsOrStop(watch).then((stamps) => void (watch.seen ??= stamps));
-      polling ??= claude.clock.every(watchMs, () => void poll());
-      return { remove: () => stop(watch) };
+      const watched = paths.map((path) => {
+        const scanned = picomatch.scan(path);
+        if (!scanned.isGlob)
+          return { root: path, isMatch: (changed) => isUnder(changed, path) };
+        const isMatch = picomatch(path, { dot: true });
+        return { root: scanned.base === "" ? "/" : scanned.base, isMatch: (changed) => isMatch(changed) };
+      });
+      const roots = [...new Set(watched.map(({ root }) => root))];
+      const heard = (change) => {
+        if ("error" in change) {
+          subscription.remove();
+          report({ id: "fs:onChange", message: "Could not read the files fs.onChange watches", error: new Error(change.error) });
+          return;
+        }
+        if (roots.find((root) => watched.some((each) => each.root === root && each.isMatch(change.path))) !== change.root)
+          return;
+        Promise.resolve().then(() => listener({ path: change.path, type: change.type })).catch((error) => report({ id: "fs:onChange", message: "The fs.onChange listener failed", error }));
+      };
+      const listened = roots.map((root) => files().onChange({ root }, heard));
+      const subscription = { remove: () => listened.forEach((each) => each.remove()) };
+      return subscription;
     }
   };
 }
@@ -6864,7 +6804,7 @@ async function createMod(definition, runtime) {
     permissionRoutes: runtime.permissionRoutes
   });
   let followed;
-  const watches = createWatches(claude, report);
+  const watches = createWatches(() => provided.serveProvider(filesInterface), report);
   const listing = createListing({
     claude,
     files,
@@ -6905,6 +6845,8 @@ async function createMod(definition, runtime) {
   };
   router.add("classic.ConfigChange", async (e, next) => {
     const below = await next(e);
+    if (below.block === undefined && e.source === "skills")
+      listing.changed();
     if (below.block === undefined && settingsListeners.size > 0) {
       loadingSettings.push(settingsChangeOf(e));
       claude.clock.after(settingsLoadMs, () => void settingsLoaded());
@@ -7982,7 +7924,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-VQlbNt/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-XKTHjh/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8000,10 +7942,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-VQlbNt/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-XKTHjh/release/src/state.ts
 var initialState = { session: { isOn: false }, memory: { hasTools: false } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-VQlbNt/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-XKTHjh/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8236,7 +8178,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-VQlbNt/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-XKTHjh/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
