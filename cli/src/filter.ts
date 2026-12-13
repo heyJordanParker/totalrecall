@@ -81,11 +81,11 @@ const cacheOf = (request: Body): CacheMark => {
 }
 
 const joined = (messages: ApiMessage[]): ApiMessage[] => {
-  const out: { role: string; content: Block[] }[] = []
+  const out: (ApiMessage & { content: Block[] })[] = []
   for (const message of messages) {
     const previous = out.at(-1)
     if (previous !== undefined && previous.role === message.role && message.role !== 'assistant') previous.content.push(...blocksOf(message))
-    else out.push({ role: message.role, content: [...blocksOf(message)] })
+    else out.push({ ...message, content: [...blocksOf(message)] })
   }
   return out
 }
@@ -267,10 +267,10 @@ export class Filter {
     if (view.marked >= 0) places.push({ message: 0, block: instructions.length + view.marked })
     const here = { type: 'text', text: `device: ${device}${branches}` }
     const out: { role: string; content: Block[] }[] = [{ role: 'user', content: [...instructions, ...view.blocks, here, ...turn] }]
-    for (const message of joined(rest).filter((each) => blocksOf(each).length > 0)) {
+    for (const message of joined(rest)) {
       const previous = out.at(-1)!
       if (previous.role === message.role && message.role !== 'assistant') previous.content.push(...blocksOf(message))
-      else out.push({ role: message.role, content: [...blocksOf(message)] })
+      else out.push({ ...message, content: [...blocksOf(message)] })
     }
     places.push({ message: out.length - 1, block: out.at(-1)!.content.length - 1 })
     const cache = cacheOf(request)

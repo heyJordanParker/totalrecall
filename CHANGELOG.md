@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.22]
+
+### Fixed
+- Changing effort mid-session in a recall session works. Claude Code states the new effort in a message with no text, and the rewrite dropped the effort from it, so every request failed with "system content must contain at least one block" until a restart. 0.7.21's workaround of leaving that message out is gone, since it also dropped the effort.
+
 ## [0.7.21]
 
 ### Fixed
