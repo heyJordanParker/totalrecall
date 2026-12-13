@@ -360,7 +360,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.17.0";
+var coreVersion = "20.17.6";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -2306,6 +2306,7 @@ var conversationMethods = {
   cancel: "cmod:cancel",
   sessionColor: "cmod:sessionColor",
   sessionMetadata: "cmod:sessionMetadata",
+  currentSession: "cmod:currentSession",
   harnesses: "cmod:harnesses",
   start: "cmod:start"
 };
@@ -7239,6 +7240,8 @@ async function createMod(definition, runtime) {
       client.recolor(e.input);
       return { value: null };
     }
+    if (e.method === conversationMethods.currentSession && definition.name === cmodPluginName && conversations !== undefined)
+      return { value: { color: conversations.color(), metadata: await conversations.describedMetadata() ?? null } };
     if (e.method === conversationMethods.sessionMetadata && call.caller === cmodPluginName) {
       client.redescribe(e.input);
       return { value: null };
@@ -7301,6 +7304,19 @@ async function createMod(definition, runtime) {
     holdMailUntil: (started) => conversations?.holdMailUntil(started),
     ...servedParts === undefined ? {} : { parts: servedParts }
   });
+  const heardSession = async () => {
+    const held = await claude.cmod.call({ to: cmodPluginName, method: conversationMethods.currentSession, input: null }).catch((error) => {
+      if (!isStillInstalling(cmodPluginName, error) && !isNoMethod(cmodPluginName, conversationMethods.currentSession, error))
+        claude.ui.warn("session:held", `${definition.name} starts before it heard its session's metadata: ${messageOf(error)}`);
+      return null;
+    });
+    if (!isObject(held))
+      return;
+    if (isObject(held["color"]))
+      client.recolor(held["color"]);
+    if (isObject(held["metadata"]))
+      client.redescribe(held["metadata"]);
+  };
   const names = new Set;
   const reserveName = (type, name, taken) => {
     const key = `${type}:${name}`;
@@ -7325,6 +7341,9 @@ async function createMod(definition, runtime) {
     throw new MissingOptions(missing, missing.map((key) => definition.options?.[key]?.title ?? key));
   agentType = await failsAs("its session info did not load", async () => (await claude.session.info()).agentType);
   await failsAs("the details of its session did not load", () => followCurrent(session, undefined));
+  if (definition.name !== cmodPluginName)
+    await heardSession();
+  bind(imports);
   const returned = await failsAs("its setup function threw", () => definition.setup(mod));
   conversations?.ready();
   api = apiOf(definition.name, returned);
@@ -7986,7 +8005,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-OGgtCl/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-atPoTv/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8004,10 +8023,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-OGgtCl/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-atPoTv/release/src/state.ts
 var initialState = { session: { isOn: false }, memory: { hasTools: false, recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-OGgtCl/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-atPoTv/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8027,7 +8046,7 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-OGgtCl/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-atPoTv/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8262,7 +8281,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-OGgtCl/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-atPoTv/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
