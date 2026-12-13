@@ -7971,7 +7971,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-fM2Clm/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-vFxPNy/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -7989,18 +7989,32 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-fM2Clm/release/src/state.ts
-var initialState = { session: { isOn: false }, memory: { hasTools: false, recall: "" } };
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-vFxPNy/release/src/state.ts
+var initialState = { session: { isOn: false }, memory: { hasTools: false, recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-fM2Clm/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-vFxPNy/release/src/widgets/recall.tsx
+var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
   title: "Recall",
   areas: [BelowPrompt, AbovePrompt],
-  render: (mod) => mod.state.memory.recall === "" ? undefined : /* @__PURE__ */ h(Text, null, "recall: ", mod.state.memory.recall)
+  render: (mod) => {
+    const { recall } = mod.state.memory;
+    if (recall === null)
+      return;
+    return /* @__PURE__ */ h(Text, null, /* @__PURE__ */ h(Text, {
+      dimColor: true
+    }, "recall "), /* @__PURE__ */ h(Text, {
+      bold: true,
+      color: "black",
+      backgroundColor: COLORS[recall.memory]
+    }, ` ${recall.memory} `), recall.isBranched ? /* @__PURE__ */ h(Text, {
+      dimColor: true
+    }, " branched") : null);
+  }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-fM2Clm/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-vFxPNy/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8117,7 +8131,7 @@ var totalrecall = defineMod({
       const { memory, team, ...lines } = await memoryOf();
       isOn = memory !== undefined;
       isBranched = lines.isBranched;
-      mod.state.memory.recall = memory === undefined ? "" : `${memory}${isBranched ? ", branched" : ""}`;
+      mod.state.memory.recall = memory === undefined ? null : { memory, isBranched };
       if (memory !== undefined) {
         history = await historyOf(memory, team);
         addTools();
@@ -8235,7 +8249,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-fM2Clm/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-vFxPNy/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

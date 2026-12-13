@@ -134,7 +134,7 @@ export const totalrecall = defineMod({
       const { memory, team, ...lines } = await memoryOf()
       isOn = memory !== undefined
       isBranched = lines.isBranched
-      mod.state.memory.recall = memory === undefined ? '' : `${memory}${isBranched ? ', branched' : ''}`
+      mod.state.memory.recall = memory === undefined ? null : { memory, isBranched }
       if (memory !== undefined) {
         history = await historyOf(memory, team)
         addTools()

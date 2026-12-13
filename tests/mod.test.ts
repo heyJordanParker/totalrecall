@@ -157,13 +157,13 @@ test('the session’s own value wins over its agent’s, and /totalrecall off tu
 test('the prompt shows which recall the session runs, and nothing once it is off', async () => {
   const { tested } = setup()
   await tested.start()
-  expect((await tested.lines(BelowPrompt)).join('\n')).not.toContain('recall:')
+  expect((await tested.lines(BelowPrompt)).join('\n')).not.toContain('recall')
   await tested.type('/totalrecall')
-  expect((await tested.lines(BelowPrompt)).join('\n')).toContain('recall: global')
+  expect((await tested.lines(BelowPrompt)).join('\n')).toContain('recall  global')
   await tested.type('/totalrecall project branched')
-  expect((await tested.lines(BelowPrompt)).join('\n')).toContain('recall: project, branched')
+  expect((await tested.lines(BelowPrompt)).join('\n')).toContain('recall  project  branched')
   await tested.type('/totalrecall off')
-  expect((await tested.lines(BelowPrompt)).join('\n')).not.toContain('recall:')
+  expect((await tested.lines(BelowPrompt)).join('\n')).not.toContain('recall')
 })
 
 test('/totalrecall refuses a memory it does not know', async () => {
