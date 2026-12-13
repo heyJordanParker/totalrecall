@@ -8005,7 +8005,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-atPoTv/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-1uF24A/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8023,10 +8023,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-atPoTv/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-1uF24A/release/src/state.ts
 var initialState = { session: { isOn: false }, memory: { hasTools: false, recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-atPoTv/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-1uF24A/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8046,7 +8046,7 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-atPoTv/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-1uF24A/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8240,6 +8240,7 @@ var totalrecall = defineMod({
         return;
       return { from: SessionId.parse(copyOf) };
     });
+    let compactedAt;
     sessions.current.onTurnEnd(async (turn) => {
       if (own().copyOf !== undefined) {
         if (turn.openedAt >= setUpAt && (await sessions.get(sessions.current.id)).process?.hasBackgroundWork !== true)
@@ -8248,9 +8249,13 @@ var totalrecall = defineMod({
       }
       if (!isOn)
         return;
+      const contexts = (await sessions.current.contexts()).length;
+      if (compactedAt === contexts)
+        return;
       const { contextWindow } = await sessions.current.usage();
       if (contextWindow.size === undefined || await keptTokens() < contextWindow.size * COMPACT_AT)
         return;
+      compactedAt = contexts;
       await commands.run("compact");
     });
     mod.widgets.add(recallWidget);
@@ -8281,7 +8286,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-atPoTv/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-1uF24A/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

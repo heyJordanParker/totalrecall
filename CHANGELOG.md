@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.20]
+
+### Fixed
+- A recall session compacts once when it fills, not twice in a row. The turn that delivers the compaction's summary ended before the new context began, so it measured the full context again and asked for a second compaction.
+
 ## [0.7.19]
 
 ### Fixed
