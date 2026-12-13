@@ -109,6 +109,13 @@ test('a turn reads the system prompt and the person’s instructions, then the v
   expect(chat.message(0)).toMatchObject({ i: 0, kind: 'user', text: 'say hi' })
 })
 
+test('a message Claude Code sends with no blocks never reaches the pool, which refuses an empty message', async () => {
+  const { filter } = setup()
+  const answer = await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING, SESSION_START, { role: 'assistant', content: [{ type: 'text', text: 'hi' }] }, { role: 'user', content: [{ type: 'text', text: 'again' }] }, { role: 'system', content: [] }]) })
+  const sent = answer.body as { messages: { role: string; content: Block[] }[] }
+  expect(sent.messages.every((message) => message.content.length > 0)).toBe(true)
+})
+
 test('a turn reads none of auto memory: no MEMORY.md among the instructions, no memory section in the system prompt', async () => {
   const { filter } = setup()
   const guidance = '\nYou are an interactive agent that helps users.\n\n# Session-specific guidance\n - When the user types `/<skill-name>`, invoke it via Skill.\n'

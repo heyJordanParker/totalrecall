@@ -267,7 +267,7 @@ export class Filter {
     if (view.marked >= 0) places.push({ message: 0, block: instructions.length + view.marked })
     const here = { type: 'text', text: `device: ${device}${branches}` }
     const out: { role: string; content: Block[] }[] = [{ role: 'user', content: [...instructions, ...view.blocks, here, ...turn] }]
-    for (const message of joined(rest)) {
+    for (const message of joined(rest).filter((each) => blocksOf(each).length > 0)) {
       const previous = out.at(-1)!
       if (previous.role === message.role && message.role !== 'assistant') previous.content.push(...blocksOf(message))
       else out.push({ role: message.role, content: [...blocksOf(message)] })

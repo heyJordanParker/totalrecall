@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.21]
+
+### Fixed
+- A recall turn no longer fails with "system content must contain at least one block" when Claude Code's request carries an empty message. The rewrite leaves it out, so the session keeps working without a restart.
+
 ## [0.7.20]
 
 ### Fixed
