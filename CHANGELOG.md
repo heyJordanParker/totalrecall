@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.25]
+
+### Fixed
+- An idle session with totalrecall uses less CPU: it checks on the totalrecall program once a minute instead of every 5 seconds, and still hears at once when the program moves.
+
 ## [0.7.24]
 
 ### Fixed

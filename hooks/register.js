@@ -363,7 +363,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.17.17";
+var coreVersion = "20.18.5";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -4063,7 +4063,8 @@ function drawWith(table, draw, markdown) {
   const current = { table, markdown, drawnIn: tableFacts.get(table) ?? plainTerminal };
   drawing = current;
   try {
-    return built(current, draw());
+    const drawn = built(current, draw());
+    return drawn === dropped ? build(current, "Box", {}) : drawn;
   } finally {
     drawing = outer;
   }
@@ -4071,18 +4072,25 @@ function drawWith(table, draw, markdown) {
 function element(name) {
   return (props) => elementNamed(name, props);
 }
+var dropped = Symbol("an element its app does not draw");
 function build(current, name, props) {
   const lower = lowerings.get(name);
   if (lower !== undefined)
     return lower(props);
-  const ready = "children" in props ? { ...props, children: built(current, props.children) } : props;
-  if (name === "Markdown" && current.markdown !== undefined)
+  const { fallback, ...rest } = props;
+  const draw = current.table[name];
+  const isMarkdown = name === "Markdown" && current.markdown !== undefined;
+  if (draw === undefined && !isMarkdown)
+    return fallback === undefined || fallback === "drop" ? dropped : built(current, fallback);
+  const children = "children" in rest ? built(current, rest.children) : undefined;
+  const ready = "children" in rest ? { ...rest, children: children === dropped ? [] : children } : rest;
+  if (isMarkdown)
     return current.markdown(ready);
-  return current.table[name](ready);
+  return draw(ready);
 }
 function built(current, value) {
   if (Array.isArray(value))
-    return value.map((child) => built(current, child));
+    return value.map((child) => built(current, child)).filter((child) => child !== dropped);
   if (typeof value !== "object" || value === null || !(unbuilt in value))
     return value;
   const { name, props } = value[unbuilt];
@@ -4159,20 +4167,37 @@ function drawsFocusable(data, key) {
     return true;
   return Object.values(fields).some((each) => drawsFocusable(each, key));
 }
-function forClaudeCode(table, surface, open, facts = {}) {
+var claudeCodeKinds = {
+  terminal: ["Box", "Text", "Button", "Input", "Select", "Link", "Code", "Markdown", "Progress", "Client", "Raster", "Image"],
+  desktop: ["Box", "Text", "Button", "Input", "Select", "Svg", "Link", "Code", "Markdown", "Progress", "Client", "Shader", "Image"],
+  mobile: ["Box", "Text", "Button", "Input", "Select", "Svg", "Link", "Code", "Markdown", "Progress", "Shader", "Image"],
+  vscode: ["Box", "Text", "Button", "Input", "Select", "Svg", "Link", "Code", "Markdown", "Progress", "Image"]
+};
+var claudeCodeHotkeys = /^[0-9a-z!-/:-@[-`{-~]$/;
+function forClaudeCode(given, surface, open, facts = {}) {
+  const kinds = claudeCodeKinds[surface];
+  const table = Object.fromEntries(Object.entries(given).filter(([kind]) => kinds.includes(kind)));
   const { Button: button, Link: link, Image: image, Svg: svg, Raster: raster } = table;
-  const opening = (props) => {
+  const opening = (draw) => (given) => {
+    const { hotkey, ...unkeyed } = given;
+    const props = typeof hotkey === "string" && claudeCodeHotkeys.test(hotkey) ? given : unkeyed;
     const { href, ...rest } = props;
     if (typeof href !== "string")
-      return button(props);
+      return draw(props);
     const { label, children } = rest;
     const hasChildren = children !== undefined && !(Array.isArray(children) && children.length === 0);
-    if (surface !== "terminal" && href.startsWith("https:"))
+    if (surface !== "terminal" && href.startsWith("https:") && link !== undefined)
       return link({ href, ...typeof label === "string" ? { label } : {}, ...hasChildren ? { children } : {} });
-    return button({ ...rest, onPress: (press) => open(href, press) });
+    return draw({ ...rest, onPress: (press) => open(href, press) });
   };
   const named = (draw) => ({ label, ...rest }) => draw({ alt: label, ...rest });
-  const resolved = { ...table, Button: opening, Image: named(image), Svg: named(svg), Raster: ({ label, ...rest }) => raster(rest) };
+  const resolved = {
+    ...table,
+    ...button === undefined ? {} : { Button: opening(button) },
+    ...image === undefined ? {} : { Image: named(image) },
+    ...svg === undefined ? {} : { Svg: named(svg) },
+    ...raster === undefined ? {} : { Raster: ({ label, ...rest }) => raster(rest) }
+  };
   tableFacts.set(resolved, surface === "terminal" ? { ...plainTerminal, ...facts } : plainTerminal);
   return resolved;
 }
@@ -5817,7 +5842,19 @@ function* hoversOutsideKeys(node, inside, isInKeyedBox) {
   }
 }
 
+// node_modules/@cmodjs/core/runtime/widgets.js
+var areaComponents = { abovePrompt: "AbovePrompt", belowPrompt: "PromptHint", working: "Spinner", turnEnd: "TurnDuration", dashboard: "Pane" };
+
 // node_modules/@cmodjs/core/runtime/parts.js
+function componentOf2(input) {
+  if (input["turn"] !== undefined)
+    return "TurnDuration";
+  const area = input["area"];
+  return typeof area === "string" && area in areaComponents ? areaComponents[area] : "Pane";
+}
+function componentsOf(inputs) {
+  return [...new Set(inputs.map(componentOf2))];
+}
 function partOf(input) {
   const id = input["widget"] ?? input["page"];
   return typeof id === "string" ? id : undefined;
@@ -5928,15 +5965,14 @@ function drawnParts({ claude, report, press }) {
     async refill(mod) {
       const stale = [...asked].filter(([key, each]) => each.mod === mod && drawn.get(key)?.generation !== generationOf(mod, partOf(each.input))).map(([, each]) => each);
       if (stale.length === 0)
-        return "none";
+        return [];
       if (stale.some(({ input }) => ("markdown" in input)))
         return "everything";
-      if (stale.some(({ input }) => input["turn"] !== undefined))
-        return "turns";
-      if (stale.length > refilledParts)
-        return "parts";
+      if (stale.some(({ input }) => input["turn"] !== undefined) || stale.length > refilledParts)
+        return componentsOf(stale.map(({ input }) => input));
       await new Promise((resolve) => claude.clock.after(0, resolve));
-      return (await Promise.all(stale.map(({ cached, input, name }) => draw(mod, cached, input, name, true) ?? false))).includes(true) ? "parts" : "none";
+      const changes = await Promise.all(stale.map(({ cached, input, name }) => draw(mod, cached, input, name, true) ?? false));
+      return componentsOf(stale.filter((_, index) => changes[index] === true).map(({ input }) => input));
     }
   };
 }
@@ -7691,7 +7727,7 @@ function defineMod(definition) {
 // node_modules/@cmodjs/core/jobs/program.js
 import { basename as basename3 } from "./cmod-vendor.js";
 var backoffSeconds = [1, 2, 4, 8, 16];
-var leaseCheckMs = 5000;
+var leaseCheckMs = 60000;
 var staleMs = 15000;
 var retryWithinMs = 1000;
 var provideWithinMs = 60000;
@@ -8092,7 +8128,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-5r09H5/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C0QlVM/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8110,10 +8146,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-5r09H5/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C0QlVM/release/src/state.ts
 var initialState = { session: { isOn: false }, memory: { hasTools: false, recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-5r09H5/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C0QlVM/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8133,7 +8169,7 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-5r09H5/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C0QlVM/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8378,7 +8414,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-5r09H5/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C0QlVM/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
