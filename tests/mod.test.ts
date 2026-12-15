@@ -24,7 +24,7 @@ const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: strin
     agent: (...args: unknown[]) => (asked.push({ method: 'agent', args, device }), args[1] === 'Check the ads' ? CHECKER : null),
   }
   const ran: string[] = []
-  const oneclaude: { refusal?: string } = {}
+  const oneclaude: { refusal?: string; refused: number } = { refused: 0 }
   const agents = options.agents ?? []
   const files = Object.fromEntries(agents.map((agent) => [`/test/home/.claude/agents/${agent.name}.md`, `---\nname: ${agent.name}\ndescription: ${agent.name}\nmetadata:\n  totalrecall: ${JSON.stringify(agent.metadata)}\n---\nYou are the ${agent.name}.\n`]))
   const tested = testMod(totalrecall, {
@@ -36,11 +36,17 @@ const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: strin
     dependencies: {
       oneclaude: {
         addFilter: async (input: object) => {
-          if (oneclaude.refusal !== undefined) throw new Error(oneclaude.refusal)
+          if (oneclaude.refusal !== undefined) {
+            oneclaude.refused += 1
+            throw new Error(oneclaude.refusal)
+          }
           filters.push({ method: 'addFilter', input })
         },
         removeFilter: async (input: object) => {
-          if (oneclaude.refusal !== undefined) throw new Error(oneclaude.refusal)
+          if (oneclaude.refusal !== undefined) {
+            oneclaude.refused += 1
+            throw new Error(oneclaude.refusal)
+          }
           filters.push({ method: 'removeFilter', input })
         },
       } as never,
@@ -185,12 +191,36 @@ test('a metadata change from outside the session turns recall on without /totalr
 test('a recall change oneclaude refuses leaves the badge on the recall oneclaude still runs, and says why in the Log', async () => {
   const { tested, filters, oneclaude } = setup()
   await tested.type('/totalrecall')
-  oneclaude.refusal = "oneclaude is installing. Try again when it's ready."
+  oneclaude.refusal = 'oneclaude did not answer in time, so Claude Code went on without it.'
   await sessions.current.update({ metadata: { memory: 'off' } })
   await tested.settle()
   expect(urlOf(filters).pathname).toBe('/on')
   expect((await tested.lines(BelowPrompt)).join('\n')).toContain('recall  global')
-  expect(tested.shown.debug).toContain('totalrecall: recall stays global, as the change to off failed: oneclaude: oneclaude is installing. Try again when it\'s ready. Trigger: metadata change. Session entry: {"memory":"off"}. Agent none: {}. Filter call: addFilter /strip.')
+  expect(tested.shown.debug).toContain('totalrecall: recall stays global, as the change to off failed: oneclaude: oneclaude did not answer in time, so Claude Code went on without it. Trigger: metadata change. Session entry: {"memory":"off"}. Agent none: {}. Filter call: addFilter /strip.')
+})
+
+test('a recall change made while oneclaude installs lands once oneclaude is ready', async () => {
+  const { tested, filters, oneclaude } = setup()
+  await tested.type('/totalrecall')
+  const timers: { ms: number; fire: () => void }[] = []
+  tested.fakes.clock.after = (ms: number, fire: () => void) => (timers.push({ ms, fire }), { cancel: () => undefined })
+  const second = async () => {
+    for (const timer of timers.filter(({ ms }) => ms <= 1000)) {
+      timers.splice(timers.indexOf(timer), 1)
+      timer.fire()
+    }
+    await tested.settle()
+  }
+  oneclaude.refusal = "oneclaude is installing. Try again when it's ready."
+  await sessions.current.update({ metadata: { memory: 'off' } })
+  while (oneclaude.refused === 0) await second()
+  await second()
+  delete oneclaude.refusal
+  await second()
+  await second()
+  expect(urlOf(filters).pathname).toBe('/strip')
+  expect((await tested.lines(BelowPrompt)).join('\n')).not.toContain('recall')
+  expect(tested.shown.debug.filter((line) => line.includes('recall stays'))).toEqual([])
 })
 
 test('/totalrecall refuses a memory it does not know', async () => {

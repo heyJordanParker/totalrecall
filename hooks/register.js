@@ -338,7 +338,8 @@ function parsePreferences(value, path) {
   if (value !== undefined && (!isObject(value) || preferenceKeys.some((key) => value[key] !== undefined && typeof value[key] !== "boolean")))
     throw new Error(`${path} is not a map of cmod's preferences to true or false. Delete it, and cmod uses its defaults.`);
   const saved = isObject(value) ? value : {};
-  return { showsInstalledModErrors: saved["showsInstalledModErrors"] === true, servesWebUi: saved["servesWebUi"] === true, servesTailnet: saved["servesTailnet"] !== false, servesApi: saved["servesApi"] === true, runsAgentsAsSessions: saved["runsAgentsAsSessions"] === true, roundsBarEnds: saved["roundsBarEnds"] === true };
+  const until = saved["profileServeUntil"];
+  return { showsInstalledModErrors: saved["showsInstalledModErrors"] === true, servesWebUi: saved["servesWebUi"] === true, servesTailnet: saved["servesTailnet"] !== false, servesApi: saved["servesApi"] === true, runsAgentsAsSessions: saved["runsAgentsAsSessions"] === true, roundsBarEnds: saved["roundsBarEnds"] === true, ...typeof until === "string" && !Number.isNaN(Date.parse(until)) ? { profileServeUntil: until } : {} };
 }
 var nerdFontTerminals = ["herdr", "ghostty", "WezTerm"];
 function isNerdFontTerminal({ program, ...set }) {
@@ -363,7 +364,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "20.18.5";
+var coreVersion = "20.21.9";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -802,7 +803,7 @@ async function answerCall(name, api, e) {
   }
 }
 function dependencyCalls(claude, within) {
-  const methodsOf = (to) => new Proxy({}, { get: (_methods, method) => typeof method === "string" && method !== "then" ? (input) => within(`mod.dependencies.${to}.${method}`, claude.cmod.call({ to, method, input })) : undefined });
+  const methodsOf = (to) => new Proxy({}, { get: (_methods, method) => typeof method === "string" && method !== "then" ? (input) => within(`mod.dependencies.${to}.${method}`, whileInstalling(to, () => claude.cmod.call({ to, method, input }), claude.clock.after, callDeadline.ms)) : undefined });
   return new Proxy({}, { get: (_dependencies, to) => typeof to === "string" && to !== "then" ? methodsOf(to) : undefined });
 }
 function withBareRefusals(claude) {
@@ -831,18 +832,22 @@ function noMethod(name, method) {
 function isNoMethod(name, method, error) {
   return messageOf(error).endsWith(noMethod(name, method));
 }
+var installingText = " is installing. Try again when it's ready.";
 function stillInstalling(name) {
-  return `${name} is installing. Try again when it's ready.`;
+  return `${name}${installingText}`;
 }
 function isStillInstalling(name, error) {
   return messageOf(error).endsWith(stillInstalling(name));
 }
-async function whileCmodInstalls(call, after, givesUpMs) {
+function whileCmodInstalls(call, after, givesUpMs) {
+  return whileInstalling(cmodPluginName, call, after, givesUpMs);
+}
+async function whileInstalling(to, call, after, givesUpMs) {
   for (let waited = 0;; waited += installRetryMs) {
     try {
       return await call();
     } catch (error) {
-      if (!isStillInstalling(cmodPluginName, error) || waited >= givesUpMs)
+      if (!isStillInstalling(to, error) || waited >= givesUpMs)
         throw error;
       await new Promise((resolve) => after(installRetryMs, resolve));
     }
@@ -3263,9 +3268,13 @@ function createProviders({ name, call, changed, after, report }) {
     }
     return method === interfaceMethods.provided && asked.program === undefined ? run(asked) : undefined;
   };
+  const listening = new Map;
   const client = (named, identity) => providerClient(named, identity, (method, args) => {
     const asked = { interface: named, method, args, ...identity };
-    return beforeDeadline({ after }, callDeadline, methodName(named, method), () => identity.mod === name && identity.program === undefined ? run(asked) : call(identity.program === undefined ? identity.mod : cmodPluginName, interfaceMethods.provided, asked));
+    return beforeDeadline({ after }, callDeadline, methodName(named, method), async () => {
+      await Promise.all(listening.get(named) ?? []);
+      return identity.mod === name && identity.program === undefined ? run(asked) : call(identity.program === undefined ? identity.mod : cmodPluginName, interfaceMethods.provided, asked);
+    });
   }, (kind, event, matcher, listener, options) => {
     const id = `${named}#${nextListener += 1}`;
     heard.set(id, listener);
@@ -3275,6 +3284,10 @@ function createProviders({ name, call, changed, after, report }) {
       heard.delete(id);
       report(error);
     });
+    const pending = listening.get(named) ?? new Set;
+    pending.add(ready);
+    listening.set(named, pending);
+    ready.then(() => pending.delete(ready));
     return {
       ready,
       remove() {
@@ -4453,6 +4466,7 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
   let pressLeft;
   let queued;
   let isCooling = false;
+  let queuedWaiters = [];
   const partList = () => {
     const provides = [...provided(), ...markdownRenders.size > 0 ? [styleInterface] : []];
     return {
@@ -4520,7 +4534,9 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
   };
   const tellQueued = async () => {
     const needed = withChangedParts(merged(queued ?? []));
+    const waiting = queuedWaiters;
     queued = undefined;
+    queuedWaiters = [];
     if (needed.changed !== undefined) {
       isCooling = true;
       claude.clock.after(tellGapMs, () => {
@@ -4529,7 +4545,12 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
           tellQueued();
       });
     }
-    await tell(needed, false);
+    try {
+      await tell(needed, false);
+    } finally {
+      for (const resolve of waiting)
+        resolve();
+    }
   };
   const send = (update) => {
     if (collected !== undefined)
@@ -4537,10 +4558,15 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
     if (beforeStart !== undefined)
       return void beforeStart.push(update);
     if (askedDepth === 0) {
+      const told = new Promise((resolve) => queuedWaiters.push(resolve));
       if (queued !== undefined)
-        return void queued.push(update);
-      queued = [update];
-      return isCooling ? undefined : Promise.resolve().then(tellQueued);
+        queued.push(update);
+      else {
+        queued = [update];
+        if (!isCooling)
+          Promise.resolve().then(tellQueued);
+      }
+      return told;
     }
     const told = tell(withChangedParts(update), true).finally(() => askedCalls.delete(told));
     askedCalls.add(told);
@@ -5057,6 +5083,12 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
     markdownIn,
     markdownDrawing,
     restyled: (stylers) => hear(stylers, true),
+    told: async () => {
+      if (queued === undefined)
+        return;
+      isCooling = false;
+      await tellQueued();
+    },
     relisted() {
       send({ parts: partList() });
     },
@@ -5915,7 +5947,10 @@ function drawnParts({ claude, report, press }) {
       if (isRefill && isUnanswered(error))
         return true;
       report(`draw:${mod}`, `${name} drew nothing`, error);
-      return keep(drawn.get(key)?.data ?? null, messageOf(error));
+      if (!isUnanswered(error))
+        return keep(drawn.get(key)?.data ?? null, messageOf(error));
+      claude.ui.invalidate("ui.render");
+      return false;
     }).finally(() => drawing.delete(key));
     drawing.set(key, pending);
     return pending;
@@ -6308,6 +6343,7 @@ function createLifecycle(definition, permissionRoutes = () => {
   let imports;
   let raise;
   let settingsLoaded;
+  let told;
   let failure;
   let pluginOptions = options;
   let drawCount = 0;
@@ -6513,6 +6549,7 @@ function createLifecycle(definition, permissionRoutes = () => {
     imports = active.imports;
     raise = active.raise;
     settingsLoaded = active.settingsLoaded;
+    told = active.area.told;
     router = activeRouter;
     phase = "active";
     stopWatchingRecord();
@@ -6821,6 +6858,9 @@ ${String(asked.input.session)}`, asked);
     },
     async settingsLoaded() {
       await settingsLoaded?.();
+    },
+    async told() {
+      await told?.();
     },
     async start(claudeCalls, read) {
       if (runtime !== undefined)
@@ -7421,8 +7461,8 @@ async function createMod(definition, runtime) {
     ...servedParts === undefined ? {} : { parts: servedParts }
   });
   const heardSession = async () => {
-    const held = await claude.cmod.call({ to: cmodPluginName, method: conversationMethods.currentSession, input: null }).catch((error) => {
-      if (!isStillInstalling(cmodPluginName, error) && !isNoMethod(cmodPluginName, conversationMethods.currentSession, error))
+    const held = await whileCmodInstalls(() => claude.cmod.call({ to: cmodPluginName, method: conversationMethods.currentSession, input: null }), claude.clock.after, callDeadline.ms).catch((error) => {
+      if (!isNoMethod(cmodPluginName, conversationMethods.currentSession, error))
         claude.ui.warn("session:held", `${definition.name} starts before it heard its session's metadata: ${messageOf(error)}`);
       return null;
     });
@@ -7572,7 +7612,7 @@ async function startMod($, eventInput, passOn) {
       append: (args) => $.session.append(args),
       send: (args) => $.session.send(args)
     },
-    prompt: { submit: (args) => $.prompt.submit(args) },
+    prompt: { submit: (args) => $.prompt.submit(args), read: () => $.prompt.read() },
     turn: { abort: (args) => $.turn.abort(args) },
     model: { complete: (request, options) => $.model.complete(request, options) },
     command: { register: (command) => $.command.register(command), list: () => $.command.list(), run: (args) => $.command.run(args) },
@@ -7732,7 +7772,7 @@ var staleMs = 15000;
 var retryWithinMs = 1000;
 var provideWithinMs = 60000;
 function program(options) {
-  const { command, environment, singleInstance = false, isService = false, isWebApp = false, processType } = options;
+  const { command, environment, singleInstance = false, isService = false, isWebApp = false, processType, socket } = options;
   return ({ mod, announce, reserveName }) => {
     const { claude, report, spawnCmod, isInstalledCopy, interfaces } = engineOf(mod);
     const [executable] = command;
@@ -7750,8 +7790,10 @@ function program(options) {
       throw new Error(`${mod.name}: ${executable}'s processType is ${String(processType)}. Give ${processTypes.join(" or ")}.`);
     if (processType !== undefined && !isService)
       throw new Error(`${mod.name}: ${executable}'s processType names the launchd class of a service. Add isService: true.`);
+    if (socket !== undefined && !isService)
+      throw new Error(`${mod.name}: ${executable}'s socket is held by a service manager. Add isService: true.`);
     const holderFlags = isWebApp ? ["--web-app"] : [];
-    const serviceClass = processType === undefined ? [] : ["--process-type", processType];
+    const serviceClass = [...processType === undefined ? [] : ["--process-type", processType], ...socket === undefined ? [] : ["--socket", socket]];
     const request = { argv: command, env: { CMOD_DATA: mod.dataFolder, CMOD_CACHE: mod.cacheFolder, ...environment } };
     let state = "stopped";
     let address;
@@ -8128,7 +8170,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JrONwi/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-85gHYX/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8146,10 +8188,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JrONwi/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-85gHYX/release/src/state.ts
 var initialState = { session: { isOn: false, applied: null }, memory: { hasTools: false, recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JrONwi/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-85gHYX/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8169,7 +8211,7 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JrONwi/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-85gHYX/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8436,7 +8478,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JrONwi/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-85gHYX/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
