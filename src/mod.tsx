@@ -126,35 +126,52 @@ export const totalrecall = defineMod({
     const setUpAt = new Date().toISOString()
     let isOn = false
     let isBranched = false
-    const sync = async (): Promise<void> => {
-      if (mod.state.session.isOn) {
-        await remember({ memory: 'global' })
-        mod.state.session.isOn = false
-      }
-      const { memory, team, ...lines } = await memoryOf()
-      isOn = memory !== undefined
-      isBranched = lines.isBranched
-      mod.state.memory.recall = memory === undefined ? null : { memory, isBranched }
-      if (memory !== undefined) {
-        history = await historyOf(memory, team)
+    const sync = async (trigger: string): Promise<void> => {
+      const previous = mod.state.session.applied ?? null
+      let next = 'unknown'
+      let record = `Trigger: ${trigger}.`
+      const change = async () => {
+        if (mod.state.session.isOn) {
+          await remember({ memory: 'global' })
+          mod.state.session.isOn = false
+        }
+        const entry = sessions.current.metadata[NAME]
+        const agent = await agentRecall()
+        const { memory, team, isBranched: branched } = await memoryOf()
+        next = memory ?? 'off'
+        const call = memory !== undefined ? 'addFilter /on' : mod.state.memory.hasTools ? 'addFilter /strip' : 'removeFilter'
+        record = `Trigger: ${trigger}. Session entry: ${JSON.stringify(entry ?? null)}. Agent ${sessions.current.agentType ?? 'none'}: ${JSON.stringify(agent)}. Filter call: ${call}.`
+        if (memory === undefined) {
+          if (mod.state.memory.hasTools) await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/strip`, timeoutSeconds: 120, failOpen: true })
+          else await mod.dependencies.oneclaude.removeFilter({ name: NAME })
+          return { memory, isBranched: branched, history }
+        }
+        const nextHistory = await historyOf(memory, team)
         addTools()
         const copyOf = own().copyOf
         const query = new URLSearchParams({
           device: await deviceOf(),
-          history,
+          history: nextHistory,
           ...(team === undefined || memory === 'global' ? {} : { agent: sessions.current.agentType ?? 'claude' }),
-          ...(isBranched ? { branched: '1' } : {}),
+          ...(branched ? { branched: '1' } : {}),
           ...(copyOf === undefined ? {} : { copyOf }),
         })
         await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/on?${query}`, responses: true, timeoutSeconds: 120, failOpen: true })
-      } else if (mod.state.memory.hasTools) {
-        await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/strip`, timeoutSeconds: 120, failOpen: true })
-      } else {
-        await mod.dependencies.oneclaude.removeFilter({ name: NAME })
+        return { memory, isBranched: branched, history: nextHistory }
       }
+      const applied = await change().catch((error: unknown) => {
+        mod.log(`recall stays ${previous ?? 'off'}, as the change to ${next} failed: ${error instanceof Error ? error.message : String(error)} ${record}`, { level: 'warning' })
+        throw error
+      })
+      history = applied.history
+      isOn = applied.memory !== undefined
+      isBranched = applied.isBranched
+      mod.state.memory.recall = applied.memory === undefined ? null : { memory: applied.memory, isBranched: applied.isBranched }
+      mod.state.session.applied = applied.memory ?? 'off'
+      if (previous !== null && previous !== next && trigger !== '/totalrecall') mod.log(`recall went from ${previous} to ${next}. ${record}`, { level: 'warning' })
     }
 
-    const resync = (): void => void sync().catch((error: unknown) => mod.log(`could not add the filter: ${String(error)}`))
+    const resync = (trigger: string): void => void sync(trigger).catch(() => undefined)
 
     sessions.current.beforeContextEnd(async () => {
       if (!isOn) return undefined
@@ -236,21 +253,21 @@ export const totalrecall = defineMod({
           const agent = (await agentRecall()).memory
           const memory = asked ?? (lines !== undefined && isOn ? undefined : isOn ? 'off' : agent !== undefined && agent !== 'off' ? agent : 'global')
           await remember({ ...(memory === undefined ? {} : { memory: memory as Memory | 'off' }), ...(lines === undefined ? {} : { history: lines }) })
-          await sync()
+          await sync('/totalrecall')
           return isOn ? `Total recall is on. This session's history is ${history}${isBranched ? ', branched' : ''}.` : 'Total recall is off in this session.'
         },
       }),
     )
 
-    sessions.current.onSessionStart(() => sync())
+    sessions.current.onSessionStart(() => resync('SessionStart'))
     void (async () => {
-      for await (const event of sessions.current.subscribe()) if (event.kind === 'change' && event.part === 'metadata') resync()
+      for await (const event of sessions.current.subscribe()) if (event.kind === 'change' && event.part === 'metadata') resync('metadata change')
     })().catch((error: unknown) => mod.log(`stopped hearing metadata changes: ${String(error)}`))
     agents.onChange(() => {
       read.clear()
-      resync()
+      resync('agent file change')
     })
 
-    resync()
+    resync('setup')
   },
 })

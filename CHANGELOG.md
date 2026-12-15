@@ -2,6 +2,12 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.26]
+
+### Fixed
+- The recall badge always shows the recall the session really runs. Before, when a change to recall failed, such as while oneclaude was installing, the badge disappeared and the session stopped compacting from the chat, though its turns were still recalled.
+- A failed recall change, and a change to recall made by anything other than `/totalrecall`, now shows in the Log with what set it off, so `cmod log totalrecall` says why recall changed.
+
 ## [0.7.25]
 
 ### Fixed
