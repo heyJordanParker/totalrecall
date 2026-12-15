@@ -8170,7 +8170,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-85gHYX/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-hcxwdQ/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8188,10 +8188,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-85gHYX/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-hcxwdQ/release/src/state.ts
 var initialState = { session: { isOn: false, applied: null }, memory: { hasTools: false, recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-85gHYX/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-hcxwdQ/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8211,7 +8211,7 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-85gHYX/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-hcxwdQ/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8253,9 +8253,11 @@ var totalrecall = defineMod({
   setup(mod) {
     mod.use(program({ command: ["totalrecall", "serve"], isService: true }));
     let history = "everything";
+    const own = () => recallIn(sessions.current.metadata[NAME]);
+    const speaker = () => own().agent ?? sessions.current.agentType ?? "claude";
     const read = new Map;
     const agentRecall = () => {
-      const type = sessions.current.agentType;
+      const type = own().agent ?? sessions.current.agentType;
       if (type === undefined)
         return Promise.resolve({});
       const known = read.get(type) ?? agents.list().then((listed) => recallIn(listed.find((agent) => agent.name === type)?.metadata));
@@ -8268,7 +8270,6 @@ var totalrecall = defineMod({
     let computer;
     const computerOf = async () => computer ??= (await device.read()).name;
     const deviceOf = async () => `${await computerOf()}:${sessions.current.cwd}`;
-    const own = () => recallIn(sessions.current.metadata[NAME]);
     const memoryOf = async () => {
       const agent = await agentRecall();
       const memory = own().memory ?? agent.memory;
@@ -8278,7 +8279,7 @@ var totalrecall = defineMod({
     const historyOf = async (memory, team) => {
       if (memory === "global")
         return "everything";
-      const name = team ?? sessions.current.agentType ?? "claude";
+      const name = team ?? speaker();
       if (memory === "user")
         return `user/${name}`;
       if (memory === "project")
@@ -8334,7 +8335,7 @@ var totalrecall = defineMod({
         const { memory, team, isBranched: branched } = await memoryOf();
         next = memory ?? "off";
         const call = memory !== undefined ? "addFilter /on" : mod.state.memory.hasTools ? "addFilter /strip" : "removeFilter";
-        record = `Trigger: ${trigger}. Session entry: ${JSON.stringify(entry ?? null)}. Agent ${sessions.current.agentType ?? "none"}: ${JSON.stringify(agent)}. Filter call: ${call}.`;
+        record = `Trigger: ${trigger}. Session entry: ${JSON.stringify(entry ?? null)}. Agent ${own().agent ?? sessions.current.agentType ?? "none"}: ${JSON.stringify(agent)}. Filter call: ${call}.`;
         if (memory === undefined) {
           if (mod.state.memory.hasTools)
             await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/strip`, timeoutSeconds: 120, failOpen: true });
@@ -8348,7 +8349,7 @@ var totalrecall = defineMod({
         const query = new URLSearchParams({
           device: await deviceOf(),
           history: nextHistory,
-          ...team === undefined || memory === "global" ? {} : { agent: sessions.current.agentType ?? "claude" },
+          ...memory === "global" || team !== undefined ? { agent: speaker() } : {},
           ...branched ? { branched: "1" } : {},
           ...copyOf === undefined ? {} : { copyOf }
         });
@@ -8478,7 +8479,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-85gHYX/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-hcxwdQ/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

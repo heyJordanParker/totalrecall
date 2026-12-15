@@ -22,7 +22,7 @@ const MEMORIES = ['global', 'user', 'project', 'local'] as const
 type Memory = (typeof MEMORIES)[number]
 const LINES = ['linear', 'branched'] as const
 type Lines = (typeof LINES)[number]
-type Recall = { readonly memory?: Memory | 'off'; readonly team?: string; readonly history?: Lines; readonly copyOf?: string }
+type Recall = { readonly memory?: Memory | 'off'; readonly team?: string; readonly history?: Lines; readonly copyOf?: string; readonly agent?: string }
 const FIRST_LINE_CHARACTERS = 80
 const RECENT_MAIL = 200
 const HOME = /^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(?=\/|$)/
@@ -55,9 +55,12 @@ export const totalrecall = defineMod({
 
     let history = 'everything'
 
+    const own = (): Recall => recallIn(sessions.current.metadata[NAME])
+    const speaker = (): string => own().agent ?? sessions.current.agentType ?? 'claude'
+
     const read = new Map<string, Promise<Recall>>()
     const agentRecall = (): Promise<Recall> => {
-      const type = sessions.current.agentType
+      const type = own().agent ?? sessions.current.agentType
       if (type === undefined) return Promise.resolve({})
       const known = read.get(type) ?? agents.list().then((listed) => recallIn(listed.find((agent) => agent.name === type)?.metadata))
       read.set(type, known)
@@ -71,7 +74,6 @@ export const totalrecall = defineMod({
     const computerOf = async (): Promise<string> => (computer ??= (await device.read()).name)
     const deviceOf = async (): Promise<string> => `${await computerOf()}:${sessions.current.cwd}`
 
-    const own = (): Recall => recallIn(sessions.current.metadata[NAME])
     const memoryOf = async (): Promise<{ memory?: Memory; team?: string; isBranched: boolean }> => {
       const agent = await agentRecall()
       const memory = own().memory ?? agent.memory
@@ -81,7 +83,7 @@ export const totalrecall = defineMod({
 
     const historyOf = async (memory: Memory, team: string | undefined): Promise<string> => {
       if (memory === 'global') return 'everything'
-      const name = team ?? sessions.current.agentType ?? 'claude'
+      const name = team ?? speaker()
       if (memory === 'user') return `user/${name}`
       if (memory === 'project') return `project/${name}/${sessions.current.project.replace(HOME, '~')}`
       return `local/${name}/${await computerOf()}:${sessions.current.project}`
@@ -140,7 +142,7 @@ export const totalrecall = defineMod({
         const { memory, team, isBranched: branched } = await memoryOf()
         next = memory ?? 'off'
         const call = memory !== undefined ? 'addFilter /on' : mod.state.memory.hasTools ? 'addFilter /strip' : 'removeFilter'
-        record = `Trigger: ${trigger}. Session entry: ${JSON.stringify(entry ?? null)}. Agent ${sessions.current.agentType ?? 'none'}: ${JSON.stringify(agent)}. Filter call: ${call}.`
+        record = `Trigger: ${trigger}. Session entry: ${JSON.stringify(entry ?? null)}. Agent ${own().agent ?? sessions.current.agentType ?? 'none'}: ${JSON.stringify(agent)}. Filter call: ${call}.`
         if (memory === undefined) {
           if (mod.state.memory.hasTools) await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/strip`, timeoutSeconds: 120, failOpen: true })
           else await mod.dependencies.oneclaude.removeFilter({ name: NAME })
@@ -152,7 +154,7 @@ export const totalrecall = defineMod({
         const query = new URLSearchParams({
           device: await deviceOf(),
           history: nextHistory,
-          ...(team === undefined || memory === 'global' ? {} : { agent: sessions.current.agentType ?? 'claude' }),
+          ...(memory === 'global' || team !== undefined ? { agent: speaker() } : {}),
           ...(branched ? { branched: '1' } : {}),
           ...(copyOf === undefined ? {} : { copyOf }),
         })
