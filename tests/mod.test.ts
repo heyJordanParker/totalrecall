@@ -157,6 +157,40 @@ test('agents of one team share its history, and each message names the agent tha
   expect(urlOf(filters).searchParams.get('agent')).toBe('orchestrator')
 })
 
+test('a global session names its agent to the filter, as a team does', async () => {
+  const { tested, filters } = setup({ agents: [{ name: 'jarvis', metadata: { memory: 'global' } }] })
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'jarvis' })
+  await tested.settle()
+  expect(urlOf(filters).searchParams.get('history')).toBe('everything')
+  expect(urlOf(filters).searchParams.get('agent')).toBe('jarvis')
+})
+
+test('a global session with no agent names itself claude to the filter', async () => {
+  const { tested, filters } = setup()
+  await tested.type('/totalrecall')
+  expect(urlOf(filters).searchParams.get('agent')).toBe('claude')
+})
+
+test('a cto session whose recall entry names jarvis runs as jarvis, on jarvis’s memory', async () => {
+  const { tested, filters } = setup({ agents: [{ name: 'cto', metadata: {} }, { name: 'jarvis', metadata: { memory: 'global' } }] })
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'cto' })
+  await tested.settle()
+  await sessions.current.update({ metadata: { agent: 'jarvis' } })
+  await tested.settle()
+  expect(urlOf(filters).searchParams.get('history')).toBe('everything')
+  expect(urlOf(filters).searchParams.get('agent')).toBe('jarvis')
+})
+
+test('a session’s recall entry names the agent its own history belongs to', async () => {
+  const { tested, filters } = setup({ agents: [{ name: 'cto', metadata: {} }] })
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'cto' })
+  await tested.settle()
+  await sessions.current.update({ metadata: { memory: 'user', agent: 'jarvis' } })
+  await tested.settle()
+  expect(urlOf(filters).searchParams.get('history')).toBe('user/jarvis')
+  expect(urlOf(filters).searchParams.get('agent')).toBeNull()
+})
+
 test('the session’s own value wins over its agent’s, and /totalrecall off turns an agent’s recall off', async () => {
   const { tested, filters } = setup({ agents: [{ name: 'architect', metadata: { memory: 'user' } }] })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })

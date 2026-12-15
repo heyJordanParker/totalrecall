@@ -1,10 +1,11 @@
 import type { Branches } from './branches.ts'
 import type { Chat } from './chat.ts'
 import type { Compactor } from './compactor.ts'
-import { blocksOf, isCompaction, isContext, itemsOf, turnStart, type ApiMessage, type Item } from './history.ts'
+import { blocksOf, isCompaction, isContext, itemsOf, saidText, senderName, turnStart, type ApiMessage, type Item, type Sender } from './history.ts'
 import { Accumulator, type Block, type StreamEvent } from './pool.ts'
 import { SYSTEM } from './prompt.ts'
 import { CACHE, chatBlocks, mark, markedEnd, unmarked, type CacheMark, type Place } from './render.ts'
+import type { Senders } from './senders.ts'
 import type { Sessions } from './sessions.ts'
 
 export const PLUGIN = 'totalrecall'
@@ -96,12 +97,14 @@ export class Filter {
   private readonly joining = new Map<string, Span>()
   private readonly passing = new Set<string>()
   private readonly speakers = new Map<string, Speaker>()
+  private readonly requested = new Map<string, { readonly computer: string; readonly at: number; readonly previous?: number }>()
   private readonly turnBranches = new Map<string, string>()
 
   constructor(
     private readonly chat: Chat,
     private readonly compactor: Compactor,
     private readonly sessions: Sessions,
+    private readonly senders: Senders,
     private readonly wasImported: (session: string) => boolean = () => false,
     private readonly branches?: Branches,
   ) {}
@@ -123,19 +126,20 @@ export class Filter {
     const history = session
     this.speakers.set(session, speaker)
     if (speaker.copyOf !== undefined && this.sessions.keys(session).length === 0) this.sessions.keep(session, this.sessions.keys(speaker.copyOf), 0)
+    if (path === MESSAGES) this.requested.set(history, { computer: device.slice(0, device.indexOf(':')), at: Date.now(), ...(this.requested.has(history) ? { previous: this.requested.get(history)!.at } : {}) })
     if (path === MESSAGES && isCompaction(request.messages)) {
       const items = this.itemsIn(device, request.messages).flat()
-      this.logFrom(history, items, this.matched(history, items))
+      await this.logFrom(history, items, this.matched(history, items))
       return {}
     }
     if (!Array.isArray(request.tools) || request.tools.length === 0) return {}
     if (path === COUNT_TOKENS) {
-      return this.passing.has(history) ? {} : { body: this.rewrite(request, this.turnViews.get(history) ?? this.chat.rendered(), device, this.turnBranches.get(history) ?? '') }
+      return this.passing.has(history) ? {} : { body: this.rewrite(request, this.turnViews.get(history) ?? this.chat.rendered(), device, speaker.agent, this.turnBranches.get(history) ?? '') }
     }
     if (path !== MESSAGES) return {}
     const view = await this.ingest(history, device, request.messages)
     this.pending.set(id, { history, device, reply: new Accumulator() })
-    return view === undefined ? {} : { body: this.rewrite(request, view, device, this.turnBranches.get(history) ?? '') }
+    return view === undefined ? {} : { body: this.rewrite(request, view, device, speaker.agent, this.turnBranches.get(history) ?? '') }
   }
 
   response({ id, body, endOfStream }: FilteredResponse): ResponseAnswer {
@@ -171,10 +175,27 @@ export class Filter {
     else this.chat.log(item.kind, item.text, item.images, agent)
   }
 
-  private logFrom(history: string, items: readonly Item[], from: number): void {
-    const fresh = items.slice(from)
+  private async logFrom(history: string, items: readonly Item[], from: number): Promise<void> {
+    const fresh = await Promise.all(items.slice(from).map((item) => this.named(history, item)))
     for (const item of fresh) this.log(history, item)
     this.sessions.keep(history, fresh.map((item) => item.key), from)
+  }
+
+  private async named(history: string, item: Item): Promise<Item> {
+    if (item.said === undefined) return item
+    const names = await Promise.all(item.said.map(({ sender }) => this.nameOf(history, sender)))
+    return { ...item, text: saidText(item.said, names) }
+  }
+
+  private async nameOf(history: string, sender: Sender): Promise<string> {
+    const request = this.requested.get(history)
+    try {
+      if (sender.pid !== undefined && request !== undefined) return (await this.senders.ofProcess(request.computer, sender.pid, request.previous)) ?? senderName(sender)
+      if (sender.session !== undefined) return await this.senders.ofSession(sender.session, sender.agent)
+    } catch (error) {
+      console.error(`totalrecall: could not name the agent that sent a message to ${history}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    return senderName(sender)
   }
 
   private matched(history: string, items: readonly Item[]): number {
@@ -209,14 +230,14 @@ export class Filter {
     const same = this.matched(history, all)
     const isFirstRequest = !messages.slice(start + 1).some((message) => message.role === 'assistant')
     if (!isFirstRequest) {
-      this.logFrom(history, all, same)
+      await this.logFrom(history, all, same)
       if (this.passing.has(history)) return undefined
       if (!this.turnViews.has(history)) this.turnViews.set(history, this.chat.rendered())
       return this.turnViews.get(history)!
     }
     const known = this.turnViews.get(history)
     if (same > before.length && known !== undefined) {
-      this.logFrom(history, all, same)
+      await this.logFrom(history, all, same)
       return this.passing.has(history) ? undefined : known
     }
     const logged = Math.min(same, before.length)
@@ -224,7 +245,7 @@ export class Filter {
       this.sessions.keep(history, before.slice(logged).map((item) => item.key), logged)
     } else if (logged < before.length) {
       const from = this.chat.total
-      this.logFrom(history, before, logged)
+      await this.logFrom(history, before, logged)
       this.joining.set(history, { from, to: this.chat.total })
     }
     const joining = this.joining.get(history)
@@ -232,7 +253,7 @@ export class Filter {
     if (joining !== undefined && !this.compactor.isSummarized(joining.from, joining.to)) {
       this.passing.add(history)
       this.turnViews.delete(history)
-      this.logFrom(history, all, turnFrom)
+      await this.logFrom(history, all, turnFrom)
       return undefined
     }
     this.joining.delete(history)
@@ -242,11 +263,11 @@ export class Filter {
     const view = this.chat.rendered()
     this.turnViews.set(history, view)
     this.turnBranches.set(history, this.branches?.shown(history) ?? '')
-    this.logFrom(history, all, turnFrom)
+    await this.logFrom(history, all, turnFrom)
     return view
   }
 
-  private rewrite(request: Body, viewLines: string[], device: string, branches: string): Body {
+  private rewrite(request: Body, viewLines: string[], device: string, agent: string | undefined, branches: string): Body {
     const messages = request.messages!
     const view = chatBlocks(viewLines)
     const start = turnStart(messages)
@@ -265,7 +286,7 @@ export class Filter {
     const rest = messages.slice(start === 0 && opensWithSystem ? 2 : start + 1)
     const places: Place[] = instructions.length === 0 ? [] : [{ message: 0, block: instructions.length - 1 }]
     if (view.marked >= 0) places.push({ message: 0, block: instructions.length + view.marked })
-    const here = { type: 'text', text: `device: ${device}${branches}` }
+    const here = { type: 'text', text: `device: ${device}${agent === undefined ? '' : `\nagent: ${agent}`}${branches}` }
     const out: { role: string; content: Block[] }[] = [{ role: 'user', content: [...instructions, ...view.blocks, here, ...turn] }]
     for (const message of joined(rest)) {
       const previous = out.at(-1)!

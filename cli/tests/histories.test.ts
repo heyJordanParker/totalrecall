@@ -5,6 +5,11 @@ import { join } from 'node:path'
 import { folderOf, Histories } from '../src/histories.ts'
 import { Pool } from '../src/pool.ts'
 import { recall } from '../src/routes.ts'
+import { Senders } from '../src/senders.ts'
+
+const NO_CMOD = new Senders(async (args) => {
+  throw new Error(`no cmod in this test: ${args.join(' ')}`)
+})
 
 const root = () => mkdtempSync(join(tmpdir(), 'histories-'))
 const pool = new Pool('http://127.0.0.1:9')
@@ -22,24 +27,24 @@ test('a history that names no scope, no agent, or a place its scope does not tak
 
 test('each history keeps its own messages, and comes back after a restart', () => {
   const folder = root()
-  const histories = new Histories(folder, pool)
+  const histories = new Histories(folder, pool, NO_CMOD)
   histories.get('user/architect').chat.log('user', 'only the architect reads this')
   expect(histories.get('everything').chat.total).toBe(0)
   expect(histories.get('user/architect').chat.total).toBe(1)
-  const again = new Histories(folder, pool)
+  const again = new Histories(folder, pool, NO_CMOD)
   expect(again.get('user/architect').chat.rendered()).toEqual(['0+1|user: only the architect reads this'])
   expect(again.get().chat.total).toBe(0)
 })
 
 test('a team’s view names the agent that wrote each message', () => {
-  const { chat } = new Histories(root(), pool).get('project/dent/~/dent')
+  const { chat } = new Histories(root(), pool, NO_CMOD).get('project/dent/~/dent')
   chat.log('user', 'plan the funnel', [], 'architect')
   chat.log('claude', 'triaged', [], 'triage')
   expect(chat.rendered()).toEqual(['0+1|user: [architect] plan the funnel', '1+1|claude: [triage] triaged'])
 })
 
 test('totalrecall/Recall answers zoom, date, and view from the history each call names', () => {
-  const histories = new Histories(root(), pool)
+  const histories = new Histories(root(), pool, NO_CMOD)
   histories.get('user/architect').chat.log('user', 'only the architect reads this')
   const provided = recall(histories)
   expect(provided.zoom('user/architect', { id: 0, n: 1 })).toEqual([{ type: 'text', text: '0|user: only the architect reads this' }])

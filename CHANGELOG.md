@@ -2,6 +2,16 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.28]
+
+### Changed
+- On the global history each message names the agent that wrote it, as a team's history already does, and each turn tells the session its own agent name. Every session of one agent is one agent with one memory: a session reads its agent's messages from any of its sessions as its own, and another agent's as that agent's.
+- A session's recall entry can name the agent it is, such as `{"memory":"global","agent":"jarvis"}`, for a session that runs another agent file. It then writes under that name and takes that agent's recall settings.
+- A message from another session names the sender's agent, never its session title.
+
+### Fixed
+- A message another session sends with SendMessage is no longer recorded as the person's words. It logs as that session's message, under its agent's name.
+
 ## [0.7.27]
 
 ### Fixed

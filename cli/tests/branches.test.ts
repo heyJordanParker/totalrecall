@@ -8,6 +8,7 @@ import { Compactor } from '../src/compactor.ts'
 import { Filter, OWN_TOOLS, type Tool } from '../src/filter.ts'
 import { zoom } from '../src/routes.ts'
 import { Pool, type Block } from '../src/pool.ts'
+import { Senders } from '../src/senders.ts'
 import { Sessions } from '../src/sessions.ts'
 
 const folders: string[] = []
@@ -21,7 +22,7 @@ const setup = (folder = mkdtempSync(join(tmpdir(), 'totalrecall-branches-'))) =>
   const compactor = new Compactor(chat, new Pool('http://pool', (async () => new Response('', { status: 500 })) as unknown as typeof fetch), 'totalrecall-compaction', () => Promise.resolve())
   const sessions = new Sessions(join(folder, 'sessions'))
   const branches = new Branches(join(folder, 'branches'), chat)
-  const filter = new Filter(chat, compactor, sessions, () => false, branches)
+  const filter = new Filter(chat, compactor, sessions, new Senders(async (args) => { throw new Error(`no cmod in this test: ${args.join(' ')}`) }), () => false, branches)
   return { folder, chat, branches, filter, sessions }
 }
 

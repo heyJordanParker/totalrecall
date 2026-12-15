@@ -8,6 +8,7 @@ import { COMPACTION_MODEL, Compactor } from '../src/compactor.ts'
 import { Filter, OWN_TOOLS, type Tool } from '../src/filter.ts'
 import type { ApiMessage } from '../src/history.ts'
 import { Pool, type Block } from '../src/pool.ts'
+import { Senders } from '../src/senders.ts'
 import { Sessions } from '../src/sessions.ts'
 
 type Entry = { from: number; until: number; ttl: number }
@@ -188,7 +189,7 @@ const replay = () => {
   const chat = new Chat(join(folder, 'chat'))
   const compactor = new Compactor(chat, new Pool('http://pool', send), 'totalrecall-compaction', (ms) => after(ms))
   chat.listen(compactor)
-  const filter = new Filter(chat, compactor, new Sessions(join(folder, 'sessions')))
+  const filter = new Filter(chat, compactor, new Sessions(join(folder, 'sessions')), new Senders(async (args) => { throw new Error(`no cmod in this test: ${args.join(' ')}`) }))
   const history: ApiMessage[] = []
   let requests = 0
 

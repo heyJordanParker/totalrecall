@@ -6,6 +6,7 @@ import { Compactor } from './compactor.ts'
 import { Filter, PLUGIN } from './filter.ts'
 import { Imports } from './import.ts'
 import type { Pool } from './pool.ts'
+import type { Senders } from './senders.ts'
 import { Sessions } from './sessions.ts'
 
 export const EVERYTHING = 'everything'
@@ -39,6 +40,7 @@ export class Histories {
   constructor(
     private readonly root: string,
     private readonly pool: Pool,
+    private readonly senders: Senders,
   ) {
     for (const key of [EVERYTHING, ...keysIn(root)]) this.get(key)
     setInterval(() => this.landStale(), LANDING_MS).unref()
@@ -58,7 +60,7 @@ export class Histories {
     const sessions = new Sessions(join(folder, 'sessions'))
     const imports = new Imports(chat, sessions, join(folder, 'imported.json'))
     const branches = new Branches(join(folder, 'branches'), chat)
-    const filter = new Filter(chat, compactor, sessions, (session) => imports.has(session), branches)
+    const filter = new Filter(chat, compactor, sessions, this.senders, (session) => imports.has(session), branches)
     chat.listen(compactor)
     const history = { key, chat, compactor, sessions, imports, branches, filter }
     this.open.set(key, history)

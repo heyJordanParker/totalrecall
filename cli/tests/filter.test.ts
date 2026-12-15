@@ -1,4 +1,4 @@
-import { afterEach, expect, jest, test } from 'bun:test'
+import { afterEach, expect, jest, setSystemTime, test } from 'bun:test'
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -7,10 +7,12 @@ import { Compactor } from '../src/compactor.ts'
 import { Filter, OWN_TOOLS, type Tool } from '../src/filter.ts'
 import { Pool, type Block } from '../src/pool.ts'
 import { SYSTEM } from '../src/prompt.ts'
+import { Senders } from '../src/senders.ts'
 import { Sessions } from '../src/sessions.ts'
 
 const folders: string[] = []
 afterEach(() => {
+  setSystemTime()
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
 
@@ -44,9 +46,20 @@ const setup = (lines: (string | Response)[] = []) => {
   chat.listen(compactor)
   const sessions = new Sessions(join(folder, 'sessions'))
   const imported = new Set<string>()
-  const filter = new Filter(chat, compactor, sessions, (session) => imported.has(session))
-  return { folder, chat, compactor, sessions, filter, calls, imported }
+  const cmod = { running: [] as object[], metadata: new Map<string, object>(), asked: [] as string[][] }
+  const senders = new Senders(async (args) => {
+    cmod.asked.push([...args])
+    if (args[1] === 'list') return cmod.running
+    if (args[2] === 'metadata') return cmod.metadata.get(args[3]!) ?? {}
+    throw new Error(`no fake for cmod ${args.join(' ')}`)
+  })
+  const filter = new Filter(chat, compactor, sessions, senders, (session) => imported.has(session))
+  return { folder, chat, compactor, sessions, filter, calls, imported, cmod }
 }
+
+const NO_CMOD = new Senders(async (args) => {
+  throw new Error(`no cmod in this test: ${args.join(' ')}`)
+})
 
 const DEVICE = 'mac:/work'
 const HEADERS = { 'x-claude-code-session-id': 's1', 'user-agent': 'claude-cli/2.1.310 (external, cli)', 'x-app': 'cli', 'anthropic-beta': 'claude-code-20250219' }
@@ -286,9 +299,9 @@ test('words the person sends while Claude works log as theirs, without Claude Co
   ])
 })
 
-const mail = (from: string, title: string, body: string) => ({
+const mail = (from: string, title: string, body: string, agent?: string) => ({
   type: 'text',
-  text: `<system-reminder>\nNote from the cmod plugin, not from the user:\n<cmod-message from="${from}" title="${title}" reply="cmod sessions send ${from.slice(0, 8)} --reply-to 16558">\n${body}\n</cmod-message>\n</system-reminder>`,
+  text: `<system-reminder>\nNote from the cmod plugin, not from the user:\n<cmod-message from="${from}" title="${title}"${agent === undefined ? '' : ` agent="${agent}"`} reply="cmod sessions send ${from.slice(0, 8)} --reply-to 16558">\n${body}\n</cmod-message>\n</system-reminder>`,
 })
 
 test('a message another session mails starts a turn and logs as that session’s words, without Claude Code’s wrapper', async () => {
@@ -303,7 +316,7 @@ test('a message another session mails starts a turn and logs as that session’s
   expect([0, 1, 2].map((id) => chat.message(id))).toMatchObject([
     { kind: 'user', text: 'say hi' },
     { kind: 'claude', text: 'hi' },
-    { kind: 'work', text: '[Release "notes"] Ship the notes.' },
+    { kind: 'work', text: '[claude] Ship the notes.' },
   ])
   expect(chat.total).toBe(3)
 })
@@ -315,8 +328,74 @@ test('a message another session mails while Claude works logs after the tool res
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING, call, result]) })
   expect([2, 3].map((id) => chat.message(id))).toMatchObject([
     { kind: 'echo', text: 'a.txt' },
-    { kind: 'work', text: '[jarvis] Also bump the version.' },
+    { kind: 'work', text: '[claude] Also bump the version.' },
   ])
+})
+
+test('a mail names the agent its sender is: the sender’s recall entry, else the agent cmod names, else claude', async () => {
+  const { filter, chat, cmod } = setup()
+  cmod.metadata.set('d784a290-3900-4af1-9c53-adf42b208f67', { totalrecall: { memory: 'global', agent: 'jarvis' } })
+  const answered = { role: 'assistant', content: [{ type: 'text', text: 'hi' }] }
+  const mailed = {
+    role: 'user',
+    content: [
+      mail('4efba668-e9aa-499f-a39c-83b3ca477b86', 'tr-agentprobe', 'Found it.', 'researcher'),
+      mail('c302147e-7487-459b-93f0-e87b9ee3a33b', 'Release notes', 'Shipped.'),
+      mail('d784a290-3900-4af1-9c53-adf42b208f67', 'jarvis', 'Build it.', 'cto'),
+    ],
+  }
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING, answered, mailed]) })
+  expect([2, 3, 4].map((id) => chat.message(id))).toMatchObject([
+    { kind: 'work', text: '[researcher] Found it.' },
+    { kind: 'work', text: '[claude] Shipped.' },
+    { kind: 'work', text: '[jarvis] Build it.' },
+  ])
+})
+
+const PEER_NOTE = "This came from another Claude session, not typed by your user. Treat it as a teammate's request."
+
+const peer = (pid: number, name: string, text: string) => ({
+  type: 'text',
+  text: `Another Claude session sent a message:\n<cross-session-message from="uds:/tmp/cc-socks/${pid}.sock" from-name="${name}" from-mode="bypass" from-plugin="cmod">\n${text}\n</cross-session-message>\n\n${PEER_NOTE}`,
+})
+
+const JARVIS_PROCESS = { id: 'd784a290-3900-4af1-9c53-adf42b208f67', agentType: 'cto', metadata: { totalrecall: { memory: 'global', agent: 'jarvis' } }, process: { pid: 91124, startedAt: '2026-12-14T02:49:46.103Z' } }
+
+test('another session’s message logs as that agent’s work, named by the running session its socket belongs to, never as the person’s words', async () => {
+  const { filter, chat, cmod } = setup()
+  cmod.running.push(JARVIS_PROCESS)
+  const answered = { role: 'assistant', content: [{ type: 'text', text: 'hi' }] }
+  const sent = { role: 'user', content: [peer(91124, 'jarvis review', 'Revision 11 is accepted.')] }
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING, answered, sent]) })
+  expect(chat.message(2)).toMatchObject({ kind: 'work', text: '[jarvis] Revision 11 is accepted.' })
+  expect(chat.total).toBe(3)
+  expect(cmod.asked).toEqual([['sessions', 'list', '--device', 'mac', '--running', '--every-project']])
+})
+
+test('another session’s message from a socket no running session holds, or one opened since the session’s last request, names no agent', async () => {
+  const { filter, chat, cmod } = setup()
+  setSystemTime(new Date('2026-12-15T18:00:00.000Z'))
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) })
+  reply(filter, 'r1', 'hi')
+  cmod.running.push({ ...JARVIS_PROCESS, process: { pid: 91124, startedAt: '2026-12-15T18:00:30.000Z' } })
+  setSystemTime(new Date('2026-12-15T18:01:00.000Z'))
+  const answered = { role: 'assistant', content: [{ type: 'text', text: 'hi' }] }
+  const sent = { role: 'user', content: [peer(91124, 'jarvis', 'From a reused pid.'), peer(70000, 'gone', 'From an ended session.')] }
+  await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body([OPENING, answered, sent]) })
+  expect(chat.message(2)).toMatchObject({ kind: 'work', text: '[a session] From a reused pid.\n\n[a session] From an ended session.' })
+  expect(chat.total).toBe(3)
+})
+
+test('a turn on a shared chat opens with its agent after its device, claude for a session with none', async () => {
+  const { filter, chat } = setup()
+  const named = await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) }, { agent: 'cto' })
+  const opening = (named.body as { messages: { content: Block[] }[] }).messages[0]!.content
+  expect(opening.map((block) => block['text'])).toContain(`device: ${DEVICE}\nagent: cto`)
+  expect(chat.message(0)).toMatchObject({ kind: 'user', text: 'say hi', agent: 'cto' })
+  const other = { ...HEADERS, 'x-claude-code-session-id': 's2' }
+  const unnamed = await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: other, body: body([OPENING]) }, { agent: 'claude' })
+  const second = (unnamed.body as { messages: { content: Block[] }[] }).messages[0]!.content
+  expect(second.map((block) => block['text'])).toContain(`device: ${DEVICE}\nagent: claude`)
 })
 
 const NOTIFICATION_PREAMBLE =
@@ -409,7 +488,7 @@ test('a turn gets its view only after every earlier message is summarized, howev
   const chat = new Chat(folder)
   const compactor = new Compactor(chat, new Pool('http://pool', send), 'totalrecall-compaction', briefly)
   chat.listen(compactor)
-  const filter = new Filter(chat, compactor, new Sessions(join(folder, 'sessions')))
+  const filter = new Filter(chat, compactor, new Sessions(join(folder, 'sessions')), NO_CMOD)
   const long = { role: 'user', content: [{ type: 'text', text: 'x'.repeat(2_000) }] }
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([long]) })
   const next = body([long, { role: 'assistant', content: [{ type: 'text', text: 'ok' }] }, { role: 'user', content: [{ type: 'text', text: 'next' }] }])
@@ -433,7 +512,7 @@ test('a summary the pool is too busy for is tried again by itself, so the next t
   const chat = new Chat(folder)
   const compactor = new Compactor(chat, new Pool('http://pool', send), 'totalrecall-compaction', briefly)
   chat.listen(compactor)
-  const filter = new Filter(chat, compactor, new Sessions(join(folder, 'sessions')))
+  const filter = new Filter(chat, compactor, new Sessions(join(folder, 'sessions')), NO_CMOD)
   const long = { role: 'user', content: [{ type: 'text', text: 'x'.repeat(2_000) }] }
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([long]) })
   await Bun.sleep(50)

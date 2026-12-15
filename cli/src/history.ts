@@ -3,12 +3,21 @@ import type { Block } from './pool.ts'
 
 export type ApiMessage = { role: string; content: string | Block[] }
 
+export type Sender = { readonly pid?: number; readonly session?: string; readonly agent?: string }
+export type Said = { readonly sender: Sender; readonly body: string }
+
 export type Item = {
   readonly key: string
   readonly kind: Kind
   readonly text: string
   readonly images: readonly Image[]
+  readonly said?: readonly Said[]
 }
+
+export const senderName = ({ session, agent }: Sender): string => (session === undefined ? 'a session' : (agent ?? 'claude'))
+
+export const saidText = (said: readonly Said[], names: readonly string[] = said.map(({ sender }) => senderName(sender))): string =>
+  said.map(({ body }, index) => `[${names[index]}] ${body}`).join('\n\n')
 
 export const TOOL_OUTPUT_CHARACTERS = 30_000
 export const AGENT_TOOLS = new Set(['Agent', 'Task'])
@@ -58,10 +67,24 @@ const contextTexts = (blocks: readonly Block[]): string[] =>
 const mailOf = (blocks: readonly Block[]): Item[] =>
   contextTexts(blocks).flatMap((text) =>
     [...text.matchAll(MAIL)].map(([whole, attributes, body]) => {
-      const name = attribute(attributes!, 'title') ?? attribute(attributes!, 'from') ?? 'a session'
-      return { key: `mail:${hash(whole)}`, kind: 'work' as const, text: `[${name}] ${body}`, images: [] }
+      const session = attribute(attributes!, 'from')
+      const agent = attribute(attributes!, 'agent')
+      const said = [{ sender: { ...(session === undefined ? {} : { session }), ...(agent === undefined ? {} : { agent }) }, body: body! }]
+      return { key: `mail:${hash(whole)}`, kind: 'work' as const, text: saidText(said), images: [], said }
     }),
   )
+
+const PEER = /Another Claude session sent a message:\n<cross-session-message\b([^>]*)>\n?([\s\S]*?)\n?<\/cross-session-message>\n\nThis came from another Claude session\b[^\n]*/g
+const SOCKET = /\/(\d+)\.sock$/
+
+const peersIn = (text: string): Said[] | undefined => {
+  const found = [...text.matchAll(PEER)]
+  if (found.length === 0 || text.replace(PEER, '').trim() !== '') return undefined
+  return found.map(([, attributes, body]) => {
+    const pid = SOCKET.exec(attribute(attributes!, 'from') ?? '')?.[1]
+    return { sender: pid === undefined ? {} : { pid: Number(pid) }, body: body!.trim() }
+  })
+}
 
 const isWords = (block: Block): boolean =>
   block.type === 'text' &&
@@ -186,7 +209,9 @@ export const itemsOf = (message: ApiMessage, device: string, callOf: (id: string
   const words = command === undefined ? wordsOf(blocks).map((block) => wordsIn(textOf(block))) : [command]
   if (words.length > 0 || images.length > 0) {
     const text = words.join('\n\n')
-    items.push({ key: `user:${hash([text, images.length])}`, kind: 'user', text, images })
+    const key = `user:${hash([text, images.length])}`
+    const said = command === undefined && images.length === 0 ? peersIn(text) : undefined
+    items.push(said === undefined ? { key, kind: 'user', text, images } : { key, kind: 'work', text: saidText(said), images: [], said })
   }
   return items
 }
