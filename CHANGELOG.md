@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.27]
+
+### Fixed
+- Recall stays on in an open session while cmod or oneclaude installs. Before, the install could turn recall off until `/totalrecall` turned it on again.
+
 ## [0.7.26]
 
 ### Fixed
