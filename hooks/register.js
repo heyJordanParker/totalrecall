@@ -8128,7 +8128,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C0QlVM/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JrONwi/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8146,10 +8146,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C0QlVM/release/src/state.ts
-var initialState = { session: { isOn: false }, memory: { hasTools: false, recall: null } };
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JrONwi/release/src/state.ts
+var initialState = { session: { isOn: false, applied: null }, memory: { hasTools: false, recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C0QlVM/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JrONwi/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8169,7 +8169,7 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C0QlVM/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JrONwi/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8278,34 +8278,56 @@ var totalrecall = defineMod({
     const setUpAt = new Date().toISOString();
     let isOn = false;
     let isBranched = false;
-    const sync = async () => {
-      if (mod.state.session.isOn) {
-        await remember({ memory: "global" });
-        mod.state.session.isOn = false;
-      }
-      const { memory, team, ...lines } = await memoryOf();
-      isOn = memory !== undefined;
-      isBranched = lines.isBranched;
-      mod.state.memory.recall = memory === undefined ? null : { memory, isBranched };
-      if (memory !== undefined) {
-        history = await historyOf(memory, team);
+    const sync = async (trigger) => {
+      const previous = mod.state.session.applied ?? null;
+      let next = "unknown";
+      let record = `Trigger: ${trigger}.`;
+      const change = async () => {
+        if (mod.state.session.isOn) {
+          await remember({ memory: "global" });
+          mod.state.session.isOn = false;
+        }
+        const entry = sessions.current.metadata[NAME];
+        const agent = await agentRecall();
+        const { memory, team, isBranched: branched } = await memoryOf();
+        next = memory ?? "off";
+        const call = memory !== undefined ? "addFilter /on" : mod.state.memory.hasTools ? "addFilter /strip" : "removeFilter";
+        record = `Trigger: ${trigger}. Session entry: ${JSON.stringify(entry ?? null)}. Agent ${sessions.current.agentType ?? "none"}: ${JSON.stringify(agent)}. Filter call: ${call}.`;
+        if (memory === undefined) {
+          if (mod.state.memory.hasTools)
+            await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/strip`, timeoutSeconds: 120, failOpen: true });
+          else
+            await mod.dependencies.oneclaude.removeFilter({ name: NAME });
+          return { memory, isBranched: branched, history };
+        }
+        const nextHistory = await historyOf(memory, team);
         addTools();
         const copyOf = own().copyOf;
         const query = new URLSearchParams({
           device: await deviceOf(),
-          history,
+          history: nextHistory,
           ...team === undefined || memory === "global" ? {} : { agent: sessions.current.agentType ?? "claude" },
-          ...isBranched ? { branched: "1" } : {},
+          ...branched ? { branched: "1" } : {},
           ...copyOf === undefined ? {} : { copyOf }
         });
         await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/on?${query}`, responses: true, timeoutSeconds: 120, failOpen: true });
-      } else if (mod.state.memory.hasTools) {
-        await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/strip`, timeoutSeconds: 120, failOpen: true });
-      } else {
-        await mod.dependencies.oneclaude.removeFilter({ name: NAME });
-      }
+        return { memory, isBranched: branched, history: nextHistory };
+      };
+      const applied = await change().catch((error) => {
+        mod.log(`recall stays ${previous ?? "off"}, as the change to ${next} failed: ${error instanceof Error ? error.message : String(error)} ${record}`, { level: "warning" });
+        throw error;
+      });
+      history = applied.history;
+      isOn = applied.memory !== undefined;
+      isBranched = applied.isBranched;
+      mod.state.memory.recall = applied.memory === undefined ? null : { memory: applied.memory, isBranched: applied.isBranched };
+      mod.state.session.applied = applied.memory ?? "off";
+      if (previous !== null && previous !== next && trigger !== "/totalrecall")
+        mod.log(`recall went from ${previous} to ${next}. ${record}`, { level: "warning" });
     };
-    const resync = () => void sync().catch((error) => mod.log(`could not add the filter: ${String(error)}`));
+    const resync = (trigger) => void sync(trigger).catch(() => {
+      return;
+    });
     sessions.current.beforeContextEnd(async () => {
       if (!isOn)
         return;
@@ -8396,25 +8418,25 @@ var totalrecall = defineMod({
         const agent = (await agentRecall()).memory;
         const memory = asked ?? (lines !== undefined && isOn ? undefined : isOn ? "off" : agent !== undefined && agent !== "off" ? agent : "global");
         await remember({ ...memory === undefined ? {} : { memory }, ...lines === undefined ? {} : { history: lines } });
-        await sync();
+        await sync("/totalrecall");
         return isOn ? `Total recall is on. This session's history is ${history}${isBranched ? ", branched" : ""}.` : "Total recall is off in this session.";
       }
     }));
-    sessions.current.onSessionStart(() => sync());
+    sessions.current.onSessionStart(() => resync("SessionStart"));
     (async () => {
       for await (const event of sessions.current.subscribe())
         if (event.kind === "change" && event.part === "metadata")
-          resync();
+          resync("metadata change");
     })().catch((error) => mod.log(`stopped hearing metadata changes: ${String(error)}`));
     agents.onChange(() => {
       read.clear();
-      resync();
+      resync("agent file change");
     });
-    resync();
+    resync("setup");
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C0QlVM/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JrONwi/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
