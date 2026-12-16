@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.32]
+
+### Fixed
+- A branch that never receives its message ends even when its copy of the conversation ends in a turn its parent still had open. That copied turn kept it open before.
+
 ## [0.7.31]
 
 ### Fixed
