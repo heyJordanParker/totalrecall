@@ -1,7 +1,7 @@
 import type { Branches } from './branches.ts'
 import type { Chat } from './chat.ts'
 import type { Compactor } from './compactor.ts'
-import { blocksOf, isCompaction, isContext, itemsOf, saidText, senderName, turnStart, type ApiMessage, type Item, type Sender } from './history.ts'
+import { blocksOf, instructionsAt, isCompaction, isContext, itemsOf, saidText, senderName, turnStart, type ApiMessage, type Item, type Sender } from './history.ts'
 import { Accumulator, type Block, type StreamEvent } from './pool.ts'
 import { SYSTEM } from './prompt.ts'
 import { CACHE, chatBlocks, mark, markedEnd, unmarked, type CacheMark, type Place } from './render.ts'
@@ -71,9 +71,9 @@ const toolsWith = (request: Body, changes: readonly Block[]): Tool[] => {
   return [...tools.values()]
 }
 
-const instructionsOf = (messages: readonly ApiMessage[]): Block[] => {
-  const preamble = messages[1]?.role === 'system' ? blocksOf(messages[1]!) : []
-  return [...blocksOf(messages[0]!).filter(isContext).map(withoutAutoMemory), ...preamble.filter((block) => !STATE_BLOCKS.has(block.type))]
+const instructionsOf = (messages: readonly ApiMessage[], at: number): Block[] => {
+  const preamble = messages[at + 1]?.role === 'system' ? blocksOf(messages[at + 1]!) : []
+  return [...blocksOf(messages[at]!).filter(isContext).map(withoutAutoMemory), ...preamble.filter((block) => !STATE_BLOCKS.has(block.type))]
 }
 
 const cacheOf = (request: Body): CacheMark => {
@@ -271,19 +271,21 @@ export class Filter {
     const messages = request.messages!
     const view = chatBlocks(viewLines)
     const start = turnStart(messages)
-    const opening = blocksOf(messages[0]!)
-    const opensWithSystem = messages[1]?.role === 'system'
-    const preamble = opensWithSystem ? blocksOf(messages[1]!) : []
-    const instructions = instructionsOf(messages)
+    const at = instructionsAt(messages)
+    const opening = blocksOf(messages[at]!)
+    const opensWithSystem = messages[at + 1]?.role === 'system'
+    const preamble = opensWithSystem ? blocksOf(messages[at + 1]!) : []
+    const instructions = instructionsOf(messages, at)
     const state = preamble.filter((block) => STATE_BLOCKS.has(block.type))
-    for (let index = opensWithSystem ? 2 : 1; index < start; index += 1) {
+    for (let index = 0; index < start; index += 1) {
+      if (index === at || (opensWithSystem && index === at + 1)) continue
       for (const block of blocksOf(messages[index]!)) {
         if (STATE_BLOCKS.has(block.type)) state.push(block)
         else if (block.type === 'tool_result') state.push(...loadedTools(block))
       }
     }
-    const turn = start > 0 ? blocksOf(messages[start]!) : opening.filter((block) => !isContext(block))
-    const rest = messages.slice(start === 0 && opensWithSystem ? 2 : start + 1)
+    const turn = start === at ? opening.filter((block) => !isContext(block)) : blocksOf(messages[start]!)
+    const rest = messages.slice(start === at && opensWithSystem ? at + 2 : start + 1)
     const places: Place[] = instructions.length === 0 ? [] : [{ message: 0, block: instructions.length - 1 }]
     if (view.marked >= 0) places.push({ message: 0, block: instructions.length + view.marked })
     const here = { type: 'text', text: `device: ${device}${agent === undefined ? '' : `\nagent: ${agent}`}${branches}` }

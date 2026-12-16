@@ -580,6 +580,24 @@ test('the view a compaction answered with, which opens the next context, is neve
   expect(chat.total).toBe(2)
 })
 
+test('a session resumed after its copy was emptied keeps CLAUDE.md and the hook notes ahead of the view on every turn', async () => {
+  const { filter, chat } = setup()
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING, SESSION_START]) })
+  reply(filter, 'r1', 'hi there')
+  const view = { role: 'user', content: [{ type: 'text', text: '<chat>\n0+1|user: say hi\n1+1|claude: hi there\n</chat>' }] }
+  const emptied = [view, { role: 'system', content: [] }]
+  const resumed = { role: 'user', content: [CONTEXT, { type: 'text', text: 'carry on' }] }
+  const first = await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body([...emptied, resumed, SESSION_START]) })
+  reply(filter, 'r2', 'carried on')
+  const later = [...emptied, resumed, SESSION_START, { role: 'assistant', content: [{ type: 'text', text: 'carried on' }] }, { role: 'user', content: [{ type: 'text', text: 'next' }] }]
+  const second = await filter.request(DEVICE, { id: 'r3', path: '/v1/messages', headers: HEADERS, body: body(later) })
+  const textsOf = (answer: { body?: unknown }) => (answer.body as { messages: { content: Block[] }[] }).messages.map((message) => message.content.map((block) => block['text']))
+  expect(textsOf(first)).toEqual([[CONTEXT.text, 'SessionStart hook additional context: memory', '<chat>\n0+1|user: say hi\n1+1|claude: hi there\n</chat>', `device: ${DEVICE}`, 'carry on']])
+  expect(textsOf(second)[0]!.slice(0, 2)).toEqual([CONTEXT.text, 'SessionStart hook additional context: memory'])
+  expect(textsOf(second)[0]!.at(-1)).toBe('next')
+  expect([2, 3, 4].map((id) => chat.message(id).text)).toEqual(['carry on', 'carried on', 'next'])
+})
+
 test('an imported backlog is summarized from the moment it lands, before any turn, with no tools', async () => {
   const { chat, calls } = setup(['user: an old long question'])
   chat.logImported([{ kind: 'user', text: 'w'.repeat(1_000), date: '2026-06-01T10:00:00.000Z' }])
