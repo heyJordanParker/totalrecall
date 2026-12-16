@@ -1,6 +1,4 @@
-import type { Recall } from './state.js'
-
-export type Block ={ readonly type: string; readonly [field: string]: unknown }
+export type Block = { readonly type: string; readonly [field: string]: unknown }
 
 export type Zoom = { readonly id: number | string; readonly n?: number; readonly at?: number }
 
@@ -14,12 +12,6 @@ declare module 'claude-code' {
         view(history: string, session: string): string
       }
       events: Record<never, never>
-    }
-    'totalrecall/Session': {
-      methods: {
-        recall(): Recall | null
-      }
-      events: { Change: Record<never, never> }
     }
   }
 }

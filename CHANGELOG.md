@@ -2,11 +2,6 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
-## [0.7.29]
-
-### Added
-- Another mod can read a session's recall from `totalrecall/Session`: `recall()` says the session's memory and whether it is branched, or nothing while recall is off, and `Change` tells each change. While cmod-claude-code is loaded, it draws the recall badge, and totalrecall draws none.
-
 ## [0.7.28]
 
 ### Changed
