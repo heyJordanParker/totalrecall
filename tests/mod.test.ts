@@ -474,6 +474,43 @@ test('a child ends after its own prompt even when that prompt opened before its 
   expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
 })
 
+const withBranchTimer = (tested: ReturnType<typeof setup>['tested']) => {
+  const timers: { ms: number; fire: () => unknown }[] = []
+  tested.fakes.clock.after = (ms: number, fire: () => unknown) => (timers.push({ ms, fire }), { cancel: () => undefined })
+  return async () => {
+    for (const timer of timers.filter(({ ms }) => ms === 600_000)) await timer.fire()
+    await tested.settle()
+  }
+}
+
+test('a child that never gets its message ends once a redirect can no longer reach it', async () => {
+  const { tested } = setup({ status: 'ready' })
+  const lapse = withBranchTimer(tested)
+  await tested.start()
+  await sessions.current.update({ metadata: { memory: 'user', history: 'branched', copyOf: 'source' } })
+  await lapse()
+  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+})
+
+test('a child still on its message when a redirect can no longer reach it keeps working', async () => {
+  const { tested } = setup({ status: 'running' })
+  const lapse = withBranchTimer(tested)
+  await tested.start()
+  await sessions.current.update({ metadata: { memory: 'user', history: 'branched', copyOf: 'source' } })
+  await tested.add({ type: Prompt, text: 'Ship the release notes' })
+  await lapse()
+  expect(tested.shown.ended).toEqual([])
+})
+
+test('a session that is no child stays however long nothing reaches it', async () => {
+  const { tested } = setup({ status: 'ready' })
+  const lapse = withBranchTimer(tested)
+  await tested.start()
+  await tested.type('/totalrecall branched')
+  await lapse()
+  expect(tested.shown.ended).toEqual([])
+})
+
 test('a child whose background work still runs stays until a later turn ends with none', async () => {
   const { tested } = setup({ status: 'running', hasBackgroundWork: true })
   await tested.type('/totalrecall branched')

@@ -12,6 +12,7 @@ const PORT = 8320
 const FILTER = `http://127.0.0.1:${PORT}`
 const COMPACT_AT = 0.8
 const MAIL_ANSWER_MS = 25_000
+const REDIRECT_WAITS_MS = 600_000
 
 const recall = async () => {
   const [found] = await providers('totalrecall/Recall')
@@ -208,7 +209,7 @@ export const totalrecall = defineMod({
       return first === undefined ? undefined : (await first.messages()).at(-1)?.id
     }
 
-    sessions.current.beforeMail(async (mail) => {
+    sessions.current.beforeMail(async (mail, time) => {
       if (own().copyOf !== undefined || mail.asUser) return undefined
       const chosen = await memoryOf()
       if (chosen.memory === undefined || !chosen.isBranched) return undefined
@@ -224,6 +225,10 @@ export const totalrecall = defineMod({
         ...(sessions.current.agentType === undefined ? {} : { agentType: sessions.current.agentType }),
         metadata: { ...own(), memory: chosen.memory, ...(chosen.team === undefined ? {} : { team: chosen.team }), history: 'branched', copyOf: String(sessions.current.id) },
       })
+      if (time.signal.aborted) {
+        await started.end()
+        return undefined
+      }
       branches.add(started.id)
       return { session: started.id }
     }, { timeoutMs: MAIL_ANSWER_MS })
@@ -232,6 +237,12 @@ export const totalrecall = defineMod({
       const copyOf = own().copyOf
       if (copyOf === undefined || String(mail.session) === copyOf) return undefined
       return { from: SessionId.parse(copyOf) }
+    })
+
+    mod.after(REDIRECT_WAITS_MS, async () => {
+      if (own().copyOf === undefined || (await sessions.current.turn()) !== undefined) return
+      const { process } = await sessions.get(sessions.current.id)
+      if (process?.status !== 'running' && process?.hasBackgroundWork !== true) await sessions.current.end()
     })
 
     let compactedAt: number | undefined
