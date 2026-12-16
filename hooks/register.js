@@ -8396,7 +8396,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-zF19e5/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-AYEkqR/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8414,10 +8414,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-zF19e5/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-AYEkqR/release/src/state.ts
 var initialState = { session: { isOn: false, applied: null }, memory: { hasTools: false, recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-zF19e5/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-AYEkqR/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8437,7 +8437,7 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-zF19e5/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-AYEkqR/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8630,6 +8630,12 @@ var totalrecall = defineMod({
           return child;
       return;
     };
+    const titleOf = (text) => {
+      const event = /^<board-event>([\s\S]*)<\/board-event>\s*$/.exec(text.trim())?.[1];
+      const read = event === undefined ? text : String(JSON.parse(event).message?.text ?? "");
+      return (read.split(`
+`).find((line) => line.trim() !== "") ?? sessions.current.title).trim().slice(0, FIRST_LINE_CHARACTERS);
+    };
     const contextStart = async () => {
       const [first] = await (await sessions.current.context()).turns();
       return first === undefined ? undefined : (await first.messages()).at(-1)?.id;
@@ -8652,8 +8658,7 @@ var totalrecall = defineMod({
         parent: sessions.current.id,
         asAgent: true,
         fork: { source: sessions.current.id, ...at === undefined ? {} : { at } },
-        title: (mail.text.split(`
-`).find((line) => line.trim() !== "") ?? sessions.current.title).trim().slice(0, FIRST_LINE_CHARACTERS),
+        title: titleOf(mail.text),
         ...sessions.current.agentType === undefined ? {} : { agentType: sessions.current.agentType },
         metadata: { ...own(), memory: chosen.memory, ...chosen.team === undefined ? {} : { team: chosen.team }, history: "branched", copyOf: String(sessions.current.id) }
       });
@@ -8725,7 +8730,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-zF19e5/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-AYEkqR/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

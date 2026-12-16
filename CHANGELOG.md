@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.34]
+
+### Fixed
+- A branch that answers a Board post is titled with the post's first line. It was titled with the start of the Board event's raw JSON, which its Board replies and the session list showed.
+
 ## [0.7.33]
 
 ### Changed

@@ -204,6 +204,12 @@ export const totalrecall = defineMod({
       return undefined
     }
 
+    const titleOf = (text: string): string => {
+      const event = /^<board-event>([\s\S]*)<\/board-event>\s*$/.exec(text.trim())?.[1]
+      const read = event === undefined ? text : String((JSON.parse(event) as { message?: { text?: unknown } }).message?.text ?? '')
+      return (read.split('\n').find((line) => line.trim() !== '') ?? sessions.current.title).trim().slice(0, FIRST_LINE_CHARACTERS)
+    }
+
     const contextStart = async (): Promise<string | undefined> => {
       const [first] = await (await sessions.current.context()).turns()
       return first === undefined ? undefined : (await first.messages()).at(-1)?.id
@@ -222,7 +228,7 @@ export const totalrecall = defineMod({
         parent: sessions.current.id,
         asAgent: true,
         fork: { source: sessions.current.id, ...(at === undefined ? {} : { at }) },
-        title: (mail.text.split('\n').find((line) => line.trim() !== '') ?? sessions.current.title).trim().slice(0, FIRST_LINE_CHARACTERS),
+        title: titleOf(mail.text),
         ...(sessions.current.agentType === undefined ? {} : { agentType: sessions.current.agentType }),
         metadata: { ...own(), memory: chosen.memory, ...(chosen.team === undefined ? {} : { team: chosen.team }), history: 'branched', copyOf: String(sessions.current.id) },
       })
