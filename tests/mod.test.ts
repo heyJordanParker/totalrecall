@@ -12,7 +12,7 @@ const DEVBOX = { id: 'devbox-id', name: 'devbox' }
 
 afterEach(() => void setSystemTime())
 
-const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: { session: { isOn: boolean } }; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[] } = {}) => {
+const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: { session: { isOn: boolean } }; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[] } = {}) => {
   setSystemTime(new Date(options.setUpAt ?? '2025-12-31T00:00:00.000Z'))
   const filters: { method: string; input: object }[] = []
   const asked: { method: string; args: unknown[]; device: string }[] = []
@@ -30,7 +30,7 @@ const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: strin
   const tested = testMod(totalrecall, {
     files,
     ...(options.state === undefined ? {} : { state: options.state }),
-    ...(options.status === undefined ? (options.sessions === undefined ? {} : { sessions: options.sessions as never }) : { sessions: [{ id: 'test-session', isRunning: true, process: { pid: 4242, startedAt: '2026-12-11T09:00:00.000Z', status: options.status, hasBackgroundWork: options.hasBackgroundWork ?? false } }, ...(options.sessions ?? [])] as never }),
+    ...(options.status === undefined ? (options.sessions === undefined ? {} : { sessions: options.sessions as never }) : { sessions: [{ id: 'test-session', isRunning: true, process: { pid: 4242, startedAt: '2026-12-11T09:00:00.000Z', status: options.status, hasBackgroundWork: options.hasBackgroundWork ?? false }, ...(options.messages === undefined ? {} : { messages: options.messages }) }, ...(options.sessions ?? [])] as never }),
     ...(options.mail === undefined ? {} : { mail: options.mail as never }),
     providers: options.isServing === false ? [] : [{ name: 'totalrecall/Recall', mod: 'totalrecall', program: 'totalrecall', ...(options.onDevice === undefined ? {} : { device: options.onDevice }), methods: recall as never }],
     dependencies: {
@@ -337,7 +337,7 @@ test('the /compact turn that ends a full context does not compact the next one a
 
 const MAIL = { id: 7, session: 'test-session', from: 'jarvis', fromTitle: 'jarvis', type: 'prompt', text: 'Ship the release notes\nThen tell me.', via: [], asUser: false, sentAt: '2026-12-11T10:00:00.000Z' }
 
-const branched = async (given: { sessions?: object[]; mail?: object[] } = {}) => {
+const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[] } = {}) => {
   const set = setup({ ...given, status: 'ready', agents: [{ name: 'architect', metadata: { memory: 'user', history: 'branched' } }] })
   await claudeCodeOf(set.tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await set.tested.settle()
@@ -361,6 +361,16 @@ test('a branched session hands an agent’s mail to a new child that forks it, o
     forkedFrom: SessionId.parse('test-session'),
     metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'test-session' } },
   })
+})
+
+test('a branch forks only the current context’s first turn, so a long session branches as fast as a new one', async () => {
+  const { tested } = await branched({ messages: [{ type: Prompt, text: 'first' }, { type: Reply, text: 'first done' }, { type: Prompt, text: 'second' }, { type: Reply, text: 'second done' }] })
+  await tested.raise.beforeMail(MAIL as never)
+  const [first] = await (await sessions.current.context()).turns()
+  const end = (await first!.messages()).at(-1) as { id: string; text: string }
+  expect(end.text).toBe('first done')
+  const forks = tested.calls.flatMap(({ call, args }) => (call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:start' ? [(args[0] as { input: { fork?: { source: string; at?: string } } }).input.fork] : []))
+  expect(forks).toEqual([{ source: 'test-session', at: end.id }])
 })
 
 test('more mail from the same agent reaches the running child working on its first mail', async () => {

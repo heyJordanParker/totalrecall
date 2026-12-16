@@ -11,6 +11,7 @@ const NAME = 'totalrecall'
 const PORT = 8320
 const FILTER = `http://127.0.0.1:${PORT}`
 const COMPACT_AT = 0.8
+const MAIL_ANSWER_MS = 25_000
 
 const recall = async () => {
   const [found] = await providers('totalrecall/Recall')
@@ -183,9 +184,11 @@ export const totalrecall = defineMod({
         : { summary: view }
     })
 
+    const branches = new Set<string>()
     const isMine = async (session: SessionId | null | undefined): Promise<boolean> => {
       if (typeof session !== 'string' || session === sessions.current.id) return false
       const found = await sessions.get(session).catch(() => undefined)
+      if (branches.has(session)) return found === undefined || found.isRunning || found.process?.status === 'starting'
       return found?.parent === sessions.current.id && found.isRunning
     }
 
@@ -200,6 +203,11 @@ export const totalrecall = defineMod({
       return undefined
     }
 
+    const contextStart = async (): Promise<string | undefined> => {
+      const [first] = await (await sessions.current.context()).turns()
+      return first === undefined ? undefined : (await first.messages()).at(-1)?.id
+    }
+
     sessions.current.beforeMail(async (mail) => {
       if (own().copyOf !== undefined || mail.asUser) return undefined
       const chosen = await memoryOf()
@@ -208,15 +216,17 @@ export const totalrecall = defineMod({
       if (await isMine(mail.from)) return undefined
       const child = await childFor(mail)
       if (child !== undefined) return { session: child }
+      const at = await contextStart()
       const started = await sessions.start({
         parent: sessions.current.id,
-        fork: { source: sessions.current.id },
+        fork: { source: sessions.current.id, ...(at === undefined ? {} : { at }) },
         title: (mail.text.split('\n').find((line) => line.trim() !== '') ?? sessions.current.title).trim().slice(0, FIRST_LINE_CHARACTERS),
         ...(sessions.current.agentType === undefined ? {} : { agentType: sessions.current.agentType }),
         metadata: { ...own(), memory: chosen.memory, ...(chosen.team === undefined ? {} : { team: chosen.team }), history: 'branched', copyOf: String(sessions.current.id) },
       })
+      branches.add(started.id)
       return { session: started.id }
-    })
+    }, { timeoutMs: MAIL_ANSWER_MS })
 
     sessions.current.beforeSend(async (mail) => {
       const copyOf = own().copyOf
