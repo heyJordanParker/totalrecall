@@ -1,4 +1,4 @@
-import { agents, commands, defineMod, device, Note, Prompt, providers, Reply, SessionId, sessions, ToolCall, ToolResult, type Mail, type Message } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, commands, defineMod, device, mods, Note, Prompt, provide, providers, Reply, SessionId, sessions, ToolCall, ToolResult, tools, type Mail, type Message, type Widget } from '../node_modules/@cmodjs/core/mod.js'
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
@@ -11,6 +11,7 @@ const NAME = 'totalrecall'
 const PORT = 8320
 const FILTER = `http://127.0.0.1:${PORT}`
 const COMPACT_AT = 0.8
+const UI_MOD = 'cmod-claude-code'
 
 const recall = async () => {
   const [found] = await providers('totalrecall/Recall')
@@ -54,6 +55,8 @@ export const totalrecall = defineMod({
     mod.use(program({ command: ['totalrecall', 'serve'], isService: true }))
 
     let history = 'everything'
+
+    const session = provide('totalrecall/Session', { recall: () => mod.state.memory.recall })
 
     const own = (): Recall => recallIn(sessions.current.metadata[NAME])
     const speaker = (): string => own().agent ?? sessions.current.agentType ?? 'claude'
@@ -168,7 +171,10 @@ export const totalrecall = defineMod({
       history = applied.history
       isOn = applied.memory !== undefined
       isBranched = applied.isBranched
-      mod.state.memory.recall = applied.memory === undefined ? null : { memory: applied.memory, isBranched: applied.isBranched }
+      const recalled = applied.memory === undefined ? null : { memory: applied.memory, isBranched: applied.isBranched }
+      const isChanged = JSON.stringify(recalled) !== JSON.stringify(mod.state.memory.recall)
+      mod.state.memory.recall = recalled
+      if (isChanged) session.tell('Change', {})
       mod.state.session.applied = applied.memory ?? 'off'
       if (previous !== null && previous !== next && trigger !== '/totalrecall') mod.log(`recall went from ${previous} to ${next}. ${record}`, { level: 'warning' })
     }
@@ -239,7 +245,20 @@ export const totalrecall = defineMod({
       await commands.run('compact')
     })
 
-    mod.widgets.add(recallWidget)
+    let badge: Widget | undefined
+    let placing = Promise.resolve()
+    const placeBadge = (): void => {
+      placing = placing
+        .then(async () => {
+          if (await mods.isLoaded(UI_MOD)) {
+            badge?.remove()
+            badge = undefined
+          } else badge ??= mod.widgets.add(recallWidget)
+        })
+        .catch((error: unknown) => mod.log(`could not place the recall badge: ${String(error)}`, { level: 'warning' }))
+    }
+    placeBadge()
+    tools.onChange(placeBadge)
 
     mod.use(
       slashCommand({

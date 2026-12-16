@@ -1,5 +1,5 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test'
-import { BelowPrompt, DeviceId, Note, Prompt, Reply, SessionId, sessions, ToolCall, ToolResult } from '../node_modules/@cmodjs/core/mod.js'
+import { BelowPrompt, DeviceId, Note, Prompt, providers, Reply, SessionId, sessions, ToolCall, ToolResult } from '../node_modules/@cmodjs/core/mod.js'
 import { testMod } from '../node_modules/@cmodjs/core/testing.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
 import { totalrecall } from '../src/mod.js'
@@ -12,7 +12,7 @@ const DEVBOX = { id: 'devbox-id', name: 'devbox' }
 
 afterEach(() => void setSystemTime())
 
-const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: { session: { isOn: boolean } }; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[] } = {}) => {
+const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: { session: { isOn: boolean } }; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; loaded?: string[] } = {}) => {
   setSystemTime(new Date(options.setUpAt ?? '2025-12-31T00:00:00.000Z'))
   const filters: { method: string; input: object }[] = []
   const asked: { method: string; args: unknown[]; device: string }[] = []
@@ -34,6 +34,7 @@ const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: strin
     ...(options.mail === undefined ? {} : { mail: options.mail as never }),
     providers: options.isServing === false ? [] : [{ name: 'totalrecall/Recall', mod: 'totalrecall', program: 'totalrecall', ...(options.onDevice === undefined ? {} : { device: options.onDevice }), methods: recall as never }],
     dependencies: {
+      ...Object.fromEntries((options.loaded ?? []).map((name) => [name, {} as never])),
       oneclaude: {
         addFilter: async (input: object) => {
           if (oneclaude.refusal !== undefined) {
@@ -210,6 +211,35 @@ test('the prompt shows which recall the session runs, and nothing once it is off
   await tested.type('/totalrecall project branched')
   expect((await tested.lines(BelowPrompt)).join('\n')).toContain('recall  project  branched')
   await tested.type('/totalrecall off')
+  expect((await tested.lines(BelowPrompt)).join('\n')).not.toContain('recall')
+})
+
+test('another mod reads the session’s recall from totalrecall/Session, and hears each change', async () => {
+  const { tested } = setup()
+  await tested.start()
+  const [session] = await providers('totalrecall/Session')
+  const changes: number[] = []
+  session!.onChange(() => void changes.push(changes.length))
+  expect(await session!.recall()).toBeNull()
+  await tested.type('/totalrecall')
+  await tested.settle()
+  expect(await session!.recall()).toEqual({ memory: 'global', isBranched: false })
+  expect(changes.length).toBe(1)
+  await tested.type('/totalrecall project branched')
+  await tested.settle()
+  expect(await session!.recall()).toEqual({ memory: 'project', isBranched: true })
+  expect(changes.length).toBe(2)
+  await tested.type('/totalrecall off')
+  await tested.settle()
+  expect(await session!.recall()).toBeNull()
+  expect(changes.length).toBe(3)
+})
+
+test('while cmod-claude-code is loaded, it draws the recall badge and totalrecall draws none', async () => {
+  const { tested } = setup({ loaded: ['cmod-claude-code'] })
+  await tested.start()
+  await tested.type('/totalrecall')
+  await tested.settle()
   expect((await tested.lines(BelowPrompt)).join('\n')).not.toContain('recall')
 })
 
