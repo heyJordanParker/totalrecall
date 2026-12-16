@@ -493,13 +493,22 @@ test('a child that never gets its message ends once a redirect can no longer rea
 })
 
 test('a child still on its message when a redirect can no longer reach it keeps working', async () => {
-  const { tested } = setup({ status: 'running' })
+  const { tested } = setup({ status: 'running', setUpAt: '2026-12-11T10:00:00.000Z' })
   const lapse = withBranchTimer(tested)
   await tested.start()
   await sessions.current.update({ metadata: { memory: 'user', history: 'branched', copyOf: 'source' } })
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
   await lapse()
   expect(tested.shown.ended).toEqual([])
+})
+
+test('a child whose copy ends in the turn its parent had open still ends when no message reaches it', async () => {
+  const { tested } = setup({ status: 'ready', messages: [{ type: Prompt, text: 'what is your hooks status?' }] })
+  const lapse = withBranchTimer(tested)
+  await tested.start()
+  await sessions.current.update({ metadata: { memory: 'user', history: 'branched', copyOf: 'source' } })
+  await lapse()
+  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
 })
 
 test('a session that is no child stays however long nothing reaches it', async () => {

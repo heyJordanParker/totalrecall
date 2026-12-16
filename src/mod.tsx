@@ -240,9 +240,11 @@ export const totalrecall = defineMod({
     })
 
     mod.after(REDIRECT_WAITS_MS, async () => {
-      if (own().copyOf === undefined || (await sessions.current.turn()) !== undefined) return
+      if (own().copyOf === undefined) return
       const { process } = await sessions.get(sessions.current.id)
-      if (process?.status !== 'running' && process?.hasBackgroundWork !== true) await sessions.current.end()
+      if (process === undefined || process.status === 'running' || process.hasBackgroundWork) return
+      const [last] = await sessions.current.turns({ last: 1 })
+      if (last === undefined || last.openedAt < process.startedAt) await sessions.current.end()
     })
 
     let compactedAt: number | undefined
