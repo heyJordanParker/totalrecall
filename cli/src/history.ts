@@ -38,10 +38,11 @@ const VIEW = /^\s*<chat>\n[\s\S]*<\/chat>\s*$/
 const isCompactionText = (block: Block): boolean =>
   block.type === 'text' && (textOf(block).includes(COMPACTION_TASK) || CONTINUED.test(textOf(block)) || VIEW.test(textOf(block)))
 
+export const opensContext = (block: Block): boolean => block.type === 'text' && (CONTINUED.test(textOf(block)) || VIEW.test(textOf(block)))
+
 export const instructionsAt = (messages: readonly ApiMessage[]): number => {
   const opening = blocksOf(messages[0]!)
-  const opensWithSummary = opening.some((block) => block.type === 'text' && (CONTINUED.test(textOf(block)) || VIEW.test(textOf(block))))
-  if (opening.some(isContext) || !opensWithSummary) return 0
+  if (opening.some(isContext) || !opening.some(opensContext)) return 0
   const found = messages.findIndex((message, index) => index > 0 && message.role === 'user' && blocksOf(message).some(isContext))
   return found === -1 ? 0 : found
 }

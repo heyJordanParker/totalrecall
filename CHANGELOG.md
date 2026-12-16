@@ -6,6 +6,7 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 
 ### Fixed
 - A recall session resumed after totalrecall emptied Claude Code's copy of it, as after a restart, keeps CLAUDE.md and the startup notes on every turn. Before, the first turn after the resume put them after the chat's view, and every later turn left them out.
+- The first turn after totalrecall empties Claude Code's copy of a recall session reads the chat's view once. Before, it also carried the view the new context opened with.
 
 ## [0.7.28]
 

@@ -1,7 +1,7 @@
 import type { Branches } from './branches.ts'
 import type { Chat } from './chat.ts'
 import type { Compactor } from './compactor.ts'
-import { blocksOf, instructionsAt, isCompaction, isContext, itemsOf, saidText, senderName, turnStart, type ApiMessage, type Item, type Sender } from './history.ts'
+import { blocksOf, instructionsAt, isCompaction, isContext, itemsOf, opensContext, saidText, senderName, turnStart, type ApiMessage, type Item, type Sender } from './history.ts'
 import { Accumulator, type Block, type StreamEvent } from './pool.ts'
 import { SYSTEM } from './prompt.ts'
 import { CACHE, chatBlocks, mark, markedEnd, unmarked, type CacheMark, type Place } from './render.ts'
@@ -284,7 +284,7 @@ export class Filter {
         else if (block.type === 'tool_result') state.push(...loadedTools(block))
       }
     }
-    const turn = start === at ? opening.filter((block) => !isContext(block)) : blocksOf(messages[start]!)
+    const turn = start === at ? opening.filter((block) => !isContext(block) && !opensContext(block)) : blocksOf(messages[start]!)
     const rest = messages.slice(start === at && opensWithSystem ? at + 2 : start + 1)
     const places: Place[] = instructions.length === 0 ? [] : [{ message: 0, block: instructions.length - 1 }]
     if (view.marked >= 0) places.push({ message: 0, block: instructions.length + view.marked })

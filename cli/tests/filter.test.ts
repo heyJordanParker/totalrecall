@@ -598,6 +598,17 @@ test('a session resumed after its copy was emptied keeps CLAUDE.md and the hook 
   expect([2, 3, 4].map((id) => chat.message(id).text)).toEqual(['carry on', 'carried on', 'next'])
 })
 
+test('the first turn after an emptying reads the chat’s view once, never the view the context opened with', async () => {
+  const { filter } = setup()
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING, SESSION_START]) })
+  reply(filter, 'r1', 'hi there')
+  const opened = { role: 'user', content: [CONTEXT, { type: 'text', text: '<chat>\n0+1|user: say hi\n</chat>' }, { type: 'text', text: 'carry on' }] }
+  const answer = await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body([opened, SESSION_START]) })
+  const texts = (answer.body as { messages: { content: Block[] }[] }).messages[0]!.content.map((block) => String(block['text']))
+  expect(texts.filter((text) => text.startsWith('<chat>')).length).toBe(1)
+  expect(texts.at(-1)).toBe('carry on')
+})
+
 test('an imported backlog is summarized from the moment it lands, before any turn, with no tools', async () => {
   const { chat, calls } = setup(['user: an old long question'])
   chat.logImported([{ kind: 'user', text: 'w'.repeat(1_000), date: '2026-06-01T10:00:00.000Z' }])
