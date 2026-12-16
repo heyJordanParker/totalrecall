@@ -2,6 +2,12 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.30]
+
+### Fixed
+- A branched session with a long history opens a branch for an agent's message in seconds. The branch copies only the start of the session's current context, since recall gives it everything after. Before, copying the whole context of a session such as jarvis's took about 40 seconds, so cmod gave up: the message landed in the main session or failed, and the branch started anyway and sat idle.
+- Messages an agent sends a branched session in quick succession reach the one branch working on its first message. Before, a message that arrived while that branch was still starting opened a second branch.
+
 ## [0.7.29]
 
 ### Fixed
