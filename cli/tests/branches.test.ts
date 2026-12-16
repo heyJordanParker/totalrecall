@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, setSystemTime, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,7 +12,10 @@ import { Senders } from '../src/senders.ts'
 import { Sessions } from '../src/sessions.ts'
 
 const folders: string[] = []
+process.env.TZ = 'UTC'
+
 afterEach(() => {
+  setSystemTime()
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
 
@@ -91,6 +94,7 @@ test('a compaction mid-turn reads the session’s own open branch', async () => 
 
 test('a copy of a session never logs the conversation it copied again', async () => {
   const { chat, filter } = setup()
+  setSystemTime(new Date('2026-12-17T01:02:00.000Z'))
   const first = said('fix the login bug')
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: headers('s1'), body: body([first]) }, BRANCHED)
   const reply = { type: 'text', text: 'Fixed.' }
@@ -98,6 +102,40 @@ test('a copy of a session never logs the conversation it copied again', async ()
   expect(chat.total).toBe(2)
   await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: headers('copy'), body: body([first, { role: 'assistant', content: [reply] }, said('and the signup page')]) }, { ...BRANCHED, copyOf: 's1' })
   answer(filter, 'r2', { type: 'text', text: 'Done too.' })
-  expect([0, 1, 2, 3].map((id) => chat.message(id).text)).toEqual(['fix the login bug', 'Fixed.', 'and the signup page', 'Done too.'])
-  expect(chat.total).toBe(4)
+  expect([0, 1, 2, 3, 4].map((id) => chat.message(id).text)).toEqual(['fix the login bug', 'Fixed.', 'Branch "and the signup page" ran beside the main session, 01:02 to 01:02:', 'and the signup page', 'Done too.'])
+  expect(chat.total).toBe(5)
+})
+
+test('a branch lands under a heading that names it and when it ran beside the main session', async () => {
+  const { chat, filter } = setup()
+  setSystemTime(new Date('2026-12-17T01:02:00.000Z'))
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: headers('copy'), body: body([said('fix the login bug')]) }, { ...BRANCHED, copyOf: 's1' })
+  setSystemTime(new Date('2026-12-17T01:09:00.000Z'))
+  answer(filter, 'r1', { type: 'text', text: 'Fixed the login bug.' })
+  expect([0, 1, 2].map((id) => `${chat.message(id).kind}: ${chat.message(id).text}`)).toEqual([
+    'note: Branch "fix the login bug" ran beside the main session, 01:02 to 01:09:',
+    'user: fix the login bug',
+    'claude: Fixed the login bug.',
+  ])
+})
+
+test('a branch that opens while a turn runs shows at the end of that turn’s newest message, and stays there', async () => {
+  const { filter } = setup()
+  setSystemTime(new Date('2026-12-17T01:02:00.000Z'))
+  const asked = said('plan the release')
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: headers('s1'), body: body([asked]) }, BRANCHED)
+  const call = { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'git log' } }
+  answer(filter, 'r1', call)
+  await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: headers('copy'), body: body([said('fix the login bug')]) }, { ...BRANCHED, copyOf: 's1' })
+  const result = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a1b2 release 0.7' }] }
+  const second = await filter.request(DEVICE, { id: 'r3', path: '/v1/messages', headers: headers('s1'), body: body([asked, { role: 'assistant', content: [call] }, result]) }, BRANCHED)
+  const line = 'Branch "fix the login bug" opened at 01:02.\nmcp__totalrecall__zoom("fix the login bug") reads its steps so far.'
+  const sent = (second.body as { messages: { content: Block[] }[] }).messages
+  expect(sent.at(-1)!.content.at(-1)).toMatchObject({ type: 'text', text: line })
+  const next = { type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'git tag' } }
+  answer(filter, 'r3', next)
+  const third = await filter.request(DEVICE, { id: 'r4', path: '/v1/messages', headers: headers('s1'), body: body([asked, { role: 'assistant', content: [call] }, result, { role: 'assistant', content: [next] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't2', content: 'v0.7.34' }] }]) }, BRANCHED)
+  const again = (third.body as { messages: { content: Block[] }[] }).messages
+  expect(again[sent.length - 1]!.content.map((block) => block['text'])).toEqual(sent.at(-1)!.content.map((block) => block['text']))
+  expect(again.flatMap((message) => message.content).filter((block) => block['text'] === line)).toHaveLength(1)
 })

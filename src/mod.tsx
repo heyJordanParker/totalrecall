@@ -204,6 +204,16 @@ export const totalrecall = defineMod({
       return undefined
     }
 
+    const isOwn = (earlier: Mail): boolean => earlier.from === sessions.current.id && earlier.sender === undefined
+
+    const askedHere = async (mail: Mail): Promise<boolean> => {
+      if (typeof mail.replyTo === 'number') return (await sessions.current.mail({ id: mail.replyTo })).some(isOwn)
+      const [turn] = await sessions.current.turns({ last: 1 })
+      if (turn === undefined || turn.closedAt !== undefined) return false
+      const asked = (await sessions.current.mail({ last: RECENT_MAIL })).filter((earlier) => isOwn(earlier) && (earlier.to ?? earlier.session) === mail.from)
+      return asked.some((earlier) => Date.parse(earlier.sentAt) >= Date.parse(turn.openedAt))
+    }
+
     const titleOf = (text: string): string => {
       const event = /^<board-event>([\s\S]*)<\/board-event>\s*$/.exec(text.trim())?.[1]
       const read = event === undefined ? text : String((JSON.parse(event) as { message?: { text?: unknown } }).message?.text ?? '')
@@ -220,7 +230,7 @@ export const totalrecall = defineMod({
       const chosen = await memoryOf()
       if (chosen.memory === undefined || !chosen.isBranched) return undefined
       if (typeof mail.task === 'string') return mail.type === Prompt ? { type: Note } : undefined
-      if (mail.from === sessions.current.id || (await isMine(mail.from))) return undefined
+      if (mail.from === sessions.current.id || (await isMine(mail.from)) || (await askedHere(mail))) return undefined
       const child = await childFor(mail)
       if (child !== undefined) return { session: child }
       const at = await contextStart()

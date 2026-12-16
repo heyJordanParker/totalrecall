@@ -91,6 +91,8 @@ const joined = (messages: ApiMessage[]): ApiMessage[] => {
   return out
 }
 
+type Note = { readonly text: string; message?: number }
+
 export class Filter {
   private readonly pending = new Map<string, Pending>()
   private readonly turnViews = new Map<string, string[]>()
@@ -99,6 +101,7 @@ export class Filter {
   private readonly speakers = new Map<string, Speaker>()
   private readonly requested = new Map<string, { readonly computer: string; readonly at: number; readonly previous?: number }>()
   private readonly turnBranches = new Map<string, string>()
+  private readonly turnOpened = new Map<string, { readonly seen: Set<string>; readonly notes: Note[] }>()
 
   constructor(
     private readonly chat: Chat,
@@ -134,12 +137,12 @@ export class Filter {
     }
     if (!Array.isArray(request.tools) || request.tools.length === 0) return {}
     if (path === COUNT_TOKENS) {
-      return this.passing.has(history) ? {} : { body: this.rewrite(request, this.turnViews.get(history) ?? this.chat.rendered(), device, speaker.agent, this.turnBranches.get(history) ?? '') }
+      return this.passing.has(history) ? {} : { body: this.rewrite(request, this.turnViews.get(history) ?? this.chat.rendered(), device, speaker.agent, this.turnBranches.get(history) ?? '', this.turnOpened.get(history)?.notes ?? []) }
     }
     if (path !== MESSAGES) return {}
     const view = await this.ingest(history, device, request.messages)
     this.pending.set(id, { history, device, reply: new Accumulator() })
-    return view === undefined ? {} : { body: this.rewrite(request, view, device, speaker.agent, this.turnBranches.get(history) ?? '') }
+    return view === undefined ? {} : { body: this.rewrite(request, view, device, speaker.agent, this.turnBranches.get(history) ?? '', this.opened(history)) }
   }
 
   response({ id, body, endOfStream }: FilteredResponse): ResponseAnswer {
@@ -170,8 +173,8 @@ export class Filter {
   }
 
   private log(history: string, item: Item): void {
-    const { agent, isBranched } = this.speakers.get(history) ?? {}
-    if (isBranched === true && this.branches !== undefined) this.branches.add(history, { kind: item.kind, text: item.text, images: item.images, ...(agent === undefined ? {} : { agent }) })
+    const { agent, isBranched, copyOf } = this.speakers.get(history) ?? {}
+    if (isBranched === true && this.branches !== undefined) this.branches.add(history, { kind: item.kind, text: item.text, images: item.images, ...(agent === undefined ? {} : { agent }) }, new Date(), copyOf)
     else this.chat.log(item.kind, item.text, item.images, agent)
   }
 
@@ -263,11 +266,23 @@ export class Filter {
     const view = this.chat.rendered()
     this.turnViews.set(history, view)
     this.turnBranches.set(history, this.branches?.shown(history) ?? '')
+    this.turnOpened.set(history, { seen: new Set(this.branches?.opened(history).map(({ session }) => session)), notes: [] })
     await this.logFrom(history, all, turnFrom)
     return view
   }
 
-  private rewrite(request: Body, viewLines: string[], device: string, agent: string | undefined, branches: string): Body {
+  private opened(history: string): Note[] {
+    const turn = this.turnOpened.get(history)
+    if (turn === undefined) return []
+    for (const { session, line } of this.branches?.opened(history) ?? []) {
+      if (turn.seen.has(session)) continue
+      turn.seen.add(session)
+      turn.notes.push({ text: line })
+    }
+    return turn.notes
+  }
+
+  private rewrite(request: Body, viewLines: string[], device: string, agent: string | undefined, branches: string, notes: Note[]): Body {
     const messages = request.messages!
     const view = chatBlocks(viewLines)
     const start = turnStart(messages)
@@ -294,6 +309,10 @@ export class Filter {
       const previous = out.at(-1)!
       if (previous.role === message.role && message.role !== 'assistant') previous.content.push(...blocksOf(message))
       else out.push({ ...message, content: [...blocksOf(message)] })
+    }
+    for (const note of notes) {
+      note.message ??= out.length - 1
+      out[note.message]?.content.push({ type: 'text', text: note.text })
     }
     places.push({ message: out.length - 1, block: out.at(-1)!.content.length - 1 })
     const cache = cacheOf(request)

@@ -5,21 +5,24 @@ import type { Chat, Entry } from './chat.ts'
 export const STALE_MS = 60 * 60 * 1000
 const NAME_CHARACTERS = 80
 
-type Branch = { readonly session: string; readonly steps: Entry[]; name: string; lastAt: number }
+type Branch = { readonly session: string; readonly steps: Stored[]; readonly copyOf?: string; name: string; lastAt: number }
+type Stored = Entry & { readonly copyOf?: string }
 
 const nameOf = (steps: readonly Entry[]): string => {
   const asked = steps.find((step) => step.kind === 'user') ?? steps[0]
   return (asked?.text.split('\n').find((line) => line.trim() !== '') ?? '').trim().slice(0, NAME_CHARACTERS)
 }
 
+const clock = (date: string | undefined): string => new Date(date ?? Date.now()).toLocaleTimeString('sv-SE').slice(0, 5)
+
 const stepText = (steps: readonly Entry[]): string => steps.map((step) => `${step.kind}: ${step.agent === undefined ? '' : `[${step.agent}] `}${step.text}`).join('\n\n')
 
-const stepsIn = (path: string): Entry[] =>
+const stepsIn = (path: string): Stored[] =>
   readFileSync(path, 'utf8')
     .split('\n')
     .flatMap((line) => {
       try {
-        return line === '' ? [] : [JSON.parse(line) as Entry]
+        return line === '' ? [] : [JSON.parse(line) as Stored]
       } catch {
         return []
       }
@@ -36,7 +39,8 @@ export class Branches {
     for (const file of readdirSync(folder).filter((each) => each.endsWith('.jsonl'))) {
       const session = decodeURIComponent(file.slice(0, -'.jsonl'.length))
       const steps = stepsIn(join(folder, file))
-      this.open.set(session, { session, steps, name: nameOf(steps), lastAt: Date.parse(steps.at(-1)?.date ?? '') || Date.now() })
+      const copyOf = steps[0]?.copyOf
+      this.open.set(session, { session, steps, ...(copyOf === undefined ? {} : { copyOf }), name: nameOf(steps), lastAt: Date.parse(steps.at(-1)?.date ?? '') || Date.now() })
     }
   }
 
@@ -44,21 +48,22 @@ export class Branches {
     return join(this.folder, `${encodeURIComponent(session)}.jsonl`)
   }
 
-  add(session: string, step: Entry, now = new Date()): void {
+  add(session: string, step: Entry, now = new Date(), copyOf?: string): void {
     const dated = { ...step, date: step.date ?? now.toISOString() }
-    const branch = this.open.get(session) ?? { session, steps: [], name: '', lastAt: 0 }
+    const branch = this.open.get(session) ?? { session, steps: [], ...(copyOf === undefined ? {} : { copyOf }), name: '', lastAt: 0 }
     branch.steps.push(dated)
     branch.name = nameOf(branch.steps)
     branch.lastAt = now.getTime()
     this.open.set(session, branch)
-    appendFileSync(this.path(session), `${JSON.stringify(dated)}\n`)
+    appendFileSync(this.path(session), `${JSON.stringify(branch.copyOf === undefined ? dated : { ...dated, copyOf: branch.copyOf })}\n`)
   }
 
   land(session: string, now = new Date()): void {
     const branch = this.open.get(session)
     if (branch === undefined) return
     this.open.delete(session)
-    this.chat.logBlock(branch.steps, now)
+    const heading = { kind: 'note' as const, text: `Branch ${JSON.stringify(branch.name)} ran beside the main session, ${clock(branch.steps[0]?.date)} to ${clock(branch.steps.at(-1)?.date)}:`, date: branch.steps[0]?.date ?? now.toISOString() }
+    this.chat.logBlock(branch.copyOf === undefined ? branch.steps : [heading, ...branch.steps], now)
     rmSync(this.path(session), { force: true })
   }
 
@@ -70,6 +75,12 @@ export class Branches {
     const others = [...this.open.values()].filter((branch) => branch.session !== except)
     if (others.length === 0) return ''
     return `\nOpen branches, turns other sessions of this history still run, which land in the chat when they end:\n${others.map((branch) => `- ${JSON.stringify(branch.name)}: mcp__totalrecall__zoom(${JSON.stringify(branch.name)}) reads its steps so far`).join('\n')}`
+  }
+
+  opened(except: string): { readonly session: string; readonly line: string }[] {
+    return [...this.open.values()]
+      .filter((branch) => branch.copyOf !== undefined && branch.session !== except)
+      .map((branch) => ({ session: branch.session, line: `Branch ${JSON.stringify(branch.name)} opened at ${clock(branch.steps[0]?.date)}.\nmcp__totalrecall__zoom(${JSON.stringify(branch.name)}) reads its steps so far.` }))
   }
 
   read(name: string): string | undefined {

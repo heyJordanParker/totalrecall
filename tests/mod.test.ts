@@ -400,6 +400,24 @@ test('a reply to the mail a running branch sent as its branched session reaches 
   expect(await tested.raise.beforeMail({ ...MAIL, from: 'reviewer', fromTitle: 'reviewer', replyTo: 3, text: 'The 0.7 notes.' } as never)).toEqual({ session: SessionId.parse('child') })
 })
 
+test('a reply to a mail the branched session sent itself runs in that session', async () => {
+  const { tested } = await branched({ mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), text: 'Which notes?' }] })
+  expect(await tested.raise.beforeMail({ ...MAIL, replyTo: 3, text: 'The 0.7 notes.' } as never)).toBeUndefined()
+})
+
+test('mail with no reply link from an agent the branched session wrote to in its running turn runs in that session', async () => {
+  const { tested } = await branched({ mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), text: 'Which notes?', sentAt: '2026-01-01T00:00:10.000Z' }] })
+  await tested.add({ type: Prompt, text: 'Ask jarvis which notes ship' })
+  expect(await tested.raise.beforeMail({ ...MAIL, text: 'The 0.7 notes.' } as never)).toBeUndefined()
+})
+
+test('mail with no reply link from an agent the branched session wrote to in an earlier turn goes to a branch', async () => {
+  const { tested } = await branched({ mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), text: 'Which notes?', sentAt: '2025-12-30T00:00:00.000Z' }] })
+  await tested.add({ type: Prompt, text: 'Ask jarvis which notes ship' })
+  await tested.endTurn()
+  expect(await tested.raise.beforeMail({ ...MAIL, text: 'The 0.7 notes.' } as never)).toMatchObject({ session: expect.any(String) })
+})
+
 test('a reply to a branch that already ended starts a new branch', async () => {
   const { tested } = await branched({
     sessions: [{ id: 'child', isRunning: false, metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'test-session' } } }],
