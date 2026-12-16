@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.33]
+
+### Changed
+- A branch of a branched session is now that session's agent at work, as cmod 21.9 makes it, instead of its task with an id of its own. The mail it sends comes from its session, so answers return to that session, which hands them to the branch. A branch that already ran before its session restarted still gets the answers to its own mail.
+
 ## [0.7.32]
 
 ### Fixed

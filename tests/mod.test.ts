@@ -349,18 +349,20 @@ test('the person’s own message to a branched session runs in it', async () => 
   expect(await tested.raise.beforeMail({ ...MAIL, asUser: true } as never)).toBeUndefined()
 })
 
-test('a branched session hands an agent’s mail to a new child that forks it, on the same history, even while idle', async () => {
+test('a branched session hands an agent’s mail to a new branch of its own agent that forks it, on the same history, even while idle', async () => {
   const { tested } = await branched()
   const answer = (await tested.raise.beforeMail(MAIL as never)) as { session: string }
-  const asked = tested.calls.flatMap(({ call, args }) => (call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:start' ? [(args[0] as { input: { agentType?: string } }).input.agentType] : []))
-  expect(asked).toEqual(['architect'])
+  const asked = tested.calls.flatMap(({ call, args }) => (call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:start' ? [(args[0] as { input: { agentType?: string; asAgent?: boolean; parent?: string } }).input] : []))
+  expect(asked.map(({ agentType, asAgent, parent }) => ({ agentType, asAgent, parent }))).toEqual([{ agentType: 'architect', asAgent: true, parent: 'test-session' }])
   const child = await sessions.get(SessionId.parse(answer.session))
-  expect({ title: child.title, parent: child.parent, forkedFrom: child.forkedFrom, metadata: child.metadata }).toEqual({
+  const parent = await sessions.get(SessionId.parse('test-session'))
+  expect({ title: child.title, agent: child.agent, forkedFrom: child.forkedFrom, metadata: child.metadata }).toEqual({
     title: 'Ship the release notes',
-    parent: SessionId.parse('test-session'),
+    agent: parent.agent,
     forkedFrom: SessionId.parse('test-session'),
     metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'test-session' } },
   })
+  expect((await sessions.current.subagents()).map(({ id }) => id)).not.toContain(child.id)
 })
 
 test('a branch forks only the current context’s first turn, so a long session branches as fast as a new one', async () => {
@@ -383,22 +385,22 @@ test('more mail from the same agent reaches the running child working on its fir
   ])
 })
 
-test('a reply to the mail a running child sent as its branched session reaches that child', async () => {
+test('a reply to the mail a running branch sent as its branched session reaches that branch, even one started before a restart', async () => {
   const { tested } = await branched({
-    sessions: [{ id: 'child', parent: 'test-session', isRunning: true }],
+    sessions: [{ id: 'child', isRunning: true, metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'test-session' } } }],
     mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), sender: SessionId.parse('child'), text: 'Which notes?' }],
   })
   expect(await tested.raise.beforeMail({ ...MAIL, from: 'reviewer', fromTitle: 'reviewer', replyTo: 3, text: 'The 0.7 notes.' } as never)).toEqual({ session: SessionId.parse('child') })
 })
 
-test('a reply to a child that already ended starts a new child', async () => {
+test('a reply to a branch that already ended starts a new branch', async () => {
   const { tested } = await branched({
-    sessions: [{ id: 'child', parent: 'test-session', isRunning: false }],
+    sessions: [{ id: 'child', isRunning: false, metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'test-session' } } }],
     mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), sender: SessionId.parse('child'), text: 'Shipped.' }],
   })
   const answer = (await tested.raise.beforeMail({ ...MAIL, replyTo: 3, text: 'Now the changelog.' } as never)) as { session: SessionId }
   expect(answer.session).not.toBe(SessionId.parse('child'))
-  expect((await sessions.get(answer.session)).parent).toBe(SessionId.parse('test-session'))
+  expect((await sessions.get(answer.session)).metadata).toEqual({ totalrecall: { memory: 'user', history: 'branched', copyOf: 'test-session' } })
 })
 
 test('a child’s report reaches its branched session as a note, which starts no turn', async () => {
@@ -406,10 +408,15 @@ test('a child’s report reaches its branched session as a note, which starts no
   expect(await tested.raise.beforeMail({ ...MAIL, from: 'child', task: 'child', text: 'Task child (Ship the release notes) [answered]:\nShipped.' } as never)).toEqual({ type: Note })
 })
 
-test('a branched session keeps the mail its own running child sends it', async () => {
+test('a branched session keeps the mail its own branch sends it, which comes from the session itself', async () => {
   const { tested } = await branched()
   const { session: child } = (await tested.raise.beforeMail(MAIL as never)) as { session: string }
-  expect(await tested.raise.beforeMail({ ...MAIL, id: 8, from: child, text: 'Which notes?' } as never)).toBeUndefined()
+  expect(await tested.raise.beforeMail({ ...MAIL, id: 8, from: 'test-session', sender: child, text: 'Which notes?' } as never)).toBeUndefined()
+})
+
+test('a branched session keeps the mail its own running worker sends it', async () => {
+  const { tested } = await branched({ sessions: [{ id: 'worker', parent: 'test-session', isRunning: true }] })
+  expect(await tested.raise.beforeMail({ ...MAIL, id: 8, from: 'worker', text: 'Which notes?' } as never)).toBeUndefined()
 })
 
 test('a linear session takes its mail itself', async () => {
@@ -418,29 +425,21 @@ test('a linear session takes its mail itself', async () => {
   expect(await tested.raise.beforeMail(MAIL as never)).toBeUndefined()
 })
 
-test('a child sends its mail as the session it forked, except to that session itself', async () => {
+test('a branch leaves its mail as written, as cmod sends it from its agent', async () => {
   const { tested } = setup()
   await tested.type('/totalrecall branched')
   await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
-  expect(await tested.raise.beforeSend({ session: SessionId.parse('jarvis'), text: 'Shipped.' })).toEqual({ from: SessionId.parse('source') })
-  expect(await tested.raise.beforeSend({ session: SessionId.parse('source'), text: 'Shipped.' })).toBeUndefined()
+  expect(await tested.raise.beforeSend({ session: SessionId.parse('jarvis'), text: 'Shipped.' })).toBeUndefined()
 })
 
-test('a child sends as the session it forked and ends from its first turn, before its filter is in place', async () => {
+test('a child ends from its first turn, before its filter is in place', async () => {
   const { tested } = setup({ status: 'ready' })
   await tested.start()
   await sessions.current.update({ metadata: { memory: 'user', history: 'branched', copyOf: 'source' } })
-  expect(await tested.raise.beforeSend({ session: SessionId.parse('jarvis'), text: 'Shipped.' })).toEqual({ from: SessionId.parse('source') })
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
   await tested.endTurn()
   await tested.settle()
   expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
-})
-
-test('a session that is no child sends its mail as itself', async () => {
-  const { tested } = setup()
-  await tested.type('/totalrecall branched')
-  expect(await tested.raise.beforeSend({ session: SessionId.parse('jarvis'), text: 'Shipped.' })).toBeUndefined()
 })
 
 test('a child ends once its turn lands', async () => {
