@@ -2,6 +2,13 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.35]
+
+### Changed
+- In a branched session, an agent's reply to a mail the session sent runs in the session itself, as does mail from an agent it wrote to during the turn it is running. Before, each opened a new branch that did not know why the question was asked. Other mail still goes to a branch.
+- A branch that opens while the session's turn runs shows in that turn, at the end of its newest message, with the zoom call that reads it. Before, the session saw it only at its next turn.
+- A finished branch lands in the session's history under a heading, `Branch "<name>" ran beside the main session, 01:02 to 01:09:`, so the session no longer reads a branch's work as its own.
+
 ## [0.7.34]
 
 ### Fixed
