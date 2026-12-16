@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.31]
+
+### Fixed
+- A branch that never receives its message ends instead of running forever. When a branched session's answer to cmod came too late, the message failed but the branch it had started stayed open, idle, as one more Claude Code process. A branch now ends at once when its answer is late, and any branch with no turn 10 minutes after it starts, the longest cmod waits to redirect a message to it, ends too.
+
 ## [0.7.30]
 
 ### Fixed
