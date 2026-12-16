@@ -365,6 +365,13 @@ test('a branched session hands an agent’s mail to a new branch of its own agen
   expect((await sessions.current.subagents()).map(({ id }) => id)).not.toContain(child.id)
 })
 
+test('a branch for a Board event takes the post’s first line as its title', async () => {
+  const { tested } = await branched()
+  const event = { type: 'message.posted', message: { id: 'tr-1', channel: 'totalrecall', text: 'Release 0.7.33\nIt starts branches asAgent.' } }
+  const { session } = (await tested.raise.beforeMail({ ...MAIL, text: `<board-event>${JSON.stringify(event)}</board-event>` } as never)) as { session: string }
+  expect((await sessions.get(SessionId.parse(session))).title).toBe('Release 0.7.33')
+})
+
 test('a branch forks only the current context’s first turn, so a long session branches as fast as a new one', async () => {
   const { tested } = await branched({ messages: [{ type: Prompt, text: 'first' }, { type: Reply, text: 'first done' }, { type: Prompt, text: 'second' }, { type: Reply, text: 'second done' }] })
   await tested.raise.beforeMail(MAIL as never)
