@@ -190,7 +190,7 @@ export const totalrecall = defineMod({
       if (typeof session !== 'string' || session === sessions.current.id) return false
       const found = await sessions.get(session).catch(() => undefined)
       if (branches.has(session)) return found === undefined || found.isRunning || found.process?.status === 'starting'
-      return found?.parent === sessions.current.id && found.isRunning
+      return found !== undefined && found.isRunning && (found.parent === sessions.current.id || recallIn(found.metadata[NAME]).copyOf === String(sessions.current.id))
     }
 
     const childFor = async (mail: Mail): Promise<SessionId | undefined> => {
@@ -214,12 +214,13 @@ export const totalrecall = defineMod({
       const chosen = await memoryOf()
       if (chosen.memory === undefined || !chosen.isBranched) return undefined
       if (typeof mail.task === 'string') return mail.type === Prompt ? { type: Note } : undefined
-      if (await isMine(mail.from)) return undefined
+      if (mail.from === sessions.current.id || (await isMine(mail.from))) return undefined
       const child = await childFor(mail)
       if (child !== undefined) return { session: child }
       const at = await contextStart()
       const started = await sessions.start({
         parent: sessions.current.id,
+        asAgent: true,
         fork: { source: sessions.current.id, ...(at === undefined ? {} : { at }) },
         title: (mail.text.split('\n').find((line) => line.trim() !== '') ?? sessions.current.title).trim().slice(0, FIRST_LINE_CHARACTERS),
         ...(sessions.current.agentType === undefined ? {} : { agentType: sessions.current.agentType }),
@@ -232,12 +233,6 @@ export const totalrecall = defineMod({
       branches.add(started.id)
       return { session: started.id }
     }, { timeoutMs: MAIL_ANSWER_MS })
-
-    sessions.current.beforeSend(async (mail) => {
-      const copyOf = own().copyOf
-      if (copyOf === undefined || String(mail.session) === copyOf) return undefined
-      return { from: SessionId.parse(copyOf) }
-    })
 
     mod.after(REDIRECT_WAITS_MS, async () => {
       if (own().copyOf === undefined) return
