@@ -433,6 +433,12 @@ test('a child’s report reaches its branched session as a note, which starts no
   expect(await tested.raise.beforeMail({ ...MAIL, from: 'child', task: 'child', text: 'Task child (Ship the release notes) [answered]:\nShipped.' } as never)).toEqual({ type: Note })
 })
 
+test('a note no agent sent, such as cmod’s bounce, stays in the branched session and starts no branch', async () => {
+  const { tested } = await branched()
+  expect(await tested.raise.beforeMail({ ...MAIL, from: null, fromTitle: null, type: Note, text: 'Mail 27563 to session reviewer bounced: its connection closed.' } as never)).toBeUndefined()
+  expect(tested.calls.filter(({ call, args }) => call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:start')).toEqual([])
+})
+
 test('a branched session keeps the mail its own branch sends it, which comes from the session itself', async () => {
   const { tested } = await branched()
   const { session: child } = (await tested.raise.beforeMail(MAIL as never)) as { session: string }

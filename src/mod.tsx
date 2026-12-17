@@ -233,6 +233,7 @@ export const totalrecall = defineMod({
       if (mail.from === sessions.current.id || (await isMine(mail.from)) || (await askedHere(mail))) return undefined
       const child = await childFor(mail)
       if (child !== undefined) return { session: child }
+      if (mail.type !== Prompt) return undefined
       const at = await contextStart()
       const started = await sessions.start({
         parent: sessions.current.id,
