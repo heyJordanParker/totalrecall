@@ -12,7 +12,7 @@ const DEVBOX = { id: 'devbox-id', name: 'devbox' }
 
 afterEach(() => void setSystemTime())
 
-const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: { session: { isOn: boolean } }; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[] } = {}) => {
+const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: { session: { isOn: boolean } }; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; loaded?: string[] } = {}) => {
   setSystemTime(new Date(options.setUpAt ?? '2025-12-31T00:00:00.000Z'))
   const filters: { method: string; input: object }[] = []
   const asked: { method: string; args: unknown[]; device: string }[] = []
@@ -44,6 +44,7 @@ const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: strin
     ...(options.mail === undefined ? {} : { mail: options.mail as never }),
     ...(options.isServing === false ? {} : { programs: [copy] as never }),
     dependencies: {
+      ...Object.fromEntries((options.loaded ?? []).map((name) => [name, {}])),
       oneclaude: {
         addFilter: async (input: object) => {
           if (oneclaude.refusal !== undefined) {
@@ -220,6 +221,13 @@ test('the prompt shows which recall the session runs, and nothing once it is off
   await tested.type('/totalrecall project branched')
   expect((await tested.lines(BelowPrompt)).join('\n')).toContain('recall  project  branched')
   await tested.type('/totalrecall off')
+  expect((await tested.lines(BelowPrompt)).join('\n')).not.toContain('recall')
+})
+
+test('while cmod-claude-code draws the recall badge, totalrecall draws none of its own', async () => {
+  const { tested } = setup({ loaded: ['cmod-claude-code'] })
+  await tested.start()
+  await tested.type('/totalrecall project branched')
   expect((await tested.lines(BelowPrompt)).join('\n')).not.toContain('recall')
 })
 
