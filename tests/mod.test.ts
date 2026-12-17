@@ -13,7 +13,7 @@ const DEVBOX = { id: 'devbox-id', name: 'devbox' }
 
 afterEach(() => void setSystemTime())
 
-const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; loaded?: string[]; providers?: object[] } = {}) => {
+const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; loaded?: string[]; providers?: object[]; processStartedAt?: string } = {}) => {
   setSystemTime(new Date(options.setUpAt ?? '2025-12-31T00:00:00.000Z'))
   const filters: { method: string; input: object }[] = []
   const asked: { method: string; args: unknown[]; device: string }[] = []
@@ -41,7 +41,7 @@ const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: strin
   const tested = testMod(totalrecall, {
     files,
     ...(options.state === undefined ? {} : { state: options.state }),
-    ...(options.status === undefined ? (options.sessions === undefined ? {} : { sessions: options.sessions as never }) : { sessions: [{ id: 'test-session', isRunning: true, process: { pid: 4242, startedAt: '2026-12-11T09:00:00.000Z', status: options.status, hasBackgroundWork: options.hasBackgroundWork ?? false }, ...(options.messages === undefined ? {} : { messages: options.messages }) }, ...(options.sessions ?? [])] as never }),
+    ...(options.status === undefined ? (options.sessions === undefined ? {} : { sessions: options.sessions as never }) : { sessions: [{ id: 'test-session', isRunning: true, process: { pid: 4242, startedAt: options.processStartedAt ?? '2026-12-11T09:00:00.000Z', status: options.status, hasBackgroundWork: options.hasBackgroundWork ?? false }, ...(options.messages === undefined ? {} : { messages: options.messages }) }, ...(options.sessions ?? [])] as never }),
     ...(options.mail === undefined ? {} : { mail: options.mail as never }),
     ...(options.providers === undefined ? {} : { providers: options.providers as never }),
     ...(options.isServing === false ? {} : { programs: [copy] as never }),
@@ -574,7 +574,7 @@ test('a branch leaves its mail as written, as cmod sends it from its agent', asy
 })
 
 test('a child ends from its first turn, before its filter is in place', async () => {
-  const { tested } = setup({ status: 'ready' })
+  const { tested } = setup({ status: 'ready', processStartedAt: '2025-06-01T00:00:00.000Z' })
   await tested.start()
   await sessions.current.update({ metadata: { memory: 'user', history: 'branched', copyOf: 'source' } })
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
@@ -584,7 +584,17 @@ test('a child ends from its first turn, before its filter is in place', async ()
 })
 
 test('a child ends once its turn lands', async () => {
-  const { tested } = setup()
+  const { tested } = setup({ status: 'ready', processStartedAt: '2025-06-01T00:00:00.000Z' })
+  await tested.type('/totalrecall branched')
+  await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
+  await tested.add({ type: Prompt, text: 'Ship the release notes' })
+  await tested.endTurn()
+  await tested.settle()
+  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+})
+
+test('a child ends after a turn that began before its mods last reloaded, as its process ran that turn itself', async () => {
+  const { tested } = setup({ status: 'ready', processStartedAt: '2025-06-01T00:00:00.000Z', setUpAt: '2027-01-01T00:00:00.000Z' })
   await tested.type('/totalrecall branched')
   await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
@@ -604,7 +614,7 @@ test('a child stays when the turn it forked open ends before its own prompt runs
 })
 
 test('a child ends after its own prompt even when that prompt opened before its session started', async () => {
-  const { tested } = setup()
+  const { tested } = setup({ status: 'ready', processStartedAt: '2025-06-01T00:00:00.000Z' })
   await tested.type('/totalrecall branched')
   await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
   await tested.add({ type: Prompt, text: 'Reply with the word PLOVER' })

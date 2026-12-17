@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.49]
+
+### Fixed
+- A branch stayed running when its mods reloaded during its turn, which happens whenever a plugin it loads changes: it took the turn for one it was forked with and kept it. A branch now tells its own turns from a forked one by its process's start, which a reload keeps, so it ends after every turn it ran.
+
 ## [0.7.48]
 
 ### Fixed
