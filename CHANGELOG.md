@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.45]
+
+### Fixed
+- Mail a branched session asked for in its running turn, such as a reply to its own mail or a post in a thread it answered, waited as a prompt for that turn to end, and cmod dropped it when the turn ran past 10 minutes. It now joins the running turn as a note, between tool calls. With no turn running it starts one, as before.
+
 ## [0.7.44]
 
 ### Fixed

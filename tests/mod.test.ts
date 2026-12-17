@@ -456,12 +456,18 @@ test('a reply to a mail the branched session sent itself runs in that session', 
   expect(await tested.raise.beforeMail({ ...MAIL, replyTo: 3, text: 'The 0.7 notes.' } as never)).toBeUndefined()
 })
 
-test('mail with no reply link from an agent the branched session wrote to in its running turn runs in that session', async () => {
+test('a reply to a mail the branched session sent itself joins its running turn as a note', async () => {
+  const { tested } = await branched({ mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), text: 'Which notes?' }] })
+  await tested.add({ type: Prompt, text: 'Ask jarvis which notes ship' })
+  expect(await tested.raise.beforeMail({ ...MAIL, replyTo: 3, text: 'The 0.7 notes.' } as never)).toEqual({ type: Note })
+})
+
+test('mail with no reply link from an agent the branched session wrote to in its running turn joins that turn as a note, so a long turn never leaves it waiting', async () => {
   const { tested } = await branched()
   await tested.add({ type: Prompt, text: 'Ask jarvis which notes ship' })
   setSystemTime(new Date('2026-01-01T00:00:10.000Z'))
   await tested.raise.beforeSend({ session: SessionId.parse('jarvis'), to: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), text: 'Which notes?' } as never)
-  expect(await tested.raise.beforeMail({ ...MAIL, text: 'The 0.7 notes.' } as never)).toBeUndefined()
+  expect(await tested.raise.beforeMail({ ...MAIL, text: 'The 0.7 notes.' } as never)).toEqual({ type: Note })
 })
 
 test('mail with no reply link from an agent the branched session wrote to in an earlier turn goes to a branch', async () => {
@@ -516,12 +522,12 @@ test('a Board post by another agent in a thread an agent owns reaches the branch
   expect(await tested.raise.beforeMail({ ...posted('php-1', 'pm', 'Is this past due?'), id: 8 } as never)).toEqual(php)
 })
 
-test('a Board post in a thread the branched session replied to in its running turn runs in that session', async () => {
+test('a Board post in a thread the branched session replied to in its running turn joins that turn as a note', async () => {
   const { tested } = await branched({ sessions: [{ id: 'php', agent: 'ag_php', isRunning: true }], owners: { 'php-1': 'php' } })
   await tested.add({ type: Prompt, text: 'Review php-1' })
   setSystemTime(new Date('2026-01-01T00:00:10.000Z'))
   await (tested.providers as unknown as { ask(event: string, payload: object): Promise<unknown> }[])[0]!.ask('Post', { session: 'test-session', action: 'reply', target: 'php-1', text: 'NOT ACCEPTED, one gap.' })
-  expect(await tested.raise.beforeMail(posted('php-1', 'php', 'Rev2 closes the gap.') as never)).toBeUndefined()
+  expect(await tested.raise.beforeMail(posted('php-1', 'php', 'Rev2 closes the gap.') as never)).toEqual({ type: Note })
 })
 
 test('a child’s report reaches its branched session as a note, which starts no turn', async () => {

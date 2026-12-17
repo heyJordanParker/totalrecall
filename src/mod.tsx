@@ -1,4 +1,4 @@
-import { agents, board, commands, defineMod, device, http, longestMs, mods, Note, Prompt, provide, Reply, SessionId, sessions, ToolCall, ToolResult, type Mail, type Message } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, board, commands, defineMod, device, http, longestMs, mods, Note, Prompt, provide, Reply, SessionId, sessions, ToolCall, ToolResult, type Mail, type Message, type Turn } from '../node_modules/@cmodjs/core/mod.js'
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
@@ -246,10 +246,14 @@ export const totalrecall = defineMod({
       return undefined
     })
 
-    const isOpenSince = async (at: string | undefined): Promise<boolean> => {
-      if (at === undefined) return false
+    const openTurn = async (): Promise<Turn | undefined> => {
       const [turn] = await sessions.current.turns({ last: 1 })
-      return turn !== undefined && turn.closedAt === undefined && Date.parse(at) >= Date.parse(turn.openedAt)
+      return turn?.closedAt === undefined ? turn : undefined
+    }
+
+    const isOpenSince = async (at: string | undefined): Promise<boolean> => {
+      const turn = at === undefined ? undefined : await openTurn()
+      return turn !== undefined && at !== undefined && Date.parse(at) >= Date.parse(turn.openedAt)
     }
 
     const agentOf = async (session: string): Promise<string> => {
@@ -283,7 +287,8 @@ export const totalrecall = defineMod({
       const chosen = await memoryOf()
       if (chosen.memory === undefined || !chosen.isBranched) return undefined
       if (typeof mail.task === 'string') return mail.type === Prompt ? { type: Note } : undefined
-      if (mail.from === sessions.current.id || (await isMine(mail.from)) || (await askedHere(mail))) return undefined
+      if (mail.from === sessions.current.id || (await isMine(mail.from))) return undefined
+      if (await askedHere(mail)) return mail.type === Prompt && (await openTurn()) !== undefined ? { type: Note } : undefined
       const child = await childFor(mail)
       if (child !== undefined) return { session: child }
       const conversation = await conversationOf(mail)
