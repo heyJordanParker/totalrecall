@@ -364,7 +364,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "21.12.0";
+var coreVersion = "21.13.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -1054,6 +1054,19 @@ async function hmacSha256(key, message) {
 }
 function bytesOf(hex) {
   return Uint8Array.from(hex.match(/../g) ?? [], (pair) => Number.parseInt(pair, 16));
+}
+
+// node_modules/@cmodjs/core/runtime/holds.js
+var longHoldMs = 200;
+function heldFor(ui, mod, label, run) {
+  const started = performance.now();
+  try {
+    return run();
+  } finally {
+    const held = performance.now() - started;
+    if (held > longHoldMs)
+      ui.warn(`held:${label}`, `${mod}: held the hooks worker ${Math.round(held)} ms in ${label} without yielding, which delays every mod's hooks in this session`);
+  }
 }
 
 // node_modules/@cmodjs/core/runtime/claude-code-process.js
@@ -2515,7 +2528,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
     };
   };
   const refusalOf = (options, takes, error) => options.onFailure === "refuse" && takes.includes("refuse") ? { refuse: `${name}: ${messageOf(error)}` } : undefined;
-  const invoke = (method, options, cancel, run, takes = []) => withinTime(claude.clock, method, options, cancel, run).catch((error) => {
+  const invoke = (method, options, cancel, run, takes = []) => withinTime(claude.clock, method, options, cancel, (time) => heldFor(claude.ui, name, method, () => run(time))).catch((error) => {
     if (cancel.aborted || error instanceof PassedTimeout && !method.startsWith("before"))
       return;
     report(`session:${method}`, `The ${method} listener failed`, error);
@@ -3253,7 +3266,7 @@ function passable(method, value, path) {
     return value;
   return Object.fromEntries(Object.entries(value).map(([field, item]) => [field, passable(method, item, path === "" ? field : `${path}.${field}`)]));
 }
-function createProviders({ name, call, changed, after, report }) {
+function createProviders({ name, call, changed, after, report, held }) {
   const provided = new Map;
   const heard = new Map;
   let nextListener = 0;
@@ -3262,7 +3275,7 @@ function createProviders({ name, call, changed, after, report }) {
     const runs = provided.get(named)?.[method];
     if (runs === undefined)
       throw new Error(`${name} provides no ${named}.${method}.`);
-    return passable(`${named}.${method}`, await runs(...args) ?? null, "");
+    return passable(`${named}.${method}`, await held(`its ${named} provider's ${method}`, () => runs(...args)) ?? null, "");
   };
   const replyingTo = new Map;
   const replying = async (replyTo, run) => {
@@ -3276,7 +3289,7 @@ function createProviders({ name, call, changed, after, report }) {
   };
   const answer = (method, asked, caller, signal) => {
     if (method === interfaceMethods.heard && caller === cmodPluginName) {
-      const run = async (within) => await heard.get(asked.id)?.(asked.payload, within) ?? null;
+      const run = async (within) => await held(`a listener of ${asked.id.split("#")[0] ?? ""}`, () => heard.get(asked.id)?.(asked.payload, within)) ?? null;
       if (asked.replyTo === undefined)
         return run(signal);
       replying(asked.replyTo, run);
@@ -5160,7 +5173,8 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
         const asked = input;
         if ("row" in asked)
           return drawRow(asked).then((value) => ({ value }));
-        return Promise.resolve().then(() => ({ value: draw(asked) }));
+        const drawn = "widget" in asked ? `the ${asked.widget} widget` : ("page" in asked) ? `the ${asked.page} page` : "a markdown style";
+        return Promise.resolve().then(() => ({ value: heldFor(claude.ui, name, `drawing ${drawn}`, () => draw(asked)) }));
       }
       if (method === partMethods.press)
         return press(input, caller).then((value) => ({ value }));
@@ -6988,7 +7002,8 @@ ${String(asked.input.session)}`, asked);
       if (session_id === await claude().session.id())
         await replaySessionStart({ session_id, transcript_path, cwd, hook_event_name: "SessionStart", source: "resume" });
     }
-    const answer = router.dispatch(event, e, next, signal);
+    const dispatched = () => router.dispatch(event, e, next, signal);
+    const answer = runtime === undefined ? dispatched() : heldFor(runtime.claude.ui, definition.name, event === "cmod.call" ? `cmod.call ${call.method}` : event, dispatched);
     const render = e;
     if (event !== "ui.render" || render.component !== "AbovePrompt" || runtime === undefined)
       return answer;
@@ -7107,7 +7122,8 @@ async function createMod(definition, runtime) {
     call: (to, method, input) => new Promise((resolve) => claude.clock.after(0, () => resolve(claude.cmod.call({ to, method, input })))),
     changed: () => area.relisted(),
     after: (ms, run) => claude.clock.after(ms, run),
-    report: (error) => report({ id: "interfaces", message: "A provider listener failed", error })
+    report: (error) => report({ id: "interfaces", message: "A provider listener failed", error }),
+    held: (label, run) => heldFor(claude.ui, definition.name, label, run)
   });
   const area = createUi({ name: definition.name, claude, router, report, announce, mod: () => mod, borrowed, nextDraw: runtime.nextDraw, provided: () => provided.provided(), drawnIn: runtime.drawnIn });
   leavePress = area.leavePress;
@@ -8283,7 +8299,8 @@ import { basename as basename5 } from "./cmod-vendor.js";
 
 // node_modules/@cmodjs/core/jobs/context.js
 function withinDeadline(mod, deadline, subject, run) {
-  return beforeDeadline(engineOf(mod).claude.clock, deadline, subject, () => Promise.resolve().then(run));
+  const { claude } = engineOf(mod);
+  return beforeDeadline(claude.clock, deadline, subject, () => Promise.resolve().then(() => heldFor(claude.ui, mod.name, subject, run)));
 }
 
 // node_modules/@cmodjs/core/jobs/slash-command.js
@@ -8406,7 +8423,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-p2VC9e/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sXoE2h/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8424,10 +8441,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-p2VC9e/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sXoE2h/release/src/state.ts
 var initialState = { session: { isOn: false, applied: null }, memory: { recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-p2VC9e/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sXoE2h/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8447,7 +8464,7 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-p2VC9e/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sXoE2h/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8766,7 +8783,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-p2VC9e/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sXoE2h/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
