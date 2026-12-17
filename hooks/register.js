@@ -8463,7 +8463,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SyUClH/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-9bRh3F/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8481,10 +8481,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SyUClH/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-9bRh3F/release/src/state.ts
 var initialState = { session: { isOn: false, applied: null, conversations: {} }, memory: { recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SyUClH/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-9bRh3F/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8504,18 +8504,15 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SyUClH/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-9bRh3F/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
 var COMPACT_AT = 0.8;
-var MAIL_ANSWER_MS = 25000;
 var REDIRECT_WAITS_MS = 600000;
 var MEMORIES = ["global", "user", "project", "local"];
 var LINES = ["linear", "branched"];
 var FIRST_LINE_CHARACTERS = 80;
-var RECENT_MAIL = 200;
-var MAX_PARENTS = 8;
 var HOME = /^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(?=\/|$)/;
 var recallIn = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 var spokenIn2 = (message) => {
@@ -8704,12 +8701,7 @@ var totalrecall = defineMod({
     };
     const childFor = async (mail) => {
       const answered = typeof mail.replyTo !== "number" ? [] : await sessions.current.mail({ id: mail.replyTo });
-      const exchanged = typeof mail.from !== "string" ? [] : (await sessions.current.mail({ last: RECENT_MAIL })).filter((earlier) => earlier.id !== mail.id).reverse();
-      const candidates = [
-        ...answered.map((earlier) => earlier.sender),
-        ...exchanged.map((earlier) => earlier.from === mail.from ? earlier.session : earlier.session === mail.from ? earlier.sender : undefined)
-      ];
-      for (const child of new Set(candidates.filter((candidate) => typeof candidate === "string")))
+      for (const child of new Set(answered.flatMap((earlier) => typeof earlier.sender === "string" ? [earlier.sender] : [])))
         if (await isMine(child))
           return child;
       return;
@@ -8722,8 +8714,7 @@ var totalrecall = defineMod({
       const replied = [message?.thread, message?.re, message?.replyTo].flatMap((id) => typeof id === "string" ? [repliedAt.get(id)] : []).filter((at) => at !== undefined).sort().at(-1);
       if (await isOpenSince(replied))
         return true;
-      const asked = (await sessions.current.mail({ last: RECENT_MAIL })).filter((earlier) => isOwn(earlier) && (earlier.to ?? earlier.session) === mail.from);
-      return isOpenSince(asked.map((earlier) => earlier.sentAt).sort().at(-1));
+      return typeof mail.from === "string" && isOpenSince(wroteAt.get(mail.from));
     };
     const eventIn = (text) => {
       const event = /^<board-event>([\s\S]*)<\/board-event>\s*$/.exec(text.trim())?.[1];
@@ -8736,6 +8727,13 @@ var totalrecall = defineMod({
 `).find((line) => line.trim() !== "") ?? sessions.current.title).trim().slice(0, FIRST_LINE_CHARACTERS);
     };
     const repliedAt = new Map;
+    const wroteAt = new Map;
+    sessions.current.beforeSend(async (mail) => {
+      const to = mail.to ?? mail.session;
+      if (typeof to === "string")
+        wroteAt.set(to, new Date().toISOString());
+      return;
+    });
     board.beforePost(async (write) => {
       if (write.action !== "reply")
         return;
@@ -8756,7 +8754,9 @@ var totalrecall = defineMod({
       let found = await sessions.get(SessionId.parse(session)).catch(() => {
         return;
       });
-      for (let depth = 0;found?.parent !== undefined && depth < MAX_PARENTS; depth += 1) {
+      const seen = new Set;
+      while (found?.parent !== undefined && !seen.has(found.parent)) {
+        seen.add(found.id);
         const above = await sessions.get(found.parent).catch(() => {
           return;
         });
@@ -8827,7 +8827,7 @@ var totalrecall = defineMod({
       if (conversation !== undefined)
         mod.state.session.conversations = { ...mod.state.session.conversations, [conversation]: String(started.id) };
       return { session: started.id };
-    }, { timeoutMs: MAIL_ANSWER_MS });
+    }, { timeoutMs: longestMs });
     mod.after(REDIRECT_WAITS_MS, async () => {
       if (own().copyOf === undefined)
         return;
@@ -8894,7 +8894,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SyUClH/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-9bRh3F/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
