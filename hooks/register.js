@@ -7906,6 +7906,43 @@ var agents = {
   list: () => bound().agents.list(),
   onChange: (listener) => bound().agents.onChange(listener)
 };
+var board = {
+  upload: (file) => bound().board.upload(file),
+  download: (id) => bound().board.download(id),
+  post: (channel, input) => bound().board.post(channel, input),
+  reply: (id, input) => bound().board.reply(id, input),
+  edit: (id, text, options) => bound().board.edit(id, text, options),
+  label: (id, change) => bound().board.label(id, change),
+  react: (id, emoji, options) => bound().board.react(id, emoji, options),
+  schedule: (target, input) => bound().board.schedule(target, input),
+  schedules: (query) => bound().board.schedules(query),
+  cancelSchedule: (id) => bound().board.cancelSchedule(id),
+  pauseSchedule: (id) => bound().board.pauseSchedule(id),
+  resumeSchedule: (id) => bound().board.resumeSchedule(id),
+  thread: (id, range) => bound().board.thread(id, range),
+  threads: (query) => bound().board.threads(query),
+  tasks: {
+    create: (target, input) => bound().board.tasks.create(target, input),
+    list: (query) => bound().board.tasks.list(query),
+    claim: (target, options) => bound().board.tasks.claim(target, options),
+    renew: (claim, lease) => bound().board.tasks.renew(claim, lease),
+    complete: (claim, result) => bound().board.tasks.complete(claim, result),
+    fail: (claim, reason) => bound().board.tasks.fail(claim, reason),
+    block: (target, reason, options) => bound().board.tasks.block(target, reason, options),
+    unblock: (id) => bound().board.tasks.unblock(id),
+    cancel: (id, reason) => bound().board.tasks.cancel(id, reason),
+    assign: (id, actor) => bound().board.tasks.assign(id, actor)
+  },
+  inbox: {
+    items: (query) => bound().board.inbox.items(query),
+    mark: (id, options) => bound().board.inbox.mark(id, options),
+    snooze: (id, until) => bound().board.inbox.snooze(id, until),
+    follow: (target) => bound().board.inbox.follow(target)
+  },
+  poll: (query) => bound().board.poll(query),
+  onEvent: (...args) => bound().board.onEvent(...args),
+  beforePost: (...args) => bound().board.beforePost(...args)
+};
 var http = {
   fetch: (url, options) => bound().http.fetch(url, options)
 };
@@ -8426,7 +8463,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-QwgASZ/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sGVgEb/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8444,10 +8481,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-QwgASZ/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sGVgEb/release/src/state.ts
 var initialState = { session: { isOn: false, applied: null }, memory: { recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-QwgASZ/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sGVgEb/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8467,7 +8504,7 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-QwgASZ/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sGVgEb/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8478,6 +8515,7 @@ var MEMORIES = ["global", "user", "project", "local"];
 var LINES = ["linear", "branched"];
 var FIRST_LINE_CHARACTERS = 80;
 var RECENT_MAIL = 200;
+var MAX_PARENTS = 8;
 var HOME = /^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(?=\/|$)/;
 var recallIn = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 var spokenIn2 = (message) => {
@@ -8680,17 +8718,70 @@ var totalrecall = defineMod({
     const askedHere = async (mail) => {
       if (typeof mail.replyTo === "number")
         return (await sessions.current.mail({ id: mail.replyTo })).some(isOwn);
-      const [turn] = await sessions.current.turns({ last: 1 });
-      if (turn === undefined || turn.closedAt !== undefined)
-        return false;
+      const message = eventIn(mail.text)?.message;
+      const replied = [message?.thread, message?.re, message?.replyTo].flatMap((id) => typeof id === "string" ? [repliedAt.get(id)] : []).filter((at) => at !== undefined).sort().at(-1);
+      if (await isOpenSince(replied))
+        return true;
       const asked = (await sessions.current.mail({ last: RECENT_MAIL })).filter((earlier) => isOwn(earlier) && (earlier.to ?? earlier.session) === mail.from);
-      return asked.some((earlier) => Date.parse(earlier.sentAt) >= Date.parse(turn.openedAt));
+      return isOpenSince(asked.map((earlier) => earlier.sentAt).sort().at(-1));
+    };
+    const eventIn = (text) => {
+      const event = /^<board-event>([\s\S]*)<\/board-event>\s*$/.exec(text.trim())?.[1];
+      return event === undefined ? undefined : JSON.parse(event);
     };
     const titleOf = (text) => {
-      const event = /^<board-event>([\s\S]*)<\/board-event>\s*$/.exec(text.trim())?.[1];
-      const read = event === undefined ? text : String(JSON.parse(event).message?.text ?? "");
+      const event = eventIn(text);
+      const read = event === undefined ? text : String(event.message?.text ?? "");
       return (read.split(`
 `).find((line) => line.trim() !== "") ?? sessions.current.title).trim().slice(0, FIRST_LINE_CHARACTERS);
+    };
+    const repliedAt = new Map;
+    board.beforePost(async (write) => {
+      if (write.action !== "reply")
+        return;
+      const at = new Date().toISOString();
+      repliedAt.set(write.target, at);
+      board.thread(write.target).then(({ message }) => repliedAt.set(message.id, at)).catch(() => {
+        return;
+      });
+      return;
+    });
+    const isOpenSince = async (at) => {
+      if (at === undefined)
+        return false;
+      const [turn] = await sessions.current.turns({ last: 1 });
+      return turn !== undefined && turn.closedAt === undefined && Date.parse(at) >= Date.parse(turn.openedAt);
+    };
+    const agentOf = async (session) => {
+      let found = await sessions.get(SessionId.parse(session)).catch(() => {
+        return;
+      });
+      for (let depth = 0;found?.parent !== undefined && depth < MAX_PARENTS; depth += 1) {
+        const above = await sessions.get(found.parent).catch(() => {
+          return;
+        });
+        if (above === undefined)
+          break;
+        found = above;
+      }
+      return found?.agent ?? found?.id ?? session;
+    };
+    const conversationOf = async (mail) => {
+      const event = eventIn(mail.text);
+      const thread = event?.message?.thread;
+      const owner = thread === undefined ? undefined : await board.thread(thread).then(({ message }) => message.labels["owner"]).catch(() => {
+        return;
+      });
+      const author = owner ?? event?.payload?.by?.profile ?? (typeof mail.from === "string" ? mail.from : undefined);
+      return author === undefined ? undefined : agentOf(author);
+    };
+    const conversations = new Map;
+    const branchFor = async (conversation) => {
+      const known = conversations.get(conversation);
+      if (known !== undefined)
+        return known;
+      const [found] = await sessions.list({ metadata: { [NAME]: { copyOf: String(sessions.current.id), conversation } } });
+      return found?.id;
     };
     const contextStart = async () => {
       const [first] = await (await sessions.current.context()).turns();
@@ -8709,6 +8800,17 @@ var totalrecall = defineMod({
       const child = await childFor(mail);
       if (child !== undefined)
         return { session: child };
+      const conversation = await conversationOf(mail);
+      const known = conversation === undefined ? undefined : await branchFor(conversation);
+      if (known !== undefined) {
+        const found = await sessions.get(known);
+        if (found.isRunning)
+          return { session: known };
+        if (mail.type !== Prompt)
+          return;
+        await found.open();
+        return { session: known };
+      }
       if (mail.type !== Prompt)
         return;
       const at = await contextStart();
@@ -8718,13 +8820,15 @@ var totalrecall = defineMod({
         fork: { source: sessions.current.id, ...at === undefined ? {} : { at } },
         title: titleOf(mail.text),
         ...sessions.current.agentType === undefined ? {} : { agentType: sessions.current.agentType },
-        metadata: { ...own(), memory: chosen.memory, ...chosen.team === undefined ? {} : { team: chosen.team }, history: "branched", copyOf: String(sessions.current.id) }
+        metadata: { ...own(), memory: chosen.memory, ...chosen.team === undefined ? {} : { team: chosen.team }, history: "branched", copyOf: String(sessions.current.id), ...conversation === undefined ? {} : { conversation } }
       });
       if (time.signal.aborted) {
         await started.end();
         return;
       }
       branches.add(started.id);
+      if (conversation !== undefined)
+        conversations.set(conversation, started.id);
       return { session: started.id };
     }, { timeoutMs: MAIL_ANSWER_MS });
     mod.after(REDIRECT_WAITS_MS, async () => {
@@ -8793,7 +8897,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-QwgASZ/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sGVgEb/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

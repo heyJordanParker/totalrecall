@@ -2,6 +2,13 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.41]
+
+### Changed
+- A branched session gives each agent it hears from one branch. Mail from an agent, from the workers and subagents it started, and Board posts in the threads it owns all reach that agent's branch, so an orchestrator, its children, and its tasks share one conversation instead of waking a new copy each time.
+- A branch that finished its turn and ended wakes for its agent's next message, with its earlier work and a warm cache, instead of a fresh fork starting cold. A note that starts no turn leaves a sleeping branch asleep.
+- A Board post in a thread the main session replied to in its running turn runs in the main session, as mail from an agent it wrote to already did.
+
 ## [0.7.40]
 
 ### Added
