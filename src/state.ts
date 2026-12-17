@@ -2,7 +2,7 @@ export type Recall = { memory: 'global' | 'user' | 'project' | 'local'; isBranch
 
 export type TotalrecallState = {
   session: { isOn: boolean; applied: Recall['memory'] | 'off' | null }
-  memory: { hasTools: boolean; recall: Recall | null }
+  memory: { recall: Recall | null }
 }
 
-export const initialState: TotalrecallState = { session: { isOn: false, applied: null }, memory: { hasTools: false, recall: null } }
+export const initialState: TotalrecallState = { session: { isOn: false, applied: null }, memory: { recall: null } }

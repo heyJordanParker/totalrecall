@@ -8396,7 +8396,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-v6L79w/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Mk8HIr/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8414,10 +8414,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-v6L79w/release/src/state.ts
-var initialState = { session: { isOn: false, applied: null }, memory: { hasTools: false, recall: null } };
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Mk8HIr/release/src/state.ts
+var initialState = { session: { isOn: false, applied: null }, memory: { recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-v6L79w/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Mk8HIr/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8437,7 +8437,7 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-v6L79w/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Mk8HIr/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8514,8 +8514,9 @@ var totalrecall = defineMod({
         return `project/${name}/${sessions.current.project.replace(HOME, "~")}`;
       return `local/${name}/${await computerOf()}:${sessions.current.project}`;
     };
+    let hasTools = false;
     const addTools = () => {
-      if (mod.state.memory.hasTools)
+      if (hasTools)
         return;
       mod.use(tool({
         name: "zoom",
@@ -8544,7 +8545,7 @@ var totalrecall = defineMod({
         isDeferred: false,
         execute: async (input) => (await recall()).date(history, Number(input.id))
       }));
-      mod.state.memory.hasTools = true;
+      hasTools = true;
     };
     const setUpAt = new Date().toISOString();
     let isOn = false;
@@ -8562,10 +8563,10 @@ var totalrecall = defineMod({
         const agent = await agentRecall();
         const { memory, team, isBranched: branched } = await memoryOf();
         next = memory ?? "off";
-        const call = memory !== undefined ? "addFilter /on" : mod.state.memory.hasTools ? "addFilter /strip" : "removeFilter";
+        const call = memory !== undefined ? "addFilter /on" : hasTools ? "addFilter /strip" : "removeFilter";
         record = `Trigger: ${trigger}. Session entry: ${JSON.stringify(entry ?? null)}. Agent ${own().agent ?? sessions.current.agentType ?? "none"}: ${JSON.stringify(agent)}. Filter call: ${call}.`;
         if (memory === undefined) {
-          if (mod.state.memory.hasTools)
+          if (hasTools)
             await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/strip`, timeoutSeconds: 120, failOpen: true });
           else
             await mod.dependencies.oneclaude.removeFilter({ name: NAME });
@@ -8663,6 +8664,8 @@ var totalrecall = defineMod({
       const child = await childFor(mail);
       if (child !== undefined)
         return { session: child };
+      if (mail.type !== Prompt)
+        return;
       const at = await contextStart();
       const started = await sessions.start({
         parent: sessions.current.id,
@@ -8740,7 +8743,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-v6L79w/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Mk8HIr/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

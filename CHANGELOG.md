@@ -2,6 +2,13 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.36]
+
+### Fixed
+- `/totalrecall` turns recall on again in the session `/clear` starts. It failed with "the tool zoom is already added", and recall stayed off though its setting was saved.
+- A note to a branched session, such as cmod's bounce of a mail it sent, no longer starts a branch that sits idle for 10 minutes. It goes to the branch already talking to its sender, or waits in the session for its next turn.
+- A branch's name no longer ends in a space inside the quotes of its heading and zoom call when its first line is cut at 80 characters.
+
 ## [0.7.35]
 
 ### Changed

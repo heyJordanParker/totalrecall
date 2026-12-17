@@ -91,8 +91,9 @@ export const totalrecall = defineMod({
       return `local/${name}/${await computerOf()}:${sessions.current.project}`
     }
 
+    let hasTools = false
     const addTools = (): void => {
-      if (mod.state.memory.hasTools) return
+      if (hasTools) return
       mod.use(
         tool({
           name: 'zoom',
@@ -124,7 +125,7 @@ export const totalrecall = defineMod({
           execute: async (input) => (await recall()).date(history, Number((input as { id: unknown }).id)),
         }),
       )
-      mod.state.memory.hasTools = true
+      hasTools = true
     }
 
     const setUpAt = new Date().toISOString()
@@ -143,10 +144,10 @@ export const totalrecall = defineMod({
         const agent = await agentRecall()
         const { memory, team, isBranched: branched } = await memoryOf()
         next = memory ?? 'off'
-        const call = memory !== undefined ? 'addFilter /on' : mod.state.memory.hasTools ? 'addFilter /strip' : 'removeFilter'
+        const call = memory !== undefined ? 'addFilter /on' : hasTools ? 'addFilter /strip' : 'removeFilter'
         record = `Trigger: ${trigger}. Session entry: ${JSON.stringify(entry ?? null)}. Agent ${own().agent ?? sessions.current.agentType ?? 'none'}: ${JSON.stringify(agent)}. Filter call: ${call}.`
         if (memory === undefined) {
-          if (mod.state.memory.hasTools) await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/strip`, timeoutSeconds: 120, failOpen: true })
+          if (hasTools) await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/strip`, timeoutSeconds: 120, failOpen: true })
           else await mod.dependencies.oneclaude.removeFilter({ name: NAME })
           return { memory, isBranched: branched, history }
         }
@@ -233,6 +234,7 @@ export const totalrecall = defineMod({
       if (mail.from === sessions.current.id || (await isMine(mail.from)) || (await askedHere(mail))) return undefined
       const child = await childFor(mail)
       if (child !== undefined) return { session: child }
+      if (mail.type !== Prompt) return undefined
       const at = await contextStart()
       const started = await sessions.start({
         parent: sessions.current.id,
