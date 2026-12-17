@@ -2,6 +2,12 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.37]
+
+### Changed
+- Another mod reads a session's recall from `totalrecall/Recall`: `state()` answers its scope and whether it is branched, or nothing while recall is off, and `Change` tells each change. The interface carries nothing else.
+- `zoom`, `date`, and a compaction's view reach the chat's program on the computer that serves it through cmod's forwarded program address, instead of a provider every mod could list and call. totalrecall needs cmod 21.12.0.
+
 ## [0.7.36]
 
 ### Fixed

@@ -1,6 +1,4 @@
 import { mkdirSync } from 'node:fs'
-import { provide } from '@cmodjs/core/mod.js'
-import { connect } from '@cmodjs/core/rpc.js'
 import { AT_ONCE } from './compactor.ts'
 import { Histories } from './histories.ts'
 import { runImport } from './import.ts'
@@ -47,7 +45,7 @@ const serve = async (folder: string): Promise<void> => {
       const url = new URL(request.url)
       const input = await bodyOf(request)
       if (input === undefined) return notJson(request)
-      return imports(histories, url.pathname, input) ?? (await onFilter(histories.get(url.searchParams.get('history') ?? undefined), url, input))
+      return imports(histories, url.pathname, input) ?? recall(histories, url.pathname, input) ?? (await onFilter(histories.get(url.searchParams.get('history') ?? undefined), url, input))
     },
     error,
   })
@@ -64,8 +62,6 @@ const serve = async (folder: string): Promise<void> => {
       error,
     })
   }
-  await connect()
-  provide('totalrecall/Recall', recall(histories))
   console.log(`127.0.0.1:${PORT}`)
   console.error(`totalrecall serves the chat in ${folder} on port ${PORT}, beside the pool at ${poolUrl()}.`)
 }

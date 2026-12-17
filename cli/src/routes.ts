@@ -40,15 +40,17 @@ export const date = (chat: Chat, id: number): string => {
 const view = (chat: Chat): string =>
   chatBlocks(chat.rendered()).blocks.map((block) => block['text']).join('')
 
-export const recall = (histories: Histories) => ({
-  zoom: (history: string, input: Zoom): Block[] => zoom(histories.get(history), input),
-  date: (history: string, id: number): string => date(histories.get(history).chat, id),
-  agent: (history: string, name: string): string | null => histories.get(history).chat.agentId(name) ?? null,
-  view: (history: string, session: string): string => {
+export const recall = (histories: Histories, path: string, input: Record<string, unknown>): Response | undefined => {
+  const history = typeof input['history'] === 'string' ? input['history'] : undefined
+  if (path === '/zoom') return Response.json(zoom(histories.get(history), input['zoom'] as Zoom))
+  if (path === '/date') return Response.json(date(histories.get(history).chat, Number(input['id'])))
+  if (path === '/agent') return Response.json(histories.get(history).chat.agentId(String(input['name'])) ?? null)
+  if (path === '/view') {
     const { chat, branches } = histories.get(history)
-    return view(chat) + branches.own(session)
-  },
-})
+    return Response.json(view(chat) + branches.own(String(input['session'])))
+  }
+  return undefined
+}
 
 export const imports = (histories: Histories, path: string, input: Record<string, unknown>): Response | undefined => {
   const { imports } = histories.get()

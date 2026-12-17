@@ -43,13 +43,15 @@ test('a team’s view names the agent that wrote each message', () => {
   expect(chat.rendered()).toEqual(['0+1|user: [architect] plan the funnel', '1+1|claude: [triage] triaged'])
 })
 
-test('totalrecall/Recall answers zoom, date, and view from the history each call names', () => {
+test('the program answers zoom, date, agent, and view on its own address, from the history each call names', async () => {
   const histories = new Histories(root(), pool, NO_CMOD)
   histories.get('user/architect').chat.log('user', 'only the architect reads this')
-  const provided = recall(histories)
-  expect(provided.zoom('user/architect', { id: 0, n: 1 })).toEqual([{ type: 'text', text: '0|user: only the architect reads this' }])
-  expect(provided.zoom('everything', { id: 0, n: 1 })).toEqual([{ type: 'text', text: 'There is no message 0. The chat has messages 0 to -1.' }])
-  expect(provided.date('user/architect', 0)).toMatch(/\d{4}/)
-  expect(provided.view('user/architect', 'test-session')).toContain('0+1|user: only the architect reads this')
-  expect(provided.view('everything', 'test-session')).not.toContain('architect')
+  const asked = async (path: string, input: Record<string, unknown>) => recall(histories, path, input)?.json()
+  expect(await asked('/zoom', { history: 'user/architect', zoom: { id: 0, n: 1 } })).toEqual([{ type: 'text', text: '0|user: only the architect reads this' }])
+  expect(await asked('/zoom', { history: 'everything', zoom: { id: 0, n: 1 } })).toEqual([{ type: 'text', text: 'There is no message 0. The chat has messages 0 to -1.' }])
+  expect(await asked('/date', { history: 'user/architect', id: 0 })).toMatch(/\d{4}/)
+  expect(await asked('/agent', { history: 'user/architect', name: 'Check the ads' })).toBeNull()
+  expect(await asked('/view', { history: 'user/architect', session: 'test-session' })).toContain('0+1|user: only the architect reads this')
+  expect(await asked('/view', { history: 'everything', session: 'test-session' })).not.toContain('architect')
+  expect(recall(histories, '/on', {})).toBeUndefined()
 })
