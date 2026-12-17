@@ -13,7 +13,7 @@ const DEVBOX = { id: 'devbox-id', name: 'devbox' }
 
 afterEach(() => void setSystemTime())
 
-const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: { session: { isOn: boolean } }; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; loaded?: string[]; providers?: object[] } = {}) => {
+const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; loaded?: string[]; providers?: object[] } = {}) => {
   setSystemTime(new Date(options.setUpAt ?? '2025-12-31T00:00:00.000Z'))
   const filters: { method: string; input: object }[] = []
   const asked: { method: string; args: unknown[]; device: string }[] = []
@@ -388,7 +388,7 @@ const posted = (thread: string, by: string, text: string) => ({
 const starts = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>): number =>
   tested.calls.filter(({ call, args }) => call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:start').length
 
-const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[]; owners?: Record<string, string> } = {}) => {
+const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[]; owners?: Record<string, string>; state?: { session: TotalrecallState['session'] } } = {}) => {
   const set = setup({ ...given, ...(given.owners === undefined ? {} : { providers: boardOf(given.owners) }), status: 'ready', agents: [{ name: 'architect', metadata: { memory: 'user', history: 'branched' } }] })
   await claudeCodeOf(set.tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await set.tested.settle()
@@ -469,9 +469,10 @@ test('mail with no reply link from an agent the branched session wrote to in an 
   expect(await tested.raise.beforeMail({ ...MAIL, text: 'The 0.7 notes.' } as never)).toMatchObject({ session: expect.any(String) })
 })
 
-test('a reply to a branch that went to sleep resumes that branch instead of forking a new one', async () => {
+test('a reply to a branch that went to sleep before a reload resumes that branch instead of forking a new one', async () => {
   const { tested } = await branched({
-    sessions: [{ id: 'child', isRunning: false, metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'test-session', conversation: 'jarvis' } } }],
+    state: { session: { isOn: false, applied: null, conversations: { jarvis: 'child' } } },
+    sessions: [{ id: 'child', isRunning: false, metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'test-session' } } }],
     mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), sender: SessionId.parse('child'), text: 'Shipped.' }],
   })
   expect(await tested.raise.beforeMail({ ...MAIL, replyTo: 3, text: 'Now the changelog.' } as never)).toEqual({ session: SessionId.parse('child') })

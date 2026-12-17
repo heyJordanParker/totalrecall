@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.42]
+
+### Fixed
+- A branched session finds each agent's branch again after a reload of its mods, from its saved session state. 0.7.41 looked it up in cmod's session list, which shows one row per agent, so after a reload it found the main session itself and could bounce the mail as a loop. A branch that is gone or will not open gets a new fork, and the Log says why.
+
 ## [0.7.41]
 
 ### Changed
