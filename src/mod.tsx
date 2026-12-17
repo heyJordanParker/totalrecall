@@ -21,7 +21,6 @@ type Lines = (typeof LINES)[number]
 type Recall = { readonly memory?: Memory | 'off'; readonly team?: string; readonly history?: Lines; readonly copyOf?: string; readonly agent?: string; readonly status?: Memory | 'off'; readonly conversation?: string }
 const FIRST_LINE_CHARACTERS = 80
 const RECENT_MAIL = 200
-const MAX_PARENTS = 8
 const HOME = /^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(?=\/|$)/
 
 const recallIn = (value: unknown): Recall => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Recall) : {})
@@ -258,7 +257,9 @@ export const totalrecall = defineMod({
 
     const agentOf = async (session: string): Promise<string> => {
       let found = await sessions.get(SessionId.parse(session)).catch(() => undefined)
-      for (let depth = 0; found?.parent !== undefined && depth < MAX_PARENTS; depth += 1) {
+      const seen = new Set<string>()
+      while (found?.parent !== undefined && !seen.has(found.parent)) {
+        seen.add(found.id)
         const above = await sessions.get(found.parent).catch(() => undefined)
         if (above === undefined) break
         found = above
