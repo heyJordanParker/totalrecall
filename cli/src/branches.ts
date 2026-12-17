@@ -10,7 +10,7 @@ type Stored = Entry & { readonly copyOf?: string }
 
 const nameOf = (steps: readonly Entry[]): string => {
   const asked = steps.find((step) => step.kind === 'user') ?? steps[0]
-  return (asked?.text.split('\n').find((line) => line.trim() !== '') ?? '').trim().slice(0, NAME_CHARACTERS)
+  return (asked?.text.split('\n').find((line) => line.trim() !== '') ?? '').trim().slice(0, NAME_CHARACTERS).trimEnd()
 }
 
 const clock = (date: string | undefined): string => new Date(date ?? Date.now()).toLocaleTimeString('sv-SE').slice(0, 5)

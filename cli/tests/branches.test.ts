@@ -139,3 +139,10 @@ test('a branch that opens while a turn runs shows at the end of that turn’s ne
   expect(again[sent.length - 1]!.content.map((block) => block['text'])).toEqual(sent.at(-1)!.content.map((block) => block['text']))
   expect(again.flatMap((message) => message.content).filter((block) => block['text'] === line)).toHaveLength(1)
 })
+
+test('a branch named by a long first line carries no space at the end of its name', async () => {
+  const { branches, filter } = setup()
+  setSystemTime(new Date('2026-12-17T01:02:00.000Z'))
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: headers('copy'), body: body([said('[cto] Run the shell command date ten times, each as its own separate Bash call, one after another')]) }, { ...BRANCHED, copyOf: 's1' })
+  expect(branches.opened('s1')[0]!.line).toStartWith('Branch "[cto] Run the shell command date ten times, each as its own separate Bash call," opened at 01:02.')
+})
