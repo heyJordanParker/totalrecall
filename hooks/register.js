@@ -364,7 +364,7 @@ function readHotkeys(hotkeys) {
     throw new Error(`package.json "cmod.hotkeys" is not a map of hotkeys to their title and optional default combo. ${fix}`);
   return { hotkeys: checkHotkeys('package.json "cmod"', hotkeys) };
 }
-var coreVersion = "21.9.0";
+var coreVersion = "21.12.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -3223,6 +3223,7 @@ function methodName(name, method) {
   return `${name}.${method}`;
 }
 var cancellableMark = Symbol("cancellable");
+var unforwardedHeaders = new Set(["host", "content-length", "connection", "authorization"]);
 function providerClient(name, identity, call, listen) {
   return new Proxy(identity, {
     get: (known, key) => {
@@ -7889,10 +7890,13 @@ var agents = {
   list: () => bound().agents.list(),
   onChange: (listener) => bound().agents.onChange(listener)
 };
+var http = {
+  fetch: (url, options) => bound().http.fetch(url, options)
+};
 var device = {
   read: () => bound().device.read()
 };
-var providers = (name) => bound().providers(name);
+var provide = (name, methods) => bound().provide(name, methods);
 function defineMod(definition) {
   if (definition.name.trim() === "")
     throw new Error("defineMod: the mod needs a name, such as the name in .claude-plugin/plugin.json.");
@@ -8072,12 +8076,13 @@ function program(options) {
       trackedMs = changedMs;
       await track(file);
     };
+    const serveds = () => interfaces.serveProvider(programsInterface);
+    const notElected = (call) => new Error(`${mod.name}: ${call} needs the ${executable} program to run as singleInstance or isService, because only one copy of a program runs on each device.`);
     const follow = async (file) => {
       isFollowing = true;
       if (!isWatching) {
         isWatching = true;
-        const programs = interfaces.serveProvider(programsInterface);
-        programs.onChange({ mod: mod.name, program: basename3(executable) }, () => following(track(file)));
+        serveds().onChange({ mod: mod.name, program: basename3(executable) }, () => following(track(file)));
         claude.clock.every(leaseCheckMs, () => following(checkLease(file).then(() => isFollowing && state === "starting" ? trackChanged(file) : undefined)));
       }
       await track(file);
@@ -8153,8 +8158,13 @@ function program(options) {
       get state() {
         return state;
       },
-      ready() {
+      ready(options) {
+        if (options?.device !== undefined)
+          return isElected ? serveds().forward(mod.name, basename3(executable), options.device) : Promise.reject(notElected(`ready({ device })`));
         return state === "running" && isFollowing ? instanceFile().then(track).then(answer) : answer();
+      },
+      devices() {
+        return isElected ? serveds().devices(mod.name, basename3(executable)) : Promise.reject(notElected("devices()"));
       },
       provider(name) {
         if (!isElected)
@@ -8396,7 +8406,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Mk8HIr/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-p2VC9e/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8414,10 +8424,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Mk8HIr/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-p2VC9e/release/src/state.ts
 var initialState = { session: { isOn: false, applied: null }, memory: { recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Mk8HIr/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-p2VC9e/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8437,19 +8447,13 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Mk8HIr/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-p2VC9e/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
 var COMPACT_AT = 0.8;
 var MAIL_ANSWER_MS = 25000;
 var REDIRECT_WAITS_MS = 600000;
-var recall = async () => {
-  const [found] = await providers("totalrecall/Recall");
-  if (found === undefined)
-    throw new Error(`${NAME}: no computer serves the chat. Its program serves it on the computer that runs the pool.`);
-  return found;
-};
 var MEMORIES = ["global", "user", "project", "local"];
 var LINES = ["linear", "branched"];
 var FIRST_LINE_CHARACTERS = 80;
@@ -8479,7 +8483,23 @@ var totalrecall = defineMod({
   name: NAME,
   state: initialState,
   setup(mod) {
-    mod.use(program({ command: ["totalrecall", "serve"], isService: true }));
+    const server = mod.use(program({ command: ["totalrecall", "serve"], isService: true }));
+    const ask = async (path, input) => {
+      const [host] = await server.devices();
+      if (host === undefined)
+        throw new Error(`${NAME}: no computer serves the chat. Its program serves it on the computer that runs the pool.`);
+      const { url, socketPath } = await server.ready({ device: host.id });
+      const response = await http.fetch(`${url}${path}`, { method: "POST", body: JSON.stringify(input), ...socketPath === undefined ? {} : { socketPath } });
+      if (!response.ok)
+        throw new Error(`${NAME}: the program on ${host.name} answered ${path} with ${response.status}: ${response.text}`);
+      return JSON.parse(response.text);
+    };
+    const recalled = provide("totalrecall/Recall", {
+      state: () => {
+        const { recall } = mod.state.memory;
+        return recall === null ? null : { scope: recall.memory, isBranched: recall.isBranched };
+      }
+    });
     let history = "everything";
     const own = () => recallIn(sessions.current.metadata[NAME]);
     const speaker = () => own().agent ?? sessions.current.agentType ?? "claude";
@@ -8533,9 +8553,8 @@ var totalrecall = defineMod({
         isDeferred: false,
         execute: async (input) => {
           const asked = input;
-          const found = await recall();
-          const subagent = typeof asked.id === "string" ? await found.agent(history, asked.id) : undefined;
-          return typeof subagent === "string" ? [{ type: "text", text: await subagentChat(subagent, asked.at ?? 0) }] : found.zoom(history, asked);
+          const subagent = typeof asked.id === "string" ? await ask("/agent", { history, name: asked.id }) : undefined;
+          return typeof subagent === "string" ? [{ type: "text", text: await subagentChat(subagent, asked.at ?? 0) }] : ask("/zoom", { history, zoom: asked });
         }
       }));
       mod.use(tool({
@@ -8543,7 +8562,7 @@ var totalrecall = defineMod({
         description: "The date and time of message id.",
         inputSchema: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
         isDeferred: false,
-        execute: async (input) => (await recall()).date(history, Number(input.id))
+        execute: async (input) => ask("/date", { history, id: Number(input.id) })
       }));
       hasTools = true;
     };
@@ -8592,7 +8611,11 @@ var totalrecall = defineMod({
       history = applied.history;
       isOn = applied.memory !== undefined;
       isBranched = applied.isBranched;
-      mod.state.memory.recall = applied.memory === undefined ? null : { memory: applied.memory, isBranched: applied.isBranched };
+      const recall = applied.memory === undefined ? null : { memory: applied.memory, isBranched: applied.isBranched };
+      const hasChanged = JSON.stringify(recall) !== JSON.stringify(mod.state.memory.recall);
+      mod.state.memory.recall = recall;
+      if (hasChanged)
+        recalled.tell("Change", {});
       mod.state.session.applied = applied.memory ?? "off";
       if (previous !== null && previous !== next && trigger !== "/totalrecall")
         mod.log(`recall went from ${previous} to ${next}. ${record}`, { level: "warning" });
@@ -8603,7 +8626,7 @@ var totalrecall = defineMod({
     sessions.current.beforeContextEnd(async () => {
       if (!isOn)
         return;
-      const view = await recall().then((found) => found.view(history, String(sessions.current.id))).catch(() => {
+      const view = await ask("/view", { history, session: String(sessions.current.id) }).catch(() => {
         return;
       });
       return view === undefined ? { refuse: "Total recall can't reach its program, so a compaction now would drop turns the chat hasn't logged yet. Try again once it answers." } : { summary: view };
@@ -8743,7 +8766,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Mk8HIr/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-p2VC9e/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

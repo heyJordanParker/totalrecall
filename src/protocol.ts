@@ -2,16 +2,13 @@ export type Block = { readonly type: string; readonly [field: string]: unknown }
 
 export type Zoom = { readonly id: number | string; readonly n?: number; readonly at?: number }
 
+export type Recall = { readonly scope: 'global' | 'user' | 'project' | 'local'; readonly isBranched: boolean }
+
 declare module 'claude-code' {
   interface CmodInterfaces {
     'totalrecall/Recall': {
-      methods: {
-        zoom(history: string, input: Zoom): Block[]
-        date(history: string, id: number): string
-        agent(history: string, name: string): string | null
-        view(history: string, session: string): string
-      }
-      events: Record<never, never>
+      methods: { state(): Recall | null }
+      events: { Change: Record<never, never> }
     }
   }
 }

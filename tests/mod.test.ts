@@ -1,5 +1,5 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test'
-import { BelowPrompt, DeviceId, Note, Prompt, Reply, SessionId, sessions, ToolCall, ToolResult } from '../node_modules/@cmodjs/core/mod.js'
+import { BelowPrompt, DeviceId, Note, Prompt, Reply, SessionId, providers, sessions, ToolCall, ToolResult } from '../node_modules/@cmodjs/core/mod.js'
 import { testMod } from '../node_modules/@cmodjs/core/testing.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
 import { totalrecall } from '../src/mod.js'
@@ -17,11 +17,21 @@ const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: strin
   const filters: { method: string; input: object }[] = []
   const asked: { method: string; args: unknown[]; device: string }[] = []
   const device = options.onDevice?.name ?? 'mac-studio'
-  const recall = {
-    zoom: (...args: unknown[]) => (asked.push({ method: 'zoom', args, device }), [{ type: 'text', text: '0+1|user: hello' }]),
-    date: (...args: unknown[]) => (asked.push({ method: 'date', args, device }), 'Friday'),
-    view: (...args: unknown[]) => (asked.push({ method: 'view', args, device }), VIEW),
-    agent: (...args: unknown[]) => (asked.push({ method: 'agent', args, device }), args[1] === 'Check the ads' ? CHECKER : null),
+  const answers: Record<string, (body: Record<string, unknown>) => { args: unknown[]; answer: unknown }> = {
+    '/zoom': ({ history, zoom }) => ({ args: [history, zoom], answer: [{ type: 'text', text: '0+1|user: hello' }] }),
+    '/date': ({ history, id }) => ({ args: [history, id], answer: 'Friday' }),
+    '/view': ({ history, session }) => ({ args: [history, session], answer: VIEW }),
+    '/agent': ({ history, name }) => ({ args: [history, name], answer: name === 'Check the ads' ? CHECKER : null }),
+  }
+  const copy = {
+    program: 'totalrecall',
+    ...(options.onDevice === undefined ? {} : { device: options.onDevice }),
+    fetch: ({ path, body }: { path: string; body?: string }) => {
+      const answered = answers[path]?.(JSON.parse(body ?? '{}') as Record<string, unknown>)
+      if (answered === undefined) return { status: 404, text: 'No such route.' }
+      asked.push({ method: path.slice(1), args: answered.args, device })
+      return { status: 200, text: JSON.stringify(answered.answer) }
+    },
   }
   const ran: string[] = []
   const oneclaude: { refusal?: string; refused: number } = { refused: 0 }
@@ -32,7 +42,7 @@ const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: strin
     ...(options.state === undefined ? {} : { state: options.state }),
     ...(options.status === undefined ? (options.sessions === undefined ? {} : { sessions: options.sessions as never }) : { sessions: [{ id: 'test-session', isRunning: true, process: { pid: 4242, startedAt: '2026-12-11T09:00:00.000Z', status: options.status, hasBackgroundWork: options.hasBackgroundWork ?? false }, ...(options.messages === undefined ? {} : { messages: options.messages }) }, ...(options.sessions ?? [])] as never }),
     ...(options.mail === undefined ? {} : { mail: options.mail as never }),
-    providers: options.isServing === false ? [] : [{ name: 'totalrecall/Recall', mod: 'totalrecall', program: 'totalrecall', ...(options.onDevice === undefined ? {} : { device: options.onDevice }), methods: recall as never }],
+    ...(options.isServing === false ? {} : { programs: [copy] as never }),
     dependencies: {
       oneclaude: {
         addFilter: async (input: object) => {
@@ -567,4 +577,20 @@ test('/totalrecall turns recall on again in the session /clear starts, and Claud
   expect(await tested.type('/totalrecall global branched')).toEqual({ text: expect.stringContaining('Total recall is on') })
   expect(filters.at(-1)).toMatchObject({ method: 'addFilter', input: { url: expect.stringContaining('/on') } })
   expect(await tested.callTool('zoom', { id: 0, n: 1 })).toEqual({ result: [{ type: 'text', text: '0+1|user: hello' }] })
+})
+
+test('another mod in the session reads whether recall is on, its scope, and whether it is branched, and hears each change', async () => {
+  const { tested } = setup({ status: 'ready' })
+  await tested.start()
+  const [recall] = await providers('totalrecall/Recall')
+  const heard: unknown[] = []
+  recall!.onChange((change) => void heard.push(change))
+  expect(await recall!.state()).toBeNull()
+  await tested.type('/totalrecall project branched')
+  await tested.settle()
+  expect(await recall!.state()).toEqual({ scope: 'project', isBranched: true })
+  await tested.type('/totalrecall off')
+  await tested.settle()
+  expect(await recall!.state()).toBeNull()
+  expect(heard).toHaveLength(2)
 })

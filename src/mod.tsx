@@ -1,9 +1,9 @@
-import { agents, commands, defineMod, device, Note, Prompt, providers, Reply, SessionId, sessions, ToolCall, ToolResult, type Mail, type Message } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, commands, defineMod, device, http, Note, Prompt, provide, Reply, SessionId, sessions, ToolCall, ToolResult, type Mail, type Message } from '../node_modules/@cmodjs/core/mod.js'
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
 import { page } from './clip.js'
-import type { Zoom } from './protocol.js'
+import type { Block, Zoom } from './protocol.js'
 import { initialState } from './state.js'
 import { recallWidget } from './widgets/recall.js'
 
@@ -13,12 +13,6 @@ const FILTER = `http://127.0.0.1:${PORT}`
 const COMPACT_AT = 0.8
 const MAIL_ANSWER_MS = 25_000
 const REDIRECT_WAITS_MS = 600_000
-
-const recall = async () => {
-  const [found] = await providers('totalrecall/Recall')
-  if (found === undefined) throw new Error(`${NAME}: no computer serves the chat. Its program serves it on the computer that runs the pool.`)
-  return found
-}
 
 const MEMORIES = ['global', 'user', 'project', 'local'] as const
 type Memory = (typeof MEMORIES)[number]
@@ -53,7 +47,22 @@ export const totalrecall = defineMod({
   state: initialState,
 
   setup(mod) {
-    mod.use(program({ command: ['totalrecall', 'serve'], isService: true }))
+    const server = mod.use(program({ command: ['totalrecall', 'serve'], isService: true }))
+    const ask = async <Answer,>(path: string, input: object): Promise<Answer> => {
+      const [host] = await server.devices()
+      if (host === undefined) throw new Error(`${NAME}: no computer serves the chat. Its program serves it on the computer that runs the pool.`)
+      const { url, socketPath } = await server.ready({ device: host.id })
+      const response = await http.fetch(`${url}${path}`, { method: 'POST', body: JSON.stringify(input), ...(socketPath === undefined ? {} : { socketPath }) })
+      if (!response.ok) throw new Error(`${NAME}: the program on ${host.name} answered ${path} with ${response.status}: ${response.text}`)
+      return JSON.parse(response.text) as Answer
+    }
+
+    const recalled = provide('totalrecall/Recall', {
+      state: () => {
+        const { recall } = mod.state.memory
+        return recall === null ? null : { scope: recall.memory, isBranched: recall.isBranched }
+      },
+    })
 
     let history = 'everything'
 
@@ -110,9 +119,8 @@ export const totalrecall = defineMod({
           isDeferred: false,
           execute: async (input) => {
             const asked = input as Zoom
-            const found = await recall()
-            const subagent = typeof asked.id === 'string' ? await found.agent(history, asked.id) : undefined
-            return typeof subagent === 'string' ? [{ type: 'text', text: await subagentChat(subagent, asked.at ?? 0) }] : found.zoom(history, asked)
+            const subagent = typeof asked.id === 'string' ? await ask<string | null>('/agent', { history, name: asked.id }) : undefined
+            return typeof subagent === 'string' ? [{ type: 'text', text: await subagentChat(subagent, asked.at ?? 0) }] : ask<Block[]>('/zoom', { history, zoom: asked })
           },
         }),
       )
@@ -122,7 +130,7 @@ export const totalrecall = defineMod({
           description: 'The date and time of message id.',
           inputSchema: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] },
           isDeferred: false,
-          execute: async (input) => (await recall()).date(history, Number((input as { id: unknown }).id)),
+          execute: async (input) => ask<string>('/date', { history, id: Number((input as { id: unknown }).id) }),
         }),
       )
       hasTools = true
@@ -171,7 +179,10 @@ export const totalrecall = defineMod({
       history = applied.history
       isOn = applied.memory !== undefined
       isBranched = applied.isBranched
-      mod.state.memory.recall = applied.memory === undefined ? null : { memory: applied.memory, isBranched: applied.isBranched }
+      const recall = applied.memory === undefined ? null : { memory: applied.memory, isBranched: applied.isBranched }
+      const hasChanged = JSON.stringify(recall) !== JSON.stringify(mod.state.memory.recall)
+      mod.state.memory.recall = recall
+      if (hasChanged) recalled.tell('Change', {})
       mod.state.session.applied = applied.memory ?? 'off'
       if (previous !== null && previous !== next && trigger !== '/totalrecall') mod.log(`recall went from ${previous} to ${next}. ${record}`, { level: 'warning' })
     }
@@ -180,7 +191,7 @@ export const totalrecall = defineMod({
 
     sessions.current.beforeContextEnd(async () => {
       if (!isOn) return undefined
-      const view = await recall().then((found) => found.view(history, String(sessions.current.id))).catch(() => undefined)
+      const view = await ask<string>('/view', { history, session: String(sessions.current.id) }).catch(() => undefined)
       return view === undefined
         ? { refuse: 'Total recall can\'t reach its program, so a compaction now would drop turns the chat hasn\'t logged yet. Try again once it answers.' }
         : { summary: view }
