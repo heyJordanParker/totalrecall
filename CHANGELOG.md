@@ -2,6 +2,12 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.43]
+
+### Changed
+- A branched session no longer looks back through its last 200 mails to route mail. It notes each mail it sends as it sends it, so mail from an agent it wrote to in its running turn stays in it however much mail came between, and a reply reaches the branch whose mail it answers.
+- A branched session gives a mail as long as cmod allows to find or start its branch, instead of 25 seconds, so a branch that starts slowly under load still gets its mail.
+
 ## [0.7.42]
 
 ### Fixed

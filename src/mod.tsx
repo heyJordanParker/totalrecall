@@ -1,4 +1,4 @@
-import { agents, board, commands, defineMod, device, http, mods, Note, Prompt, provide, Reply, SessionId, sessions, ToolCall, ToolResult, type Mail, type Message } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, board, commands, defineMod, device, http, longestMs, mods, Note, Prompt, provide, Reply, SessionId, sessions, ToolCall, ToolResult, type Mail, type Message } from '../node_modules/@cmodjs/core/mod.js'
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
@@ -11,7 +11,6 @@ const NAME = 'totalrecall'
 const PORT = 8320
 const FILTER = `http://127.0.0.1:${PORT}`
 const COMPACT_AT = 0.8
-const MAIL_ANSWER_MS = 25_000
 const REDIRECT_WAITS_MS = 600_000
 
 const MEMORIES = ['global', 'user', 'project', 'local'] as const
@@ -20,7 +19,6 @@ const LINES = ['linear', 'branched'] as const
 type Lines = (typeof LINES)[number]
 type Recall = { readonly memory?: Memory | 'off'; readonly team?: string; readonly history?: Lines; readonly copyOf?: string; readonly agent?: string; readonly status?: Memory | 'off'; readonly conversation?: string }
 const FIRST_LINE_CHARACTERS = 80
-const RECENT_MAIL = 200
 const HOME = /^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(?=\/|$)/
 
 const recallIn = (value: unknown): Recall => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Recall) : {})
@@ -208,12 +206,7 @@ export const totalrecall = defineMod({
 
     const childFor = async (mail: Mail): Promise<SessionId | undefined> => {
       const answered = typeof mail.replyTo !== 'number' ? [] : await sessions.current.mail({ id: mail.replyTo })
-      const exchanged = typeof mail.from !== 'string' ? [] : (await sessions.current.mail({ last: RECENT_MAIL })).filter((earlier) => earlier.id !== mail.id).reverse()
-      const candidates = [
-        ...answered.map((earlier) => earlier.sender),
-        ...exchanged.map((earlier) => (earlier.from === mail.from ? earlier.session : earlier.session === mail.from ? earlier.sender : undefined)),
-      ]
-      for (const child of new Set(candidates.filter((candidate): candidate is SessionId => typeof candidate === 'string'))) if (await isMine(child)) return child
+      for (const child of new Set(answered.flatMap((earlier) => (typeof earlier.sender === 'string' ? [earlier.sender] : [])))) if (await isMine(child)) return child
       return undefined
     }
 
@@ -224,8 +217,7 @@ export const totalrecall = defineMod({
       const message = eventIn(mail.text)?.message
       const replied = [message?.thread, message?.re, message?.replyTo].flatMap((id) => (typeof id === 'string' ? [repliedAt.get(id)] : [])).filter((at) => at !== undefined).sort().at(-1)
       if (await isOpenSince(replied)) return true
-      const asked = (await sessions.current.mail({ last: RECENT_MAIL })).filter((earlier) => isOwn(earlier) && (earlier.to ?? earlier.session) === mail.from)
-      return isOpenSince(asked.map((earlier) => earlier.sentAt).sort().at(-1))
+      return typeof mail.from === 'string' && isOpenSince(wroteAt.get(mail.from))
     }
 
     type BoardEvent = { payload?: { by?: { profile?: string } }; message?: { text?: unknown; thread?: string; re?: string; replyTo?: string | null } }
@@ -241,6 +233,12 @@ export const totalrecall = defineMod({
     }
 
     const repliedAt = new Map<string, string>()
+    const wroteAt = new Map<string, string>()
+    sessions.current.beforeSend(async (mail) => {
+      const to = mail.to ?? mail.session
+      if (typeof to === 'string') wroteAt.set(to, new Date().toISOString())
+      return undefined
+    })
     board.beforePost(async (write) => {
       if (write.action !== 'reply') return undefined
       const at = new Date().toISOString()
@@ -318,7 +316,7 @@ export const totalrecall = defineMod({
       branches.add(started.id)
       if (conversation !== undefined) mod.state.session.conversations = { ...mod.state.session.conversations, [conversation]: String(started.id) }
       return { session: started.id }
-    }, { timeoutMs: MAIL_ANSWER_MS })
+    }, { timeoutMs: longestMs })
 
     mod.after(REDIRECT_WAITS_MS, async () => {
       if (own().copyOf === undefined) return
