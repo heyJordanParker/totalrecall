@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.40]
+
+### Added
+- A session's `totalrecall` metadata entry holds `status`: the recall the session runs, or `off`. Only totalrecall writes it, and only when it changes, so a hook or another program reads whether recall is on from that one key, with `cmod sessions read state <session> --json`.
+
 ## [0.7.39]
 
 ### Changed

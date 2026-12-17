@@ -296,6 +296,20 @@ test('a session that had total recall on before this release keeps it, on the gl
   expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is off in this session.' })
 })
 
+test('the session’s recall entry holds the recall it runs as its status, which an agent that never turned recall on has none of', async () => {
+  const { tested } = setup({ agents: [{ name: 'architect', metadata: { memory: 'user' } }] })
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
+  await tested.settle()
+  expect(sessions.current.metadata['totalrecall']).toEqual({ status: 'user' })
+  await tested.type('/totalrecall off')
+  await tested.settle()
+  expect(sessions.current.metadata['totalrecall']).toEqual({ memory: 'off', status: 'off' })
+  const plain = setup()
+  await plain.tested.start()
+  await plain.tested.settle()
+  expect(sessions.current.metadata['totalrecall']).toBeUndefined()
+})
+
 test('a session that never turned it on stays out of the filter', async () => {
   const { tested, filters } = setup()
   await tested.start()
@@ -378,7 +392,7 @@ test('a branched session hands an agent’s mail to a new branch of its own agen
     title: 'Ship the release notes',
     agent: parent.agent,
     forkedFrom: SessionId.parse('test-session'),
-    metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'test-session' } },
+    metadata: { totalrecall: { status: 'user', memory: 'user', history: 'branched', copyOf: 'test-session' } },
   })
   expect((await sessions.current.subagents()).map(({ id }) => id)).not.toContain(child.id)
 })
@@ -443,7 +457,7 @@ test('a reply to a branch that already ended starts a new branch', async () => {
   })
   const answer = (await tested.raise.beforeMail({ ...MAIL, replyTo: 3, text: 'Now the changelog.' } as never)) as { session: SessionId }
   expect(answer.session).not.toBe(SessionId.parse('child'))
-  expect((await sessions.get(answer.session)).metadata).toEqual({ totalrecall: { memory: 'user', history: 'branched', copyOf: 'test-session' } })
+  expect((await sessions.get(answer.session)).metadata).toEqual({ totalrecall: { status: 'user', memory: 'user', history: 'branched', copyOf: 'test-session' } })
 })
 
 test('a child’s report reaches its branched session as a note, which starts no turn', async () => {
