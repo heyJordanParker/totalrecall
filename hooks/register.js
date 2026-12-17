@@ -7912,6 +7912,9 @@ var http = {
 var device = {
   read: () => bound().device.read()
 };
+var mods = {
+  isLoaded: (name) => bound().mods.isLoaded(name)
+};
 var provide = (name, methods) => bound().provide(name, methods);
 function defineMod(definition) {
   if (definition.name.trim() === "")
@@ -8423,7 +8426,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sXoE2h/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ifqomn/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8441,10 +8444,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sXoE2h/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ifqomn/release/src/state.ts
 var initialState = { session: { isOn: false, applied: null }, memory: { recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sXoE2h/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ifqomn/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8464,7 +8467,7 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sXoE2h/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ifqomn/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8499,7 +8502,7 @@ var keptTokens = async () => {
 var totalrecall = defineMod({
   name: NAME,
   state: initialState,
-  setup(mod) {
+  async setup(mod) {
     const server = mod.use(program({ command: ["totalrecall", "serve"], isService: true }));
     const ask = async (path, input) => {
       const [host] = await server.devices();
@@ -8750,7 +8753,6 @@ var totalrecall = defineMod({
       compactedAt = contexts;
       await commands.run("compact");
     });
-    mod.widgets.add(recallWidget);
     mod.use(slashCommand({
       name: "totalrecall",
       description: "Turn total recall on or off in this session, or set where its history lives",
@@ -8780,10 +8782,16 @@ var totalrecall = defineMod({
       resync("agent file change");
     });
     resync("setup");
+    const isDrawnByCmodClaudeCode = await mods.isLoaded("cmod-claude-code").catch((error) => {
+      mod.log(`totalrecall draws its recall badge itself, because it could not tell whether cmod-claude-code runs: ${String(error)}`);
+      return false;
+    });
+    if (!isDrawnByCmodClaudeCode)
+      mod.widgets.add(recallWidget);
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sXoE2h/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ifqomn/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

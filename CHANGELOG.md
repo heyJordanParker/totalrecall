@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.39]
+
+### Changed
+- While cmod-claude-code runs in a session, it draws the recall badge from `totalrecall/Recall`, and totalrecall draws none of its own, so the row below the prompt shows one recall badge. With cmod-claude-code off, totalrecall's badge shows as before.
+
 ## [0.7.38]
 
 ### Changed

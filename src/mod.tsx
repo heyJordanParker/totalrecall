@@ -1,4 +1,4 @@
-import { agents, commands, defineMod, device, http, Note, Prompt, provide, Reply, SessionId, sessions, ToolCall, ToolResult, type Mail, type Message } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, commands, defineMod, device, http, mods, Note, Prompt, provide, Reply, SessionId, sessions, ToolCall, ToolResult, type Mail, type Message } from '../node_modules/@cmodjs/core/mod.js'
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
@@ -46,7 +46,7 @@ export const totalrecall = defineMod({
   name: NAME,
   state: initialState,
 
-  setup(mod) {
+  async setup(mod) {
     const server = mod.use(program({ command: ['totalrecall', 'serve'], isService: true }))
     const ask = async <Answer,>(path: string, input: object): Promise<Answer> => {
       const [host] = await server.devices()
@@ -286,8 +286,6 @@ export const totalrecall = defineMod({
       await commands.run('compact')
     })
 
-    mod.widgets.add(recallWidget)
-
     mod.use(
       slashCommand({
         name: 'totalrecall',
@@ -318,5 +316,11 @@ export const totalrecall = defineMod({
     })
 
     resync('setup')
+
+    const isDrawnByCmodClaudeCode = await mods.isLoaded('cmod-claude-code').catch((error: unknown) => {
+      mod.log(`totalrecall draws its recall badge itself, because it could not tell whether cmod-claude-code runs: ${String(error)}`)
+      return false
+    })
+    if (!isDrawnByCmodClaudeCode) mod.widgets.add(recallWidget)
   },
 })
