@@ -559,3 +559,12 @@ test('a child whose background work still runs stays until a later turn ends wit
   await tested.settle()
   expect(tested.shown.ended).toEqual([])
 })
+
+test('/totalrecall turns recall on again in the session /clear starts, and Claude keeps zoom and date', async () => {
+  const { tested, filters } = setup()
+  await tested.type('/totalrecall')
+  await tested.startSession({ source: 'clear', id: 'cleared' })
+  expect(await tested.type('/totalrecall global branched')).toEqual({ text: expect.stringContaining('Total recall is on') })
+  expect(filters.at(-1)).toMatchObject({ method: 'addFilter', input: { url: expect.stringContaining('/on') } })
+  expect(await tested.callTool('zoom', { id: 0, n: 1 })).toEqual({ result: [{ type: 'text', text: '0+1|user: hello' }] })
+})
