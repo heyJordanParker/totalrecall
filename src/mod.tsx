@@ -18,7 +18,7 @@ const MEMORIES = ['global', 'user', 'project', 'local'] as const
 type Memory = (typeof MEMORIES)[number]
 const LINES = ['linear', 'branched'] as const
 type Lines = (typeof LINES)[number]
-type Recall = { readonly memory?: Memory | 'off'; readonly team?: string; readonly history?: Lines; readonly copyOf?: string; readonly agent?: string }
+type Recall = { readonly memory?: Memory | 'off'; readonly team?: string; readonly history?: Lines; readonly copyOf?: string; readonly agent?: string; readonly status?: Memory | 'off' }
 const FIRST_LINE_CHARACTERS = 80
 const RECENT_MAIL = 200
 const HOME = /^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(?=\/|$)/
@@ -184,6 +184,7 @@ export const totalrecall = defineMod({
       mod.state.memory.recall = recall
       if (hasChanged) recalled.tell('Change', {})
       mod.state.session.applied = applied.memory ?? 'off'
+      if ((own().status ?? 'off') !== mod.state.session.applied) await remember({ status: mod.state.session.applied })
       if (previous !== null && previous !== next && trigger !== '/totalrecall') mod.log(`recall went from ${previous} to ${next}. ${record}`, { level: 'warning' })
     }
 
