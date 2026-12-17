@@ -1,6 +1,7 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test'
 import { BelowPrompt, DeviceId, Note, Prompt, Reply, SessionId, providers, sessions, ToolCall, ToolResult } from '../node_modules/@cmodjs/core/mod.js'
-import { testMod } from '../node_modules/@cmodjs/core/testing.js'
+import { testMod, type FakeProvider, type TestedMod } from '../node_modules/@cmodjs/core/testing.js'
+import type { TotalrecallState } from '../src/state.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
 import { totalrecall } from '../src/mod.js'
 
@@ -12,7 +13,7 @@ const DEVBOX = { id: 'devbox-id', name: 'devbox' }
 
 afterEach(() => void setSystemTime())
 
-const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: { session: { isOn: boolean } }; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; loaded?: string[] } = {}) => {
+const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: { session: { isOn: boolean } }; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; loaded?: string[]; providers?: object[] } = {}) => {
   setSystemTime(new Date(options.setUpAt ?? '2025-12-31T00:00:00.000Z'))
   const filters: { method: string; input: object }[] = []
   const asked: { method: string; args: unknown[]; device: string }[] = []
@@ -42,6 +43,7 @@ const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: strin
     ...(options.state === undefined ? {} : { state: options.state }),
     ...(options.status === undefined ? (options.sessions === undefined ? {} : { sessions: options.sessions as never }) : { sessions: [{ id: 'test-session', isRunning: true, process: { pid: 4242, startedAt: '2026-12-11T09:00:00.000Z', status: options.status, hasBackgroundWork: options.hasBackgroundWork ?? false }, ...(options.messages === undefined ? {} : { messages: options.messages }) }, ...(options.sessions ?? [])] as never }),
     ...(options.mail === undefined ? {} : { mail: options.mail as never }),
+    ...(options.providers === undefined ? {} : { providers: options.providers as never }),
     ...(options.isServing === false ? {} : { programs: [copy] as never }),
     dependencies: {
       ...Object.fromEntries((options.loaded ?? []).map((name) => [name, {}])),
@@ -369,8 +371,25 @@ test('the /compact turn that ends a full context does not compact the next one a
 
 const MAIL = { id: 7, session: 'test-session', from: 'jarvis', fromTitle: 'jarvis', type: 'prompt', text: 'Ship the release notes\nThen tell me.', via: [], asUser: false, sentAt: '2026-12-11T10:00:00.000Z' }
 
-const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[] } = {}) => {
-  const set = setup({ ...given, status: 'ready', agents: [{ name: 'architect', metadata: { memory: 'user', history: 'branched' } }] })
+const boardOf = (owners: Record<string, string>) => [{
+  name: 'cmod/Board',
+  mod: 'cmod',
+  program: 'cmod',
+  methods: { thread: async (_session: string, id: string) => ({ message: { id, labels: owners[id] === undefined ? {} : { owner: owners[id] } }, replies: [], cursor: '' }) },
+}]
+
+const posted = (thread: string, by: string, text: string) => ({
+  ...MAIL,
+  from: by,
+  fromTitle: by,
+  text: `<board-event>${JSON.stringify({ type: 'message.posted', payload: { by: { profile: by } }, message: { id: `${thread}-2`, thread, re: thread, text } })}</board-event>`,
+})
+
+const starts = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>): number =>
+  tested.calls.filter(({ call, args }) => call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:start').length
+
+const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[]; owners?: Record<string, string> } = {}) => {
+  const set = setup({ ...given, ...(given.owners === undefined ? {} : { providers: boardOf(given.owners) }), status: 'ready', agents: [{ name: 'architect', metadata: { memory: 'user', history: 'branched' } }] })
   await claudeCodeOf(set.tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await set.tested.settle()
   return set
@@ -392,7 +411,7 @@ test('a branched session hands an agent’s mail to a new branch of its own agen
     title: 'Ship the release notes',
     agent: parent.agent,
     forkedFrom: SessionId.parse('test-session'),
-    metadata: { totalrecall: { status: 'user', memory: 'user', history: 'branched', copyOf: 'test-session' } },
+    metadata: { totalrecall: { status: 'user', memory: 'user', history: 'branched', copyOf: 'test-session', conversation: 'jarvis' } },
   })
   expect((await sessions.current.subagents()).map(({ id }) => id)).not.toContain(child.id)
 })
@@ -450,14 +469,54 @@ test('mail with no reply link from an agent the branched session wrote to in an 
   expect(await tested.raise.beforeMail({ ...MAIL, text: 'The 0.7 notes.' } as never)).toMatchObject({ session: expect.any(String) })
 })
 
-test('a reply to a branch that already ended starts a new branch', async () => {
+test('a reply to a branch that went to sleep resumes that branch instead of forking a new one', async () => {
   const { tested } = await branched({
-    sessions: [{ id: 'child', isRunning: false, metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'test-session' } } }],
+    sessions: [{ id: 'child', isRunning: false, metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'test-session', conversation: 'jarvis' } } }],
     mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), sender: SessionId.parse('child'), text: 'Shipped.' }],
   })
-  const answer = (await tested.raise.beforeMail({ ...MAIL, replyTo: 3, text: 'Now the changelog.' } as never)) as { session: SessionId }
-  expect(answer.session).not.toBe(SessionId.parse('child'))
-  expect((await sessions.get(answer.session)).metadata).toEqual({ totalrecall: { status: 'user', memory: 'user', history: 'branched', copyOf: 'test-session' } })
+  expect(await tested.raise.beforeMail({ ...MAIL, replyTo: 3, text: 'Now the changelog.' } as never)).toEqual({ session: SessionId.parse('child') })
+  expect((await sessions.get(SessionId.parse('child'))).isRunning).toBe(true)
+  expect(starts(tested)).toBe(0)
+})
+
+test('the next mail from an agent whose branch ended reaches that same branch, woken', async () => {
+  const { tested } = await branched()
+  const first = (await tested.raise.beforeMail(MAIL as never)) as { session: SessionId }
+  await (await sessions.get(first.session)).end()
+  expect(await tested.raise.beforeMail({ ...MAIL, id: 8, text: 'Also bump the version.' } as never)).toEqual(first)
+  expect((await sessions.get(first.session)).isRunning).toBe(true)
+  expect(starts(tested)).toBe(1)
+})
+
+test('mail from another agent gets a branch of its own', async () => {
+  const { tested } = await branched({ sessions: [{ id: 'php', agent: 'ag_php', isRunning: true }, { id: 'dent', agent: 'ag_dent', isRunning: true }] })
+  const php = (await tested.raise.beforeMail({ ...MAIL, from: 'php', fromTitle: 'php' } as never)) as { session: SessionId }
+  const dent = (await tested.raise.beforeMail({ ...MAIL, id: 8, from: 'dent', fromTitle: 'dent' } as never)) as { session: SessionId }
+  expect(dent.session).not.toBe(php.session)
+  expect((await sessions.get(dent.session)).metadata['totalrecall']).toMatchObject({ conversation: 'ag_dent' })
+})
+
+test('mail from a worker an agent started reaches the branch working for that agent', async () => {
+  const { tested } = await branched({ sessions: [{ id: 'php', agent: 'ag_php', isRunning: true }, { id: 'php-worker', agent: 'ag_worker', parent: 'php', isRunning: true }] })
+  const php = await tested.raise.beforeMail({ ...MAIL, from: 'php', fromTitle: 'php' } as never)
+  expect(await tested.raise.beforeMail({ ...MAIL, id: 8, from: 'php-worker', fromTitle: 'php worker' } as never)).toEqual(php)
+})
+
+test('a Board post by another agent in a thread an agent owns reaches the branch working for the owner', async () => {
+  const { tested } = await branched({
+    sessions: [{ id: 'php', agent: 'ag_php', isRunning: true }, { id: 'pm', agent: 'ag_pm', isRunning: true }],
+    owners: { 'php-1': 'php' },
+  })
+  const php = await tested.raise.beforeMail({ ...MAIL, from: 'php', fromTitle: 'php' } as never)
+  expect(await tested.raise.beforeMail({ ...posted('php-1', 'pm', 'Is this past due?'), id: 8 } as never)).toEqual(php)
+})
+
+test('a Board post in a thread the branched session replied to in its running turn runs in that session', async () => {
+  const { tested } = await branched({ sessions: [{ id: 'php', agent: 'ag_php', isRunning: true }], owners: { 'php-1': 'php' } })
+  await tested.add({ type: Prompt, text: 'Review php-1' })
+  setSystemTime(new Date('2026-01-01T00:00:10.000Z'))
+  await (tested.providers as unknown as { ask(event: string, payload: object): Promise<unknown> }[])[0]!.ask('Post', { session: 'test-session', action: 'reply', target: 'php-1', text: 'NOT ACCEPTED, one gap.' })
+  expect(await tested.raise.beforeMail(posted('php-1', 'php', 'Rev2 closes the gap.') as never)).toBeUndefined()
 })
 
 test('a child’s report reaches its branched session as a note, which starts no turn', async () => {

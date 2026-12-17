@@ -1,4 +1,4 @@
-import { agents, commands, defineMod, device, http, mods, Note, Prompt, provide, Reply, SessionId, sessions, ToolCall, ToolResult, type Mail, type Message } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, board, commands, defineMod, device, http, mods, Note, Prompt, provide, Reply, SessionId, sessions, ToolCall, ToolResult, type Mail, type Message } from '../node_modules/@cmodjs/core/mod.js'
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
@@ -18,9 +18,10 @@ const MEMORIES = ['global', 'user', 'project', 'local'] as const
 type Memory = (typeof MEMORIES)[number]
 const LINES = ['linear', 'branched'] as const
 type Lines = (typeof LINES)[number]
-type Recall = { readonly memory?: Memory | 'off'; readonly team?: string; readonly history?: Lines; readonly copyOf?: string; readonly agent?: string; readonly status?: Memory | 'off' }
+type Recall = { readonly memory?: Memory | 'off'; readonly team?: string; readonly history?: Lines; readonly copyOf?: string; readonly agent?: string; readonly status?: Memory | 'off'; readonly conversation?: string }
 const FIRST_LINE_CHARACTERS = 80
 const RECENT_MAIL = 200
+const MAX_PARENTS = 8
 const HOME = /^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(?=\/|$)/
 
 const recallIn = (value: unknown): Recall => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Recall) : {})
@@ -221,16 +222,64 @@ export const totalrecall = defineMod({
 
     const askedHere = async (mail: Mail): Promise<boolean> => {
       if (typeof mail.replyTo === 'number') return (await sessions.current.mail({ id: mail.replyTo })).some(isOwn)
-      const [turn] = await sessions.current.turns({ last: 1 })
-      if (turn === undefined || turn.closedAt !== undefined) return false
+      const message = eventIn(mail.text)?.message
+      const replied = [message?.thread, message?.re, message?.replyTo].flatMap((id) => (typeof id === 'string' ? [repliedAt.get(id)] : [])).filter((at) => at !== undefined).sort().at(-1)
+      if (await isOpenSince(replied)) return true
       const asked = (await sessions.current.mail({ last: RECENT_MAIL })).filter((earlier) => isOwn(earlier) && (earlier.to ?? earlier.session) === mail.from)
-      return asked.some((earlier) => Date.parse(earlier.sentAt) >= Date.parse(turn.openedAt))
+      return isOpenSince(asked.map((earlier) => earlier.sentAt).sort().at(-1))
+    }
+
+    type BoardEvent = { payload?: { by?: { profile?: string } }; message?: { text?: unknown; thread?: string; re?: string; replyTo?: string | null } }
+    const eventIn = (text: string): BoardEvent | undefined => {
+      const event = /^<board-event>([\s\S]*)<\/board-event>\s*$/.exec(text.trim())?.[1]
+      return event === undefined ? undefined : (JSON.parse(event) as BoardEvent)
     }
 
     const titleOf = (text: string): string => {
-      const event = /^<board-event>([\s\S]*)<\/board-event>\s*$/.exec(text.trim())?.[1]
-      const read = event === undefined ? text : String((JSON.parse(event) as { message?: { text?: unknown } }).message?.text ?? '')
+      const event = eventIn(text)
+      const read = event === undefined ? text : String(event.message?.text ?? '')
       return (read.split('\n').find((line) => line.trim() !== '') ?? sessions.current.title).trim().slice(0, FIRST_LINE_CHARACTERS)
+    }
+
+    const repliedAt = new Map<string, string>()
+    board.beforePost(async (write) => {
+      if (write.action !== 'reply') return undefined
+      const at = new Date().toISOString()
+      repliedAt.set(write.target, at)
+      void board.thread(write.target).then(({ message }) => repliedAt.set(message.id, at)).catch(() => undefined)
+      return undefined
+    })
+
+    const isOpenSince = async (at: string | undefined): Promise<boolean> => {
+      if (at === undefined) return false
+      const [turn] = await sessions.current.turns({ last: 1 })
+      return turn !== undefined && turn.closedAt === undefined && Date.parse(at) >= Date.parse(turn.openedAt)
+    }
+
+    const agentOf = async (session: string): Promise<string> => {
+      let found = await sessions.get(SessionId.parse(session)).catch(() => undefined)
+      for (let depth = 0; found?.parent !== undefined && depth < MAX_PARENTS; depth += 1) {
+        const above = await sessions.get(found.parent).catch(() => undefined)
+        if (above === undefined) break
+        found = above
+      }
+      return found?.agent ?? found?.id ?? session
+    }
+
+    const conversationOf = async (mail: Mail): Promise<string | undefined> => {
+      const event = eventIn(mail.text)
+      const thread = event?.message?.thread
+      const owner = thread === undefined ? undefined : await board.thread(thread).then(({ message }) => message.labels['owner']).catch(() => undefined)
+      const author = owner ?? event?.payload?.by?.profile ?? (typeof mail.from === 'string' ? mail.from : undefined)
+      return author === undefined ? undefined : agentOf(author)
+    }
+
+    const conversations = new Map<string, SessionId>()
+    const branchFor = async (conversation: string): Promise<SessionId | undefined> => {
+      const known = conversations.get(conversation)
+      if (known !== undefined) return known
+      const [found] = await sessions.list({ metadata: { [NAME]: { copyOf: String(sessions.current.id), conversation } } })
+      return found?.id
     }
 
     const contextStart = async (): Promise<string | undefined> => {
@@ -246,6 +295,15 @@ export const totalrecall = defineMod({
       if (mail.from === sessions.current.id || (await isMine(mail.from)) || (await askedHere(mail))) return undefined
       const child = await childFor(mail)
       if (child !== undefined) return { session: child }
+      const conversation = await conversationOf(mail)
+      const known = conversation === undefined ? undefined : await branchFor(conversation)
+      if (known !== undefined) {
+        const found = await sessions.get(known)
+        if (found.isRunning) return { session: known }
+        if (mail.type !== Prompt) return undefined
+        await found.open()
+        return { session: known }
+      }
       if (mail.type !== Prompt) return undefined
       const at = await contextStart()
       const started = await sessions.start({
@@ -254,13 +312,14 @@ export const totalrecall = defineMod({
         fork: { source: sessions.current.id, ...(at === undefined ? {} : { at }) },
         title: titleOf(mail.text),
         ...(sessions.current.agentType === undefined ? {} : { agentType: sessions.current.agentType }),
-        metadata: { ...own(), memory: chosen.memory, ...(chosen.team === undefined ? {} : { team: chosen.team }), history: 'branched', copyOf: String(sessions.current.id) },
+        metadata: { ...own(), memory: chosen.memory, ...(chosen.team === undefined ? {} : { team: chosen.team }), history: 'branched', copyOf: String(sessions.current.id), ...(conversation === undefined ? {} : { conversation }) },
       })
       if (time.signal.aborted) {
         await started.end()
         return undefined
       }
       branches.add(started.id)
+      if (conversation !== undefined) conversations.set(conversation, started.id)
       return { session: started.id }
     }, { timeoutMs: MAIL_ANSWER_MS })
 
