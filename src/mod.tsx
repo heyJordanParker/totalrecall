@@ -135,7 +135,6 @@ export const totalrecall = defineMod({
       hasTools = true
     }
 
-    const setUpAt = new Date().toISOString()
     let isOn = false
     let isBranched = false
     const sync = async (trigger: string): Promise<void> => {
@@ -339,7 +338,8 @@ export const totalrecall = defineMod({
     let compactedAt: number | undefined
     sessions.current.onTurnEnd(async (turn) => {
       if (own().copyOf !== undefined) {
-        if (turn.openedAt >= setUpAt && (await sessions.get(sessions.current.id)).process?.hasBackgroundWork !== true) await endBranch()
+        const { process } = await sessions.get(sessions.current.id)
+        if (process !== undefined && turn.openedAt >= process.startedAt && !process.hasBackgroundWork) await endBranch()
         return
       }
       if (!isOn) return
