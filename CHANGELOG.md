@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.38]
+
+### Changed
+- totalrecall is built on cmod 21.13.0, so the Log names any of its hooks that holds a session's hooks worker past 200 ms, with how long it held it. A held worker delays every mod's hooks and Escape in that session.
+
 ## [0.7.37]
 
 ### Changed
