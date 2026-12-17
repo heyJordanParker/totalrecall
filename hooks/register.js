@@ -8463,7 +8463,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-5utycW/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-KW3o2d/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8481,10 +8481,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-5utycW/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-KW3o2d/release/src/state.ts
 var initialState = { session: { isOn: false, applied: null, conversations: {} }, memory: { recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-5utycW/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-KW3o2d/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8504,11 +8504,12 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-5utycW/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-KW3o2d/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
 var COMPACT_AT = 0.8;
+var SETTLE_SECONDS = 120;
 var MEMORIES = ["global", "user", "project", "local"];
 var LINES = ["linear", "branched"];
 var FIRST_LINE_CHARACTERS = 80;
@@ -8640,7 +8641,7 @@ var totalrecall = defineMod({
         record = `Trigger: ${trigger}. Session entry: ${JSON.stringify(entry ?? null)}. Agent ${own().agent ?? sessions.current.agentType ?? "none"}: ${JSON.stringify(agent)}. Filter call: ${call}.`;
         if (memory === undefined) {
           if (hasTools)
-            await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/strip`, timeoutSeconds: 120, failOpen: true });
+            await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/strip`, timeoutSeconds: SETTLE_SECONDS, failOpen: true });
           else
             await mod.dependencies.oneclaude.removeFilter({ name: NAME });
           return { memory, isBranched: branched, history };
@@ -8655,7 +8656,7 @@ var totalrecall = defineMod({
           ...branched ? { branched: "1" } : {},
           ...copyOf === undefined ? {} : { copyOf }
         });
-        await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/on?${query}`, responses: true, timeoutSeconds: 120, failOpen: true });
+        await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/on?${query}`, responses: true, timeoutSeconds: SETTLE_SECONDS, failOpen: true });
         return { memory, isBranched: branched, history: nextHistory };
       };
       const applied = await change().catch((error) => {
@@ -8686,7 +8687,7 @@ var totalrecall = defineMod({
         return;
       });
       return view === undefined ? { refuse: "Total recall can't reach its program, so a compaction now would drop turns the chat hasn't logged yet. Try again once it answers." } : { summary: view };
-    });
+    }, { timeoutMs: SETTLE_SECONDS * 1000, onFailure: "refuse" });
     const branches = new Set;
     const isMine = async (session) => {
       if (typeof session !== "string" || session === sessions.current.id)
@@ -8887,7 +8888,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-5utycW/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-KW3o2d/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.46]
+
+### Fixed
+- A recall session's compaction ran as Claude Code's own when totalrecall's program did not answer within 10 seconds, so a model summarized the session instead of the chat's view. A compaction now waits for the view as long as a turn does, 2 minutes, and is refused when the program still does not answer.
+
 ## [0.7.45]
 
 ### Fixed

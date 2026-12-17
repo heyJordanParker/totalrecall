@@ -11,6 +11,7 @@ const NAME = 'totalrecall'
 const PORT = 8320
 const FILTER = `http://127.0.0.1:${PORT}`
 const COMPACT_AT = 0.8
+const SETTLE_SECONDS = 120
 
 const MEMORIES = ['global', 'user', 'project', 'local'] as const
 type Memory = (typeof MEMORIES)[number]
@@ -152,7 +153,7 @@ export const totalrecall = defineMod({
         const call = memory !== undefined ? 'addFilter /on' : hasTools ? 'addFilter /strip' : 'removeFilter'
         record = `Trigger: ${trigger}. Session entry: ${JSON.stringify(entry ?? null)}. Agent ${own().agent ?? sessions.current.agentType ?? 'none'}: ${JSON.stringify(agent)}. Filter call: ${call}.`
         if (memory === undefined) {
-          if (hasTools) await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/strip`, timeoutSeconds: 120, failOpen: true })
+          if (hasTools) await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/strip`, timeoutSeconds: SETTLE_SECONDS, failOpen: true })
           else await mod.dependencies.oneclaude.removeFilter({ name: NAME })
           return { memory, isBranched: branched, history }
         }
@@ -166,7 +167,7 @@ export const totalrecall = defineMod({
           ...(branched ? { branched: '1' } : {}),
           ...(copyOf === undefined ? {} : { copyOf }),
         })
-        await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/on?${query}`, responses: true, timeoutSeconds: 120, failOpen: true })
+        await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/on?${query}`, responses: true, timeoutSeconds: SETTLE_SECONDS, failOpen: true })
         return { memory, isBranched: branched, history: nextHistory }
       }
       const applied = await change().catch((error: unknown) => {
@@ -193,7 +194,7 @@ export const totalrecall = defineMod({
       return view === undefined
         ? { refuse: 'Total recall can\'t reach its program, so a compaction now would drop turns the chat hasn\'t logged yet. Try again once it answers.' }
         : { summary: view }
-    })
+    }, { timeoutMs: SETTLE_SECONDS * 1000, onFailure: 'refuse' })
 
     const branches = new Set<string>()
     const isMine = async (session: SessionId | null | undefined): Promise<boolean> => {
