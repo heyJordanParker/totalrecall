@@ -297,13 +297,12 @@ export const totalrecall = defineMod({
       const branch = conversation === undefined ? undefined : mod.state.session.conversations[conversation]
       const known = branch === undefined || branch === String(sessions.current.id) ? undefined : SessionId.parse(branch)
       const found = known === undefined ? undefined : await sessions.get(known).catch(() => undefined)
-      if (found?.isRunning === true) return { session: found.id }
-      if (found !== undefined && mail.type === Prompt) {
+      if (found !== undefined && (found.isRunning || mail.type === Prompt)) {
         const isOpen = await found.open().then(() => true, (error: unknown) => {
-          mod.log(`totalrecall forks a new branch for ${conversation}, as its branch ${found.id} did not open: ${String(error)}`, { level: 'warning' })
+          if (!found.isRunning) mod.log(`totalrecall forks a new branch for ${conversation}, as its branch ${found.id} did not open: ${String(error)}`, { level: 'warning' })
           return false
         })
-        if (isOpen) return { session: found.id }
+        if (isOpen || found.isRunning) return { session: found.id }
       }
       if (mail.type !== Prompt) return undefined
       const at = await contextStart()
