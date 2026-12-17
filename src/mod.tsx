@@ -274,13 +274,6 @@ export const totalrecall = defineMod({
       return author === undefined ? undefined : agentOf(author)
     }
 
-    const conversations = new Map<string, SessionId>()
-    const branchFor = async (conversation: string): Promise<SessionId | undefined> => {
-      const known = conversations.get(conversation)
-      if (known !== undefined) return known
-      const [found] = await sessions.list({ metadata: { [NAME]: { copyOf: String(sessions.current.id), conversation } } })
-      return found?.id
-    }
 
     const contextStart = async (): Promise<string | undefined> => {
       const [first] = await (await sessions.current.context()).turns()
@@ -296,13 +289,16 @@ export const totalrecall = defineMod({
       const child = await childFor(mail)
       if (child !== undefined) return { session: child }
       const conversation = await conversationOf(mail)
-      const known = conversation === undefined ? undefined : await branchFor(conversation)
-      if (known !== undefined) {
-        const found = await sessions.get(known)
-        if (found.isRunning) return { session: known }
-        if (mail.type !== Prompt) return undefined
-        await found.open()
-        return { session: known }
+      const branch = conversation === undefined ? undefined : mod.state.session.conversations[conversation]
+      const known = branch === undefined || branch === String(sessions.current.id) ? undefined : SessionId.parse(branch)
+      const found = known === undefined ? undefined : await sessions.get(known).catch(() => undefined)
+      if (found?.isRunning === true) return { session: found.id }
+      if (found !== undefined && mail.type === Prompt) {
+        const isOpen = await found.open().then(() => true, (error: unknown) => {
+          mod.log(`totalrecall forks a new branch for ${conversation}, as its branch ${found.id} did not open: ${String(error)}`, { level: 'warning' })
+          return false
+        })
+        if (isOpen) return { session: found.id }
       }
       if (mail.type !== Prompt) return undefined
       const at = await contextStart()
@@ -319,7 +315,7 @@ export const totalrecall = defineMod({
         return undefined
       }
       branches.add(started.id)
-      if (conversation !== undefined) conversations.set(conversation, started.id)
+      if (conversation !== undefined) mod.state.session.conversations = { ...mod.state.session.conversations, [conversation]: String(started.id) }
       return { session: started.id }
     }, { timeoutMs: MAIL_ANSWER_MS })
 

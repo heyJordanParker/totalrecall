@@ -8463,7 +8463,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sGVgEb/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SyUClH/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8481,10 +8481,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sGVgEb/release/src/state.ts
-var initialState = { session: { isOn: false, applied: null }, memory: { recall: null } };
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SyUClH/release/src/state.ts
+var initialState = { session: { isOn: false, applied: null, conversations: {} }, memory: { recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sGVgEb/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SyUClH/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8504,7 +8504,7 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sGVgEb/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SyUClH/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8775,14 +8775,6 @@ var totalrecall = defineMod({
       const author = owner ?? event?.payload?.by?.profile ?? (typeof mail.from === "string" ? mail.from : undefined);
       return author === undefined ? undefined : agentOf(author);
     };
-    const conversations = new Map;
-    const branchFor = async (conversation) => {
-      const known = conversations.get(conversation);
-      if (known !== undefined)
-        return known;
-      const [found] = await sessions.list({ metadata: { [NAME]: { copyOf: String(sessions.current.id), conversation } } });
-      return found?.id;
-    };
     const contextStart = async () => {
       const [first] = await (await sessions.current.context()).turns();
       return first === undefined ? undefined : (await first.messages()).at(-1)?.id;
@@ -8801,15 +8793,20 @@ var totalrecall = defineMod({
       if (child !== undefined)
         return { session: child };
       const conversation = await conversationOf(mail);
-      const known = conversation === undefined ? undefined : await branchFor(conversation);
-      if (known !== undefined) {
-        const found = await sessions.get(known);
-        if (found.isRunning)
-          return { session: known };
-        if (mail.type !== Prompt)
-          return;
-        await found.open();
-        return { session: known };
+      const branch = conversation === undefined ? undefined : mod.state.session.conversations[conversation];
+      const known = branch === undefined || branch === String(sessions.current.id) ? undefined : SessionId.parse(branch);
+      const found = known === undefined ? undefined : await sessions.get(known).catch(() => {
+        return;
+      });
+      if (found?.isRunning === true)
+        return { session: found.id };
+      if (found !== undefined && mail.type === Prompt) {
+        const isOpen = await found.open().then(() => true, (error) => {
+          mod.log(`totalrecall forks a new branch for ${conversation}, as its branch ${found.id} did not open: ${String(error)}`, { level: "warning" });
+          return false;
+        });
+        if (isOpen)
+          return { session: found.id };
       }
       if (mail.type !== Prompt)
         return;
@@ -8828,7 +8825,7 @@ var totalrecall = defineMod({
       }
       branches.add(started.id);
       if (conversation !== undefined)
-        conversations.set(conversation, started.id);
+        mod.state.session.conversations = { ...mod.state.session.conversations, [conversation]: String(started.id) };
       return { session: started.id };
     }, { timeoutMs: MAIL_ANSWER_MS });
     mod.after(REDIRECT_WAITS_MS, async () => {
@@ -8897,7 +8894,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sGVgEb/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SyUClH/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
