@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.47]
+
+### Fixed
+- Branches piled up after 0.7.44: a branch only released its process after its turn, and on this Mac the release failed, so branches stayed running, 61 of them at once, and slowed every agent. A branch ends after its turn again, unless a mail is still on its way to it, and a branch that never gets its mail ends when cmod's 10-minute redirect window closes, as before 0.7.44.
+
 ## [0.7.46]
 
 ### Fixed

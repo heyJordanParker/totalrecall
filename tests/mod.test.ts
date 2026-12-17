@@ -565,41 +565,37 @@ test('a branch leaves its mail as written, as cmod sends it from its agent', asy
   expect(await tested.raise.beforeSend({ session: SessionId.parse('jarvis'), text: 'Shipped.' })).toBeUndefined()
 })
 
-const isAsleep = async (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>): Promise<boolean> =>
-  tested.shown.ended.length === 0 &&
-  tested.calls.some(({ call, args }) => call === 'cmod.call' && (args[0] as { method: string; input?: { action?: string } }).method === 'cmod:act' && (args[0] as { input?: { action?: string } }).input?.action === 'release')
-
-test('a child releases its process from its first turn, before its filter is in place, so a later mail wakes it', async () => {
+test('a child ends from its first turn, before its filter is in place', async () => {
   const { tested } = setup({ status: 'ready' })
   await tested.start()
   await sessions.current.update({ metadata: { memory: 'user', history: 'branched', copyOf: 'source' } })
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
   await tested.endTurn()
   await tested.settle()
-  expect(await isAsleep(tested)).toBe(true)
+  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
 })
 
-test('a child releases its process once its turn lands, and never ends, so a mail routed to it as its turn ends still reaches it', async () => {
+test('a child ends once its turn lands', async () => {
   const { tested } = setup()
   await tested.type('/totalrecall branched')
   await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
   await tested.endTurn()
   await tested.settle()
-  expect(await isAsleep(tested)).toBe(true)
+  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
 })
 
 test('a child stays when the turn it forked open ends before its own prompt runs', async () => {
-  const { tested } = setup({ status: 'ready', setUpAt: '2027-01-01T00:00:00.000Z' })
+  const { tested } = setup({ setUpAt: '2027-01-01T00:00:00.000Z' })
   await tested.type('/totalrecall branched')
   await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
   await tested.add({ type: Prompt, text: 'Read the three files' })
   await tested.endTurn()
   await tested.settle()
-  expect(await isAsleep(tested)).toBe(false)
+  expect(tested.shown.ended).toEqual([])
 })
 
-test('a child releases its process after its own prompt even when that prompt opened before its session started', async () => {
+test('a child ends after its own prompt even when that prompt opened before its session started', async () => {
   const { tested } = setup()
   await tested.type('/totalrecall branched')
   await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
@@ -607,7 +603,53 @@ test('a child releases its process after its own prompt even when that prompt op
   await tested.startSession({ source: 'resume' })
   await tested.endTurn()
   await tested.settle()
-  expect(await isAsleep(tested)).toBe(true)
+  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+})
+
+const withBranchTimer = (tested: ReturnType<typeof setup>['tested']) => {
+  const timers: { ms: number; fire: () => unknown }[] = []
+  tested.fakes.clock.after = (ms: number, fire: () => unknown) => (timers.push({ ms, fire }), { cancel: () => undefined })
+  return async () => {
+    for (const timer of timers.filter(({ ms }) => ms === 600_000)) await timer.fire()
+    await tested.settle()
+  }
+}
+
+test('a child that never gets its message ends once a redirect can no longer reach it', async () => {
+  const { tested } = setup({ status: 'ready' })
+  const lapse = withBranchTimer(tested)
+  await tested.start()
+  await sessions.current.update({ metadata: { memory: 'user', history: 'branched', copyOf: 'source' } })
+  await lapse()
+  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+})
+
+test('a child still on its message when a redirect can no longer reach it keeps working', async () => {
+  const { tested } = setup({ status: 'running', setUpAt: '2026-12-11T10:00:00.000Z' })
+  const lapse = withBranchTimer(tested)
+  await tested.start()
+  await sessions.current.update({ metadata: { memory: 'user', history: 'branched', copyOf: 'source' } })
+  await tested.add({ type: Prompt, text: 'Ship the release notes' })
+  await lapse()
+  expect(tested.shown.ended).toEqual([])
+})
+
+test('a child whose copy ends in the turn its parent had open still ends when no message reaches it', async () => {
+  const { tested } = setup({ status: 'ready', messages: [{ type: Prompt, text: 'what is your hooks status?' }] })
+  const lapse = withBranchTimer(tested)
+  await tested.start()
+  await sessions.current.update({ metadata: { memory: 'user', history: 'branched', copyOf: 'source' } })
+  await lapse()
+  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+})
+
+test('a session that is no child stays however long nothing reaches it', async () => {
+  const { tested } = setup({ status: 'ready' })
+  const lapse = withBranchTimer(tested)
+  await tested.start()
+  await tested.type('/totalrecall branched')
+  await lapse()
+  expect(tested.shown.ended).toEqual([])
 })
 
 test('a child whose background work still runs stays until a later turn ends with none', async () => {
@@ -617,7 +659,17 @@ test('a child whose background work still runs stays until a later turn ends wit
   await tested.add({ type: Prompt, text: 'Watch the deploy' })
   await tested.endTurn()
   await tested.settle()
-  expect(await isAsleep(tested)).toBe(false)
+  expect(tested.shown.ended).toEqual([])
+})
+
+test('a child whose turn ends while a mail is still on its way to it stays for that mail', async () => {
+  const { tested } = setup({ status: 'ready', mail: [{ id: 9, session: SessionId.parse('test-session'), from: SessionId.parse('reviewer'), type: Prompt, text: 'One more thing.', via: [SessionId.parse('source')], sentAt: '2026-01-01T00:00:06.000Z' }] })
+  await tested.type('/totalrecall branched')
+  await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
+  await tested.add({ type: Prompt, text: 'Ship the release notes' })
+  await tested.endTurn()
+  await tested.settle()
+  expect(tested.shown.ended).toEqual([])
 })
 
 test('/totalrecall turns recall on again in the session /clear starts, and Claude keeps zoom and date', async () => {

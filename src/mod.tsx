@@ -11,6 +11,7 @@ const NAME = 'totalrecall'
 const PORT = 8320
 const FILTER = `http://127.0.0.1:${PORT}`
 const COMPACT_AT = 0.8
+const REDIRECT_WAITS_MS = 600_000
 const SETTLE_SECONDS = 120
 
 const MEMORIES = ['global', 'user', 'project', 'local'] as const
@@ -323,10 +324,23 @@ export const totalrecall = defineMod({
       return { session: started.id }
     }, { timeoutMs: longestMs })
 
+    const endBranch = async (): Promise<void> => {
+      const waiting = (await sessions.current.mail()).some((mail) => mail.session === sessions.current.id && mail.deliveredAt === undefined && mail.failure === undefined && mail.discarded === undefined)
+      if (!waiting) await sessions.current.end()
+    }
+
+    mod.after(REDIRECT_WAITS_MS, async () => {
+      if (own().copyOf === undefined) return
+      const { process } = await sessions.get(sessions.current.id)
+      if (process === undefined || process.status === 'running' || process.hasBackgroundWork) return
+      const [last] = await sessions.current.turns({ last: 1 })
+      if (last === undefined || last.openedAt < process.startedAt) await sessions.current.end()
+    })
+
     let compactedAt: number | undefined
     sessions.current.onTurnEnd(async (turn) => {
       if (own().copyOf !== undefined) {
-        if (turn.openedAt >= setUpAt && (await sessions.get(sessions.current.id)).process?.hasBackgroundWork !== true) await (await sessions.get(sessions.current.id)).release()
+        if (turn.openedAt >= setUpAt && (await sessions.get(sessions.current.id)).process?.hasBackgroundWork !== true) await endBranch()
         return
       }
       if (!isOn) return
