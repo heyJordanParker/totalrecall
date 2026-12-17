@@ -8463,7 +8463,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-9bRh3F/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-BntsHh/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8481,10 +8481,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-9bRh3F/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-BntsHh/release/src/state.ts
 var initialState = { session: { isOn: false, applied: null, conversations: {} }, memory: { recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-9bRh3F/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-BntsHh/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8504,12 +8504,11 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-9bRh3F/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-BntsHh/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
 var COMPACT_AT = 0.8;
-var REDIRECT_WAITS_MS = 600000;
 var MEMORIES = ["global", "user", "project", "local"];
 var LINES = ["linear", "branched"];
 var FIRST_LINE_CHARACTERS = 80;
@@ -8828,21 +8827,11 @@ var totalrecall = defineMod({
         mod.state.session.conversations = { ...mod.state.session.conversations, [conversation]: String(started.id) };
       return { session: started.id };
     }, { timeoutMs: longestMs });
-    mod.after(REDIRECT_WAITS_MS, async () => {
-      if (own().copyOf === undefined)
-        return;
-      const { process } = await sessions.get(sessions.current.id);
-      if (process === undefined || process.status === "running" || process.hasBackgroundWork)
-        return;
-      const [last] = await sessions.current.turns({ last: 1 });
-      if (last === undefined || last.openedAt < process.startedAt)
-        await sessions.current.end();
-    });
     let compactedAt;
     sessions.current.onTurnEnd(async (turn) => {
       if (own().copyOf !== undefined) {
         if (turn.openedAt >= setUpAt && (await sessions.get(sessions.current.id)).process?.hasBackgroundWork !== true)
-          await sessions.current.end();
+          await (await sessions.get(sessions.current.id)).release();
         return;
       }
       if (!isOn)
@@ -8894,7 +8883,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-9bRh3F/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-BntsHh/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

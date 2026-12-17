@@ -11,7 +11,6 @@ const NAME = 'totalrecall'
 const PORT = 8320
 const FILTER = `http://127.0.0.1:${PORT}`
 const COMPACT_AT = 0.8
-const REDIRECT_WAITS_MS = 600_000
 
 const MEMORIES = ['global', 'user', 'project', 'local'] as const
 type Memory = (typeof MEMORIES)[number]
@@ -318,18 +317,10 @@ export const totalrecall = defineMod({
       return { session: started.id }
     }, { timeoutMs: longestMs })
 
-    mod.after(REDIRECT_WAITS_MS, async () => {
-      if (own().copyOf === undefined) return
-      const { process } = await sessions.get(sessions.current.id)
-      if (process === undefined || process.status === 'running' || process.hasBackgroundWork) return
-      const [last] = await sessions.current.turns({ last: 1 })
-      if (last === undefined || last.openedAt < process.startedAt) await sessions.current.end()
-    })
-
     let compactedAt: number | undefined
     sessions.current.onTurnEnd(async (turn) => {
       if (own().copyOf !== undefined) {
-        if (turn.openedAt >= setUpAt && (await sessions.get(sessions.current.id)).process?.hasBackgroundWork !== true) await sessions.current.end()
+        if (turn.openedAt >= setUpAt && (await sessions.get(sessions.current.id)).process?.hasBackgroundWork !== true) await (await sessions.get(sessions.current.id)).release()
         return
       }
       if (!isOn) return

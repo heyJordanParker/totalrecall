@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.44]
+
+### Fixed
+- A mail routed to a branch as its turn ended was dropped, because the branch ended itself the moment its turn ended, so cmod found no session to take it and dropped it after 10 minutes. A branch now releases its process instead: cmod keeps it when a mail reaches it first, and starts it again for its next mail. A branch that never gets its mail goes when cmod's idle release takes it, with no timer of its own.
+
 ## [0.7.43]
 
 ### Changed
