@@ -490,6 +490,14 @@ test('a reply to a branch that went to sleep before a reload resumes that branch
   expect(starts(tested)).toBe(0)
 })
 
+test('a mail for a running branch opens it as it is handed over, so a branch whose turn ends while the mail is routed comes back for it', async () => {
+  const { tested } = await branched()
+  const first = (await tested.raise.beforeMail(MAIL as never)) as { session: SessionId }
+  const opened = (): number => tested.calls.filter(({ call, args }) => call === 'cmod.call' && (args[0] as { method: string; input?: { action?: string; session?: string } }).method === 'cmod:act' && (args[0] as { input?: { action?: string; session?: string } }).input?.action === 'open' && (args[0] as { input?: { session?: string } }).input?.session === String(first.session)).length
+  expect(await tested.raise.beforeMail({ ...MAIL, id: 8, text: 'Also bump the version.' } as never)).toEqual(first)
+  expect(opened()).toBe(1)
+})
+
 test('the next mail from an agent whose branch ended reaches that same branch, woken', async () => {
   const { tested } = await branched()
   const first = (await tested.raise.beforeMail(MAIL as never)) as { session: SessionId }
