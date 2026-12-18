@@ -1,5 +1,7 @@
 export type CmodJson = (args: readonly string[]) => Promise<unknown>
 
+const CMOD_MS = 10_000
+
 type Running = {
   readonly agentType?: string
   readonly metadata?: unknown
@@ -13,12 +15,20 @@ const entryAgent = (metadata: unknown): string | undefined => {
 }
 
 export class Senders {
+  private readonly listings = new Map<string, Promise<readonly Running[]>>()
+
   constructor(private readonly cmod: CmodJson) {}
 
   async ofProcess(computer: string, pid: number, startedBefore: number | undefined): Promise<string | undefined> {
-    const running = (await this.cmod(['sessions', 'list', '--device', computer, '--running', '--every-project'])) as readonly Running[]
+    const running = await this.runningOn(computer)
     const found = running.find(({ process }) => process?.pid === pid && (startedBefore === undefined || Date.parse(process.startedAt ?? '') < startedBefore))
     return found === undefined ? undefined : (entryAgent(found.metadata) ?? found.agentType ?? 'claude')
+  }
+
+  private runningOn(computer: string): Promise<readonly Running[]> {
+    const listing = this.listings.get(computer) ?? (this.cmod(['sessions', 'list', '--device', computer, '--running', '--every-project']) as Promise<readonly Running[]>).finally(() => this.listings.delete(computer))
+    this.listings.set(computer, listing)
+    return listing
   }
 
   async ofSession(session: string, agent: string | undefined): Promise<string> {
@@ -26,9 +36,10 @@ export class Senders {
   }
 }
 
-export const cmodJson: CmodJson = async (args) => {
-  const run = Bun.spawn(['cmod', ...args, '--json'], { stdout: 'pipe', stderr: 'pipe' })
+export const cmodJson = async (args: readonly string[], timeoutMs = CMOD_MS): Promise<unknown> => {
+  const run = Bun.spawn(['cmod', ...args, '--json'], { stdout: 'pipe', stderr: 'pipe', timeout: timeoutMs })
   const [output, errors, code] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text(), run.exited])
+  if (run.signalCode !== null) throw new Error(`cmod ${args.join(' ')} gave no answer in ${timeoutMs / 1000} s`)
   if (code !== 0) throw new Error(`cmod ${args.join(' ')} failed: ${errors.trim()}`)
   return JSON.parse(output)
 }
