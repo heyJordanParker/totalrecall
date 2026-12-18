@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.51]
+
+### Fixed
+- Branches stayed running for hours: a branch that took its first message before its own settings loaded treated itself as the main session, started a branch of its own that never ran, and then waited on it forever. A message the main session already routed now runs where it was routed, so a branch never starts another.
+
 ## [0.7.50]
 
 ### Fixed

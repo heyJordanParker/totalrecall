@@ -284,7 +284,7 @@ export const totalrecall = defineMod({
     }
 
     sessions.current.beforeMail(async (mail, time) => {
-      if (own().copyOf !== undefined || mail.asUser) return undefined
+      if (own().copyOf !== undefined || mail.asUser || mail.via.length > 0) return undefined
       const chosen = await memoryOf()
       if (chosen.memory === undefined || !chosen.isBranched) return undefined
       if (typeof mail.task === 'string') return mail.type === Prompt ? { type: Note } : undefined
