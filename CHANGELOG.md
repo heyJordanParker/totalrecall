@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.53]
+
+### Fixed
+- A branch could keep running after its turn when the end of that turn was missed, as when its plugins reloaded at that moment or a cmod call timed out: nothing looked at it again. A branch now looks every 10 minutes for its whole life, and ends once its own turn has closed and no work or mail is on its way.
+
 ## [0.7.52]
 
 ### Fixed

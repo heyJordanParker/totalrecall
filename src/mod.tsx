@@ -331,9 +331,9 @@ export const totalrecall = defineMod({
       if (own().copyOf === undefined) return
       const { process } = await sessions.get(sessions.current.id)
       const [last] = await sessions.current.turns({ last: 1 })
-      if (process !== undefined && last !== undefined && last.openedAt >= process.startedAt) return
-      if (process === undefined || process.status === 'running' || process.hasBackgroundWork) return lookAgain(REDIRECT_WAITS_MS)
-      await sessions.current.end()
+      const isOwnTurnOpen = process !== undefined && last !== undefined && last.openedAt >= process.startedAt && last.closedAt === undefined
+      if (process !== undefined && process.status !== 'running' && !process.hasBackgroundWork && !isOwnTurnOpen) await endBranch()
+      lookAgain(REDIRECT_WAITS_MS)
     }
     const lookAgain = (ms: number): void => {
       mod.after(ms, () => endUnused().catch(() => lookAgain(REDIRECT_WAITS_MS)))
