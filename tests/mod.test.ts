@@ -395,6 +395,12 @@ const branched = async (given: { sessions?: object[]; mail?: object[]; messages?
   return set
 }
 
+test('a mail another session already routed here runs here, even in a branch whose own entry has not loaded yet', async () => {
+  const { tested } = await branched()
+  expect(await tested.raise.beforeMail({ ...MAIL, via: ['source'] } as never)).toBeUndefined()
+  expect(starts(tested)).toBe(0)
+})
+
 test('the person’s own message to a branched session runs in it', async () => {
   const { tested } = await branched()
   expect(await tested.raise.beforeMail({ ...MAIL, asUser: true } as never)).toBeUndefined()
