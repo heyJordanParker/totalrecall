@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.52]
+
+### Fixed
+- A branch that never got a message of its own could run for hours: it waited 10 minutes from its last plugin reload, and plugins reloaded more often than that, or it gave up if it was busy at that moment. The 10 minutes now count from the branch's start, and a branch busy at that moment looks again 10 minutes later.
+
 ## [0.7.51]
 
 ### Fixed

@@ -327,13 +327,22 @@ export const totalrecall = defineMod({
       if (!waiting) await sessions.current.end()
     }
 
-    mod.after(REDIRECT_WAITS_MS, async () => {
+    const endUnused = async (): Promise<void> => {
       if (own().copyOf === undefined) return
       const { process } = await sessions.get(sessions.current.id)
-      if (process === undefined || process.status === 'running' || process.hasBackgroundWork) return
       const [last] = await sessions.current.turns({ last: 1 })
-      if (last === undefined || last.openedAt < process.startedAt) await sessions.current.end()
-    })
+      if (process !== undefined && last !== undefined && last.openedAt >= process.startedAt) return
+      if (process === undefined || process.status === 'running' || process.hasBackgroundWork) return lookAgain(REDIRECT_WAITS_MS)
+      await sessions.current.end()
+    }
+    const lookAgain = (ms: number): void => {
+      mod.after(ms, () => endUnused().catch(() => lookAgain(REDIRECT_WAITS_MS)))
+    }
+    void sessions.get(sessions.current.id).then(({ process }) => {
+      const left = Math.min(REDIRECT_WAITS_MS, (process === undefined ? Date.now() : Date.parse(process.startedAt)) + REDIRECT_WAITS_MS - Date.now())
+      if (left > 0) lookAgain(left)
+      else void endUnused().catch(() => lookAgain(REDIRECT_WAITS_MS))
+    }, () => lookAgain(REDIRECT_WAITS_MS))
 
     let compactedAt: number | undefined
     sessions.current.onTurnEnd(async (turn) => {

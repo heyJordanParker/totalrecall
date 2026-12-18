@@ -13,7 +13,7 @@ const DEVBOX = { id: 'devbox-id', name: 'devbox' }
 
 afterEach(() => void setSystemTime())
 
-const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; loaded?: string[]; providers?: object[]; processStartedAt?: string } = {}) => {
+const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; loaded?: string[]; providers?: object[]; processStartedAt?: string; metadata?: object } = {}) => {
   setSystemTime(new Date(options.setUpAt ?? '2025-12-31T00:00:00.000Z'))
   const filters: { method: string; input: object }[] = []
   const asked: { method: string; args: unknown[]; device: string }[] = []
@@ -41,7 +41,7 @@ const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: strin
   const tested = testMod(totalrecall, {
     files,
     ...(options.state === undefined ? {} : { state: options.state }),
-    ...(options.status === undefined ? (options.sessions === undefined ? {} : { sessions: options.sessions as never }) : { sessions: [{ id: 'test-session', isRunning: true, process: { pid: 4242, startedAt: options.processStartedAt ?? '2026-12-11T09:00:00.000Z', status: options.status, hasBackgroundWork: options.hasBackgroundWork ?? false }, ...(options.messages === undefined ? {} : { messages: options.messages }) }, ...(options.sessions ?? [])] as never }),
+    ...(options.status === undefined ? (options.sessions === undefined ? {} : { sessions: options.sessions as never }) : { sessions: [{ id: 'test-session', isRunning: true, process: { pid: 4242, startedAt: options.processStartedAt ?? '2026-12-11T09:00:00.000Z', status: options.status, hasBackgroundWork: options.hasBackgroundWork ?? false }, ...(options.metadata === undefined ? {} : { metadata: options.metadata }), ...(options.messages === undefined ? {} : { messages: options.messages }) }, ...(options.sessions ?? [])] as never }),
     ...(options.mail === undefined ? {} : { mail: options.mail as never }),
     ...(options.providers === undefined ? {} : { providers: options.providers as never }),
     ...(options.isServing === false ? {} : { programs: [copy] as never }),
@@ -634,6 +634,7 @@ const withBranchTimer = (tested: ReturnType<typeof setup>['tested']) => {
   const timers: { ms: number; fire: () => unknown }[] = []
   tested.fakes.clock.after = (ms: number, fire: () => unknown) => (timers.push({ ms, fire }), { cancel: () => undefined })
   return async () => {
+    await tested.settle()
     for (const timer of timers.filter(({ ms }) => ms === 600_000)) await timer.fire()
     await tested.settle()
   }
@@ -646,6 +647,25 @@ test('a child that never gets its message ends once a redirect can no longer rea
   await sessions.current.update({ metadata: { memory: 'user', history: 'branched', copyOf: 'source' } })
   await lapse()
   expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+})
+
+test('a child that never gets its message ends once its redirect window has passed since its process started, though its mods reloaded since', async () => {
+  const { tested } = setup({ status: 'ready', processStartedAt: '2026-12-31T23:00:00.000Z', setUpAt: '2027-01-01T00:00:00.000Z', metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'source' } } })
+  withBranchTimer(tested)
+  await tested.start()
+  await tested.settle()
+  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+})
+
+test('a child that is busy when its redirect window closes looks again one window later', async () => {
+  const { tested } = setup({ status: 'running', metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'source' } } })
+  const timers: number[] = []
+  const after = tested.fakes.clock.after
+  tested.fakes.clock.after = ((ms: number, fire: () => unknown) => (ms === 600_000 && timers.push(ms) === 1 ? (void Promise.resolve().then(fire), { cancel: () => undefined }) : after?.(ms, fire as never) ?? { cancel: () => undefined })) as never
+  await tested.start()
+  await tested.settle()
+  expect(timers.length).toBe(2)
+  expect(tested.shown.ended).toEqual([])
 })
 
 test('a child still on its message when a redirect can no longer reach it keeps working', async () => {
