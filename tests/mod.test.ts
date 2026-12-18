@@ -657,6 +657,24 @@ test('a child that never gets its message ends once its redirect window has pass
   expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
 })
 
+test('a child whose own turn ended without ending it, as when its plugins reload at that moment, ends at its next look', async () => {
+  const { tested } = setup({ status: 'ready', processStartedAt: '2025-12-31T00:00:00.000Z', metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'source' } } })
+  const lapse = withBranchTimer(tested)
+  const call = tested.fakes.cmod.call
+  let isCut = true
+  tested.fakes.cmod.call = (async (request: { method: string }) => {
+    if (isCut && request.method.includes('mail')) throw new Error('the reload cut this call short')
+    return call?.(request as never)
+  }) as never
+  await tested.start()
+  await tested.add({ type: Prompt, text: 'Ship the release notes' })
+  await tested.endTurn()
+  await tested.settle()
+  isCut = false
+  await lapse()
+  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+})
+
 test('a child that is busy when its redirect window closes looks again one window later', async () => {
   const { tested } = setup({ status: 'running', metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'source' } } })
   const timers: number[] = []
