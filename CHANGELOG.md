@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.50]
+
+### Fixed
+- The chat's host filled its memory with cmod calls that never ended when a message came from another session on a computer cmod could not reach: it asked that computer which agent sent the message, waited with no limit, and asked again on every later request. Each cmod call now ends after 10 seconds, the message is then logged under its sender's own name, and lookups of one computer share one call.
+
 ## [0.7.49]
 
 ### Fixed
