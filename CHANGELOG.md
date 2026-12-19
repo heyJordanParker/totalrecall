@@ -2,6 +2,18 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.8.0]
+
+### Fixed
+- A session could lose its recall settings, as Jarvis, the project manager and dent did on 12-19: whenever totalrecall wrote its own status, it rewrote the whole entry from the session's copy, and right after a reload that copy can read empty. `/totalrecall` is now the only writer of the entry, and it writes over the copy cmod stores, so a reload never erases what the person set.
+- A session whose recall came from its entry no longer turns recall off when the entry reads empty for a moment. Recall stays until the entry says otherwise.
+- A recall change that failed when a session started, as when cmod or oneclaude ran past a deadline, was never tried again, so a new branch could run its turns without recall and the chat never logged them. A failed change is now tried again after 1, 2, 4, 8, 16, then every 30 seconds until it lands.
+- Ended branches piled up as sessions: a branch that no longer opens is replaced, and deleted once the chat has logged it, and a branch whose mail went elsewhere is deleted at once.
+
+### Changed
+- totalrecall's entry in a session's metadata holds only the person's settings: `memory`, `history`, `team` and `agent`. Its `status`, `copyOf` and `conversation` are gone. Other mods read a session's recall through `totalrecall/Recall`, and a branch knows itself from cmod's record, as a fork of a session of its own agent.
+- totalrecall draws no badge of its own. cmod-claude-code draws the recall badge.
+
 ## [0.7.56]
 
 ### Fixed

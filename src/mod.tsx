@@ -1,11 +1,10 @@
-import { agents, board, commands, defineMod, device, http, longestMs, mods, Note, Prompt, provide, Reply, SessionId, sessions, ToolCall, ToolResult, type AgentInfo, type Mail, type Message, type Session, type Turn } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, board, commands, defineMod, device, http, longestMs, Note, Prompt, provide, Reply, SessionId, sessions, ToolCall, ToolResult, type AgentInfo, type Mail, type Message, type Session, type Turn } from '../node_modules/@cmodjs/core/mod.js'
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
 import { page } from './clip.js'
 import type { Block, Zoom } from './protocol.js'
 import { initialState } from './state.js'
-import { recallWidget } from './widgets/recall.js'
 
 const NAME = 'totalrecall'
 const PORT = 8320
@@ -13,16 +12,21 @@ const FILTER = `http://127.0.0.1:${PORT}`
 const COMPACT_AT = 0.8
 const REDIRECT_WAITS_MS = 600_000
 const SETTLE_SECONDS = 120
+const RETRY_MS = [1000, 2000, 4000, 8000, 16_000, 30_000]
 
 const MEMORIES = ['global', 'user', 'project', 'local'] as const
 type Memory = (typeof MEMORIES)[number]
 const LINES = ['linear', 'branched'] as const
 type Lines = (typeof LINES)[number]
-type Recall = { readonly memory?: Memory | 'off'; readonly team?: string; readonly history?: Lines; readonly copyOf?: string; readonly agent?: string; readonly status?: Memory | 'off'; readonly conversation?: string }
+type Recall = { readonly memory?: Memory | 'off'; readonly team?: string; readonly history?: Lines; readonly agent?: string }
 const FIRST_LINE_CHARACTERS = 80
 const HOME = /^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(?=\/|$)/
 
-const recallIn = (value: unknown): Recall => (typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Recall) : {})
+const recallIn = (value: unknown): Recall => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
+  const { memory, team, history, agent } = value as Recall
+  return { ...(memory === undefined ? {} : { memory }), ...(team === undefined ? {} : { team }), ...(history === undefined ? {} : { history }), ...(agent === undefined ? {} : { agent }) }
+}
 
 const spokenIn = (message: Message): string[] => {
   if (message.type === Prompt) return [`user: ${message.text}`]
@@ -90,7 +94,22 @@ export const totalrecall = defineMod({
       const memory = own().memory ?? agent.memory
       return { memory: memory === 'off' ? undefined : memory, team: own().team ?? agent.team, isBranched: (own().history ?? agent.history) === 'branched' }
     }
-    const remember = (change: Recall): Promise<void> => sessions.current.update({ metadata: { ...own(), ...change } })
+    const remember = async (change: Recall): Promise<void> => {
+      const stored = recallIn((await sessions.get(sessions.current.id)).metadata[NAME])
+      await sessions.current.update({ metadata: { ...own(), ...stored, ...change } })
+    }
+
+    let branchRead: Promise<string | undefined> | undefined
+    const branchParent = (): Promise<string | undefined> => {
+      branchRead ??= sessions.get(sessions.current.id).then(async ({ forkedFrom, agent }) => {
+        if (forkedFrom === undefined || agent === undefined) return undefined
+        return (await sessions.get(forkedFrom)).agent === agent ? String(forkedFrom) : undefined
+      })
+      return branchRead.catch((error: unknown) => {
+        branchRead = undefined
+        throw error
+      })
+    }
 
     const historyOf = async (memory: Memory, team: string | undefined): Promise<string> => {
       if (memory === 'global') return 'everything'
@@ -143,12 +162,8 @@ export const totalrecall = defineMod({
       let next = 'unknown'
       let record = `Trigger: ${trigger}.`
       const change = async () => {
-        if (mod.state.session.isOn) {
-          await remember({ memory: 'global' })
-          mod.state.session.isOn = false
-        }
         const entry = sessions.current.metadata[NAME]
-        if (Object.keys(own()).length === 0 && previous !== null && previous !== 'off') throw new Error(`the session's entry read empty while recall was ${previous}`)
+        if (own().memory === undefined && mod.state.session.fromEntry && previous !== null && previous !== 'off') throw new Error(`the session's entry read no memory, while its recall ran ${previous} from it`)
         const agent = await agentRecall()
         const { memory, team, isBranched: branched } = await memoryOf()
         next = memory ?? 'off'
@@ -161,7 +176,7 @@ export const totalrecall = defineMod({
         }
         const nextHistory = await historyOf(memory, team)
         addTools()
-        const copyOf = own().copyOf
+        const copyOf = await branchParent()
         const query = new URLSearchParams({
           device: await deviceOf(),
           history: nextHistory,
@@ -189,11 +204,26 @@ export const totalrecall = defineMod({
       if (hasChanged) recalled.tell('Change', {})
       mod.state.session.applied = applied.memory ?? 'off'
       mod.state.session.isBranched = applied.isBranched
-      if ((own().status ?? 'off') !== mod.state.session.applied) await remember({ status: mod.state.session.applied })
+      mod.state.session.fromEntry = own().memory !== undefined
       if (previous !== null && previous !== next && trigger !== '/totalrecall') mod.log(`recall went from ${previous} to ${next}. ${record}`, { level: 'warning' })
     }
 
-    const resync = (trigger: string): void => void sync(trigger).catch(() => undefined)
+    let failures = 0
+    let retry: { stop(): void } | undefined
+    let syncing: Promise<unknown> = Promise.resolve()
+    const resync = (trigger: string): void => {
+      retry?.stop()
+      retry = undefined
+      syncing = syncing.then(() =>
+        sync(trigger).then(
+          () => void (failures = 0),
+          () => {
+            const wait = RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)] ?? 30_000
+            retry = mod.after(wait, () => resync(trigger))
+          },
+        ),
+      )
+    }
 
     sessions.current.beforeContextEnd(async () => {
       if (!isOn) return undefined
@@ -220,8 +250,8 @@ export const totalrecall = defineMod({
         const found = await sessions.get(session).catch(() => undefined)
         return found === undefined || found.isRunning || found.process?.status === 'starting'
       }
-      const lineage = await lineageOf(session)
-      if (lineage === undefined || (lineage.parent !== sessions.current.id && recallIn(lineage.metadata[NAME]).copyOf !== String(sessions.current.id))) return false
+      const [lineage, self] = await Promise.all([lineageOf(session), lineageOf(String(sessions.current.id))])
+      if (lineage === undefined || (lineage.parent !== sessions.current.id && (lineage.forkedFrom !== sessions.current.id || lineage.agent !== self?.agent))) return false
       return (await sessions.get(session).catch(() => undefined))?.isRunning === true
     }
 
@@ -299,15 +329,21 @@ export const totalrecall = defineMod({
     }
 
 
+    const collect = async (branch: Session): Promise<void> => {
+      const logged = await ask<boolean>('/logged', { history, session: String(branch.id) }).catch(() => false)
+      if (logged) await branch.delete()
+      else mod.log(`totalrecall keeps branch ${branch.id}, which a newer branch replaces, as the chat never logged it`, { level: 'warning' })
+    }
+
     const contextStart = async (): Promise<string | undefined> => {
       const [first] = await (await sessions.current.context()).turns()
       return first === undefined ? undefined : (await first.messages()).at(-1)?.id
     }
 
     sessions.current.beforeMail(async (mail, time) => {
-      if (own().copyOf !== undefined || mail.asUser || mail.via.length > 0) return undefined
+      if (mail.asUser || mail.via.length > 0) return undefined
       const chosen = await memoryOf()
-      if (chosen.memory === undefined || !chosen.isBranched) return undefined
+      if (chosen.memory === undefined || !chosen.isBranched || (await branchParent()) !== undefined) return undefined
       if (typeof mail.task === 'string') return mail.type === Prompt ? { type: Note } : undefined
       if (mail.from === sessions.current.id || (await isMine(mail.from))) return undefined
       if (await askedHere(mail)) return mail.type === Prompt && (await openTurn()) !== undefined ? { type: Note } : undefined
@@ -323,6 +359,7 @@ export const totalrecall = defineMod({
           return false
         })
         if (isOpen || found.isRunning) return { session: found.id }
+        void collect(found)
       }
       if (mail.type !== Prompt) return undefined
       const at = await contextStart()
@@ -332,10 +369,11 @@ export const totalrecall = defineMod({
         fork: { source: sessions.current.id, ...(at === undefined ? {} : { at }) },
         title: titleOf(mail.text),
         ...(sessions.current.agentType === undefined ? {} : { agentType: sessions.current.agentType }),
-        metadata: { ...own(), memory: chosen.memory, ...(chosen.team === undefined ? {} : { team: chosen.team }), history: 'branched', copyOf: String(sessions.current.id), ...(conversation === undefined ? {} : { conversation }) },
+        metadata: { ...own(), memory: chosen.memory, ...(chosen.team === undefined ? {} : { team: chosen.team }), history: 'branched' },
       })
       if (time.signal.aborted) {
         await started.end()
+        await started.delete().catch((error: unknown) => mod.log(`totalrecall keeps branch ${started.id}, whose mail went elsewhere, as cmod did not delete it: ${String(error)}`, { level: 'warning' }))
         return undefined
       }
       branches.add(started.id)
@@ -349,7 +387,7 @@ export const totalrecall = defineMod({
     }
 
     const endUnused = async (): Promise<void> => {
-      if (own().copyOf === undefined) return
+      if ((await branchParent()) === undefined) return
       const { process } = await sessions.get(sessions.current.id)
       const [last] = await sessions.current.turns({ last: 1 })
       const isOwnTurnOpen = process !== undefined && last !== undefined && last.openedAt >= process.startedAt && last.closedAt === undefined
@@ -367,7 +405,7 @@ export const totalrecall = defineMod({
 
     let compactedAt: number | undefined
     sessions.current.onTurnEnd(async (turn) => {
-      if (own().copyOf !== undefined) {
+      if ((await branchParent()) !== undefined) {
         const { process } = await sessions.get(sessions.current.id)
         if (process !== undefined && turn.openedAt >= process.startedAt && !process.hasBackgroundWork) await endBranch()
         return
@@ -416,11 +454,5 @@ export const totalrecall = defineMod({
     })
 
     resync('setup')
-
-    const isDrawnByCmodClaudeCode = await mods.isLoaded('cmod-claude-code').catch((error: unknown) => {
-      mod.log(`totalrecall draws its recall badge itself, because it could not tell whether cmod-claude-code runs: ${String(error)}`)
-      return false
-    })
-    if (!isDrawnByCmodClaudeCode) mod.widgets.add(recallWidget)
   },
 })

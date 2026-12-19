@@ -55,3 +55,11 @@ test('the program answers zoom, date, agent, and view on its own address, from t
   expect(await asked('/view', { history: 'everything', session: 'test-session' })).not.toContain('architect')
   expect(recall(histories, '/on', {})).toBeUndefined()
 })
+
+test('the program says whether the history logged a session, so a branch it never logged is kept', async () => {
+  const histories = new Histories(root(), pool, NO_CMOD)
+  histories.get('user/architect').sessions.keep('branch', ['k1'], 0)
+  const asked = async (session: string) => recall(histories, '/logged', { history: 'user/architect', session })?.json()
+  expect(await asked('branch')).toBe(true)
+  expect(await asked('never-logged')).toBe(false)
+})
