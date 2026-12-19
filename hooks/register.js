@@ -4282,8 +4282,6 @@ function filledButton({ key, label, hotkey, variant = "secondary", onPress }) {
 }
 
 // node_modules/@cmodjs/core/ui/areas.js
-var AbovePrompt = "abovePrompt";
-var BelowPrompt = "belowPrompt";
 var Working = "working";
 var TurnEnd2 = "turnEnd";
 
@@ -7949,9 +7947,6 @@ var http = {
 var device = {
   read: () => bound().device.read()
 };
-var mods = {
-  isLoaded: (name) => bound().mods.isLoaded(name)
-};
 var provide = (name, methods) => bound().provide(name, methods);
 function defineMod(definition) {
   if (definition.name.trim() === "")
@@ -8463,7 +8458,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SEJCKe/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-MCGwOd/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8481,41 +8476,27 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SEJCKe/release/src/state.ts
-var initialState = { session: { isOn: false, applied: null, isBranched: false, conversations: {} }, memory: { recall: null } };
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-MCGwOd/release/src/state.ts
+var initialState = { session: { applied: null, isBranched: false, fromEntry: false, conversations: {} }, memory: { recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SEJCKe/release/src/widgets/recall.tsx
-var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
-var recallWidget = {
-  id: "recall",
-  title: "Recall",
-  areas: [BelowPrompt, AbovePrompt],
-  render: (mod) => {
-    const { recall } = mod.state.memory;
-    if (recall === null)
-      return;
-    return /* @__PURE__ */ h(Text, null, /* @__PURE__ */ h(Text, {
-      dimColor: true
-    }, "recall "), /* @__PURE__ */ h(Badge, {
-      color: COLORS[recall.memory]
-    }, recall.memory), recall.isBranched ? /* @__PURE__ */ h(Text, {
-      dimColor: true
-    }, " branched") : null);
-  }
-};
-
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SEJCKe/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-MCGwOd/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
 var COMPACT_AT = 0.8;
 var REDIRECT_WAITS_MS = 600000;
 var SETTLE_SECONDS = 120;
+var RETRY_MS = [1000, 2000, 4000, 8000, 16000, 30000];
 var MEMORIES = ["global", "user", "project", "local"];
 var LINES = ["linear", "branched"];
 var FIRST_LINE_CHARACTERS = 80;
 var HOME = /^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(?=\/|$)/;
-var recallIn = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+var recallIn = (value) => {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return {};
+  const { memory, team, history, agent } = value;
+  return { ...memory === undefined ? {} : { memory }, ...team === undefined ? {} : { team }, ...history === undefined ? {} : { history }, ...agent === undefined ? {} : { agent } };
+};
 var spokenIn2 = (message) => {
   if (message.type === Prompt)
     return [`user: ${message.text}`];
@@ -8580,7 +8561,22 @@ var totalrecall = defineMod({
       const memory = own().memory ?? agent.memory;
       return { memory: memory === "off" ? undefined : memory, team: own().team ?? agent.team, isBranched: (own().history ?? agent.history) === "branched" };
     };
-    const remember = (change) => sessions.current.update({ metadata: { ...own(), ...change } });
+    const remember = async (change) => {
+      const stored = recallIn((await sessions.get(sessions.current.id)).metadata[NAME]);
+      await sessions.current.update({ metadata: { ...own(), ...stored, ...change } });
+    };
+    let branchRead;
+    const branchParent = () => {
+      branchRead ??= sessions.get(sessions.current.id).then(async ({ forkedFrom, agent }) => {
+        if (forkedFrom === undefined || agent === undefined)
+          return;
+        return (await sessions.get(forkedFrom)).agent === agent ? String(forkedFrom) : undefined;
+      });
+      return branchRead.catch((error) => {
+        branchRead = undefined;
+        throw error;
+      });
+    };
     const historyOf = async (memory, team) => {
       if (memory === "global")
         return "everything";
@@ -8630,13 +8626,9 @@ var totalrecall = defineMod({
       let next = "unknown";
       let record = `Trigger: ${trigger}.`;
       const change = async () => {
-        if (mod.state.session.isOn) {
-          await remember({ memory: "global" });
-          mod.state.session.isOn = false;
-        }
         const entry = sessions.current.metadata[NAME];
-        if (Object.keys(own()).length === 0 && previous !== null && previous !== "off")
-          throw new Error(`the session's entry read empty while recall was ${previous}`);
+        if (own().memory === undefined && mod.state.session.fromEntry && previous !== null && previous !== "off")
+          throw new Error(`the session's entry read no memory, while its recall ran ${previous} from it`);
         const agent = await agentRecall();
         const { memory, team, isBranched: branched } = await memoryOf();
         next = memory ?? "off";
@@ -8651,7 +8643,7 @@ var totalrecall = defineMod({
         }
         const nextHistory = await historyOf(memory, team);
         addTools();
-        const copyOf = own().copyOf;
+        const copyOf = await branchParent();
         const query = new URLSearchParams({
           device: await deviceOf(),
           history: nextHistory,
@@ -8680,14 +8672,21 @@ var totalrecall = defineMod({
         recalled.tell("Change", {});
       mod.state.session.applied = applied.memory ?? "off";
       mod.state.session.isBranched = applied.isBranched;
-      if ((own().status ?? "off") !== mod.state.session.applied)
-        await remember({ status: mod.state.session.applied });
+      mod.state.session.fromEntry = own().memory !== undefined;
       if (previous !== null && previous !== next && trigger !== "/totalrecall")
         mod.log(`recall went from ${previous} to ${next}. ${record}`, { level: "warning" });
     };
-    const resync = (trigger) => void sync(trigger).catch(() => {
-      return;
-    });
+    let failures = 0;
+    let retry;
+    let syncing = Promise.resolve();
+    const resync = (trigger) => {
+      retry?.stop();
+      retry = undefined;
+      syncing = syncing.then(() => sync(trigger).then(() => void (failures = 0), () => {
+        const wait = RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)] ?? 30000;
+        retry = mod.after(wait, () => resync(trigger));
+      }));
+    };
     sessions.current.beforeContextEnd(async () => {
       if (!isOn)
         return;
@@ -8716,8 +8715,8 @@ var totalrecall = defineMod({
         });
         return found === undefined || found.isRunning || found.process?.status === "starting";
       }
-      const lineage = await lineageOf(session);
-      if (lineage === undefined || lineage.parent !== sessions.current.id && recallIn(lineage.metadata[NAME]).copyOf !== String(sessions.current.id))
+      const [lineage, self] = await Promise.all([lineageOf(session), lineageOf(String(sessions.current.id))]);
+      if (lineage === undefined || lineage.parent !== sessions.current.id && (lineage.forkedFrom !== sessions.current.id || lineage.agent !== self?.agent))
         return false;
       return (await sessions.get(session).catch(() => {
         return;
@@ -8797,15 +8796,22 @@ var totalrecall = defineMod({
       const author = owner ?? event?.payload?.by?.profile ?? (typeof mail.from === "string" ? mail.from : undefined);
       return author === undefined ? undefined : agentOf(author);
     };
+    const collect = async (branch) => {
+      const logged = await ask("/logged", { history, session: String(branch.id) }).catch(() => false);
+      if (logged)
+        await branch.delete();
+      else
+        mod.log(`totalrecall keeps branch ${branch.id}, which a newer branch replaces, as the chat never logged it`, { level: "warning" });
+    };
     const contextStart = async () => {
       const [first] = await (await sessions.current.context()).turns();
       return first === undefined ? undefined : (await first.messages()).at(-1)?.id;
     };
     sessions.current.beforeMail(async (mail, time) => {
-      if (own().copyOf !== undefined || mail.asUser || mail.via.length > 0)
+      if (mail.asUser || mail.via.length > 0)
         return;
       const chosen = await memoryOf();
-      if (chosen.memory === undefined || !chosen.isBranched)
+      if (chosen.memory === undefined || !chosen.isBranched || await branchParent() !== undefined)
         return;
       if (typeof mail.task === "string")
         return mail.type === Prompt ? { type: Note } : undefined;
@@ -8830,6 +8836,7 @@ var totalrecall = defineMod({
         });
         if (isOpen || found.isRunning)
           return { session: found.id };
+        collect(found);
       }
       if (mail.type !== Prompt)
         return;
@@ -8840,10 +8847,11 @@ var totalrecall = defineMod({
         fork: { source: sessions.current.id, ...at === undefined ? {} : { at } },
         title: titleOf(mail.text),
         ...sessions.current.agentType === undefined ? {} : { agentType: sessions.current.agentType },
-        metadata: { ...own(), memory: chosen.memory, ...chosen.team === undefined ? {} : { team: chosen.team }, history: "branched", copyOf: String(sessions.current.id), ...conversation === undefined ? {} : { conversation } }
+        metadata: { ...own(), memory: chosen.memory, ...chosen.team === undefined ? {} : { team: chosen.team }, history: "branched" }
       });
       if (time.signal.aborted) {
         await started.end();
+        await started.delete().catch((error) => mod.log(`totalrecall keeps branch ${started.id}, whose mail went elsewhere, as cmod did not delete it: ${String(error)}`, { level: "warning" }));
         return;
       }
       branches.add(started.id);
@@ -8857,7 +8865,7 @@ var totalrecall = defineMod({
         await sessions.current.end();
     };
     const endUnused = async () => {
-      if (own().copyOf === undefined)
+      if (await branchParent() === undefined)
         return;
       const { process } = await sessions.get(sessions.current.id);
       const [last] = await sessions.current.turns({ last: 1 });
@@ -8878,7 +8886,7 @@ var totalrecall = defineMod({
     }, () => lookAgain(REDIRECT_WAITS_MS));
     let compactedAt;
     sessions.current.onTurnEnd(async (turn) => {
-      if (own().copyOf !== undefined) {
+      if (await branchParent() !== undefined) {
         const { process } = await sessions.get(sessions.current.id);
         if (process !== undefined && turn.openedAt >= process.startedAt && !process.hasBackgroundWork)
           await endBranch();
@@ -8931,16 +8939,10 @@ var totalrecall = defineMod({
       }, (error) => mod.log(`recall keeps each agent's settings from before an agent file changed, as reading the agent files failed: ${String(error)}`, { level: "warning" }));
     });
     resync("setup");
-    const isDrawnByCmodClaudeCode = await mods.isLoaded("cmod-claude-code").catch((error) => {
-      mod.log(`totalrecall draws its recall badge itself, because it could not tell whether cmod-claude-code runs: ${String(error)}`);
-      return false;
-    });
-    if (!isDrawnByCmodClaudeCode)
-      mod.widgets.add(recallWidget);
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SEJCKe/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-MCGwOd/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

@@ -11,9 +11,26 @@ type Agent = { name: string; metadata: Record<string, unknown> }
 
 const DEVBOX = { id: 'devbox-id', name: 'devbox' }
 
-afterEach(() => void setSystemTime())
+const get = sessions.get
+afterEach(() => {
+  setSystemTime()
+  sessions.get = get
+})
 
-const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; loaded?: string[]; providers?: object[]; processStartedAt?: string; metadata?: object } = {}) => {
+const AGENT = 'ag_architect'
+const records = (fields: Record<string, Record<string, unknown>>): void => {
+  const before = sessions.get
+  sessions.get = (async (id: SessionId) => {
+    const added = fields[String(id)]
+    if (added === undefined) return before.call(sessions, id)
+    const found = await before.call(sessions, id).catch(() => ({ id, metadata: {} }))
+    return new Proxy(found, { get: (record, key) => (typeof key === 'string' && key in added ? added[key] : Reflect.get(record, key)) })
+  }) as typeof sessions.get
+}
+const asBranchOf = (source: string): void => records({ 'test-session': { forkedFrom: SessionId.parse(source), agent: AGENT }, [source]: { agent: AGENT } })
+
+const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string; logged?: string[] } = {}) => {
+  if (options.branchOf !== undefined) asBranchOf(options.branchOf)
   setSystemTime(new Date(options.setUpAt ?? '2025-12-31T00:00:00.000Z'))
   const filters: { method: string; input: object }[] = []
   const asked: { method: string; args: unknown[]; device: string }[] = []
@@ -23,6 +40,7 @@ const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: strin
     '/date': ({ history, id }) => ({ args: [history, id], answer: 'Friday' }),
     '/view': ({ history, session }) => ({ args: [history, session], answer: VIEW }),
     '/agent': ({ history, name }) => ({ args: [history, name], answer: name === 'Check the ads' ? CHECKER : null }),
+    '/logged': ({ history, session }) => ({ args: [history, session], answer: (options.logged ?? []).includes(String(session)) }),
   }
   const copy = {
     program: 'totalrecall',
@@ -46,7 +64,6 @@ const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: strin
     ...(options.providers === undefined ? {} : { providers: options.providers as never }),
     ...(options.isServing === false ? {} : { programs: [copy] as never }),
     dependencies: {
-      ...Object.fromEntries((options.loaded ?? []).map((name) => [name, {}])),
       oneclaude: {
         addFilter: async (input: object) => {
           if (oneclaude.refusal !== undefined) {
@@ -117,7 +134,6 @@ test('/totalrecall puts the session through the filter on the global history, an
     { method: 'zoom', args: ['everything', { id: 0, n: 1 }], device: 'mac-studio' },
     { method: 'date', args: ['everything', 0], device: 'mac-studio' },
   ])
-  expect(tested.state.session.isOn).toBe(false)
 })
 
 test('a session whose chat another computer serves reaches that computer’s program through cmod, and still registers the filter on loopback', async () => {
@@ -214,20 +230,8 @@ test('the session’s own value wins over its agent’s, and /totalrecall off tu
   expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is on. This session\'s history is user/architect.' })
 })
 
-test('the prompt shows which recall the session runs, and nothing once it is off', async () => {
+test('totalrecall draws nothing of its own, as the rendering mods draw its recall', async () => {
   const { tested } = setup()
-  await tested.start()
-  expect((await tested.lines(BelowPrompt)).join('\n')).not.toContain('recall')
-  await tested.type('/totalrecall')
-  expect((await tested.lines(BelowPrompt)).join('\n')).toContain('recall  global')
-  await tested.type('/totalrecall project branched')
-  expect((await tested.lines(BelowPrompt)).join('\n')).toContain('recall  project  branched')
-  await tested.type('/totalrecall off')
-  expect((await tested.lines(BelowPrompt)).join('\n')).not.toContain('recall')
-})
-
-test('while cmod-claude-code draws the recall badge, totalrecall draws none of its own', async () => {
-  const { tested } = setup({ loaded: ['cmod-claude-code'] })
   await tested.start()
   await tested.type('/totalrecall project branched')
   expect((await tested.lines(BelowPrompt)).join('\n')).not.toContain('recall')
@@ -243,7 +247,7 @@ test('a metadata change from outside the session turns recall on without /totalr
 })
 
 test('after a reload whose first recall change fails, the badge shows the recall the session still runs', async () => {
-  const { tested, oneclaude } = setup({ status: 'ready', metadata: { totalrecall: { memory: 'user', history: 'branched', status: 'user' } }, state: { session: { isOn: false, applied: 'user', isBranched: true, conversations: {} } } })
+  const { tested, oneclaude } = setup({ status: 'ready', metadata: { totalrecall: { memory: 'user', history: 'branched' } }, state: { session: { applied: 'user', isBranched: true, fromEntry: true, conversations: {} } } })
   oneclaude.refusal = 'oneclaude did not answer in time, so Claude Code went on without it.'
   await tested.start()
   await tested.settle()
@@ -258,7 +262,7 @@ test('a recall change oneclaude refuses leaves the badge on the recall oneclaude
   await sessions.current.update({ metadata: { memory: 'off' } })
   await tested.settle()
   expect(urlOf(filters).pathname).toBe('/on')
-  expect((await tested.lines(BelowPrompt)).join('\n')).toContain('recall  global')
+  expect(tested.state.memory.recall).toEqual({ memory: 'global', isBranched: false })
   expect(tested.shown.debug).toContain('totalrecall: recall stays global, as the change to off failed: oneclaude: oneclaude did not answer in time, so Claude Code went on without it. Trigger: metadata change. Session entry: {"memory":"off"}. Agent none: {}. Filter call: addFilter /strip.')
 })
 
@@ -282,7 +286,7 @@ test('a recall change made while oneclaude installs lands once oneclaude is read
   await second()
   await second()
   expect(urlOf(filters).pathname).toBe('/strip')
-  expect((await tested.lines(BelowPrompt)).join('\n')).not.toContain('recall')
+  expect(tested.state.memory.recall).toBeNull()
   expect(tested.shown.debug.filter((line) => line.includes('recall stays'))).toEqual([])
 })
 
@@ -298,27 +302,31 @@ test('a session that runs an agent with no memory starts with total recall off',
   expect(filters.every(({ method }) => method === 'removeFilter')).toBe(true)
 })
 
-test('a session that had total recall on before this release keeps it, on the global history', async () => {
-  const { tested, filters } = setup({ state: { session: { isOn: true } } })
-  await tested.start()
-  await tested.settle()
-  expect(urlOf(filters).searchParams.get('history')).toBe('everything')
-  expect(tested.state.session.isOn).toBe(false)
-  expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is off in this session.' })
-})
-
-test('the session’s recall entry holds the recall it runs as its status, which an agent that never turned recall on has none of', async () => {
+test('the session’s recall entry holds only the person’s settings, which recall running from an agent file never writes', async () => {
   const { tested } = setup({ agents: [{ name: 'architect', metadata: { memory: 'user' } }] })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await tested.settle()
-  expect(sessions.current.metadata['totalrecall']).toEqual({ status: 'user' })
+  expect(sessions.current.metadata['totalrecall']).toBeUndefined()
   await tested.type('/totalrecall off')
   await tested.settle()
-  expect(sessions.current.metadata['totalrecall']).toEqual({ memory: 'off', status: 'off' })
-  const plain = setup()
-  await plain.tested.start()
-  await plain.tested.settle()
-  expect(sessions.current.metadata['totalrecall']).toBeUndefined()
+  expect(sessions.current.metadata['totalrecall']).toEqual({ memory: 'off' })
+})
+
+test('/totalrecall keeps the settings cmod stores when the session’s own copy reads empty, as right after a reload', async () => {
+  const { tested } = setup({ status: 'ready', metadata: { totalrecall: { memory: 'user', team: 'reviewers', agent: 'jarvis' } } })
+  await tested.start()
+  await tested.settle()
+  const stored = sessions.current.metadata
+  sessions.get = (async (id: SessionId) => new Proxy(await get.call(sessions, id), { get: (record, key) => (key === 'metadata' ? stored : Reflect.get(record, key)) })) as typeof sessions.get
+  const own = Object.getOwnPropertyDescriptor(sessions.current, 'metadata')
+  Object.defineProperty(sessions.current, 'metadata', { configurable: true, get: () => ({}) })
+  try {
+    await tested.type('/totalrecall branched')
+  } finally {
+    if (own === undefined) delete (sessions.current as { metadata?: unknown }).metadata
+    else Object.defineProperty(sessions.current, 'metadata', own)
+  }
+  expect(sessions.current.metadata['totalrecall']).toEqual({ memory: 'user', team: 'reviewers', agent: 'jarvis', history: 'branched' })
 })
 
 test('a session that never turned it on stays out of the filter', async () => {
@@ -397,7 +405,7 @@ const posted = (thread: string, by: string, text: string) => ({
 const starts = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>): number =>
   tested.calls.filter(({ call, args }) => call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:start').length
 
-const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[]; owners?: Record<string, string>; state?: { session: TotalrecallState['session'] } } = {}) => {
+const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[]; owners?: Record<string, string>; state?: { session: TotalrecallState['session'] }; logged?: string[] } = {}) => {
   const set = setup({ ...given, ...(given.owners === undefined ? {} : { providers: boardOf(given.owners) }), status: 'ready', agents: [{ name: 'architect', metadata: { memory: 'user', history: 'branched' } }] })
   await claudeCodeOf(set.tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await set.tested.settle()
@@ -455,7 +463,7 @@ test('a branched session hands an agent’s mail to a new branch of its own agen
     title: 'Ship the release notes',
     agent: parent.agent,
     forkedFrom: SessionId.parse('test-session'),
-    metadata: { totalrecall: { status: 'user', memory: 'user', history: 'branched', copyOf: 'test-session', conversation: 'jarvis' } },
+    metadata: { totalrecall: { memory: 'user', history: 'branched' } },
   })
   expect((await sessions.current.subagents()).map(({ id }) => id)).not.toContain(child.id)
 })
@@ -489,9 +497,10 @@ test('more mail from the same agent reaches the running child working on its fir
 
 test('a reply to the mail a running branch sent as its branched session reaches that branch, even one started before a restart', async () => {
   const { tested } = await branched({
-    sessions: [{ id: 'child', isRunning: true, metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'test-session' } } }],
+    sessions: [{ id: 'child', isRunning: true, metadata: { totalrecall: { memory: 'user', history: 'branched' } } }],
     mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), sender: SessionId.parse('child'), text: 'Which notes?' }],
   })
+  records({ 'test-session': { agent: AGENT }, child: { forkedFrom: SessionId.parse('test-session'), agent: AGENT } })
   expect(await tested.raise.beforeMail({ ...MAIL, from: 'reviewer', fromTitle: 'reviewer', replyTo: 3, text: 'The 0.7 notes.' } as never)).toEqual({ session: SessionId.parse('child') })
 })
 
@@ -525,8 +534,8 @@ test('mail with no reply link from an agent the branched session wrote to in an 
 
 test('a reply to a branch that went to sleep before a reload resumes that branch instead of forking a new one', async () => {
   const { tested } = await branched({
-    state: { session: { isOn: false, applied: null, isBranched: false, conversations: { jarvis: 'child' } } },
-    sessions: [{ id: 'child', isRunning: false, metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'test-session' } } }],
+    state: { session: { applied: null, isBranched: false, fromEntry: false, conversations: { jarvis: 'child' } } },
+    sessions: [{ id: 'child', isRunning: false, metadata: { totalrecall: { memory: 'user', history: 'branched' } } }],
     mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), sender: SessionId.parse('child'), text: 'Shipped.' }],
   })
   expect(await tested.raise.beforeMail({ ...MAIL, replyTo: 3, text: 'Now the changelog.' } as never)).toEqual({ session: SessionId.parse('child') })
@@ -556,7 +565,7 @@ test('mail from another agent gets a branch of its own', async () => {
   const php = (await tested.raise.beforeMail({ ...MAIL, from: 'php', fromTitle: 'php' } as never)) as { session: SessionId }
   const dent = (await tested.raise.beforeMail({ ...MAIL, id: 8, from: 'dent', fromTitle: 'dent' } as never)) as { session: SessionId }
   expect(dent.session).not.toBe(php.session)
-  expect((await sessions.get(dent.session)).metadata['totalrecall']).toMatchObject({ conversation: 'ag_dent' })
+  expect(tested.state.session.conversations).toEqual({ ag_php: String(php.session), ag_dent: String(dent.session) })
 })
 
 test('mail from a worker an agent started reaches the branch working for that agent', async () => {
@@ -621,16 +630,15 @@ test('a linear session takes its mail itself', async () => {
 })
 
 test('a branch leaves its mail as written, as cmod sends it from its agent', async () => {
-  const { tested } = setup()
+  const { tested } = setup({ branchOf: 'source' })
   await tested.type('/totalrecall branched')
-  await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
   expect(await tested.raise.beforeSend({ session: SessionId.parse('jarvis'), text: 'Shipped.' })).toBeUndefined()
 })
 
 test('a child ends from its first turn, before its filter is in place', async () => {
-  const { tested } = setup({ status: 'ready', processStartedAt: '2025-06-01T00:00:00.000Z' })
+  const { tested } = setup({ branchOf: 'source', status: 'ready', processStartedAt: '2025-12-30T23:55:00.000Z' })
   await tested.start()
-  await sessions.current.update({ metadata: { memory: 'user', history: 'branched', copyOf: 'source' } })
+  await sessions.current.update({ metadata: { memory: 'user', history: 'branched' } })
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
   await tested.endTurn()
   await tested.settle()
@@ -638,9 +646,8 @@ test('a child ends from its first turn, before its filter is in place', async ()
 })
 
 test('a child ends once its turn lands', async () => {
-  const { tested } = setup({ status: 'ready', processStartedAt: '2025-06-01T00:00:00.000Z' })
+  const { tested } = setup({ branchOf: 'source', status: 'ready', processStartedAt: '2025-12-30T23:55:00.000Z' })
   await tested.type('/totalrecall branched')
-  await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
   await tested.endTurn()
   await tested.settle()
@@ -648,19 +655,17 @@ test('a child ends once its turn lands', async () => {
 })
 
 test('a child ends after a turn that began before its mods last reloaded, as its process ran that turn itself', async () => {
-  const { tested } = setup({ status: 'ready', processStartedAt: '2025-06-01T00:00:00.000Z', setUpAt: '2027-01-01T00:00:00.000Z' })
-  await tested.type('/totalrecall branched')
-  await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
+  const { tested } = setup({ branchOf: 'source', status: 'ready', processStartedAt: '2025-06-01T00:00:00.000Z', setUpAt: '2027-01-01T00:00:00.000Z' })
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
+  await tested.type('/totalrecall branched')
   await tested.endTurn()
   await tested.settle()
   expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
 })
 
 test('a child stays when the turn it forked open ends before its own prompt runs', async () => {
-  const { tested } = setup({ setUpAt: '2027-01-01T00:00:00.000Z' })
+  const { tested } = setup({ branchOf: 'source', setUpAt: '2027-01-01T00:00:00.000Z' })
   await tested.type('/totalrecall branched')
-  await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
   await tested.add({ type: Prompt, text: 'Read the three files' })
   await tested.endTurn()
   await tested.settle()
@@ -668,9 +673,8 @@ test('a child stays when the turn it forked open ends before its own prompt runs
 })
 
 test('a child ends after its own prompt even when that prompt opened before its session started', async () => {
-  const { tested } = setup({ status: 'ready', processStartedAt: '2025-06-01T00:00:00.000Z' })
+  const { tested } = setup({ branchOf: 'source', status: 'ready', processStartedAt: '2025-12-30T23:55:00.000Z' })
   await tested.type('/totalrecall branched')
-  await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
   await tested.add({ type: Prompt, text: 'Reply with the word PLOVER' })
   await tested.startSession({ source: 'resume' })
   await tested.endTurn()
@@ -689,16 +693,16 @@ const withBranchTimer = (tested: ReturnType<typeof setup>['tested']) => {
 }
 
 test('a child that never gets its message ends once a redirect can no longer reach it', async () => {
-  const { tested } = setup({ status: 'ready' })
+  const { tested } = setup({ branchOf: 'source', status: 'ready' })
   const lapse = withBranchTimer(tested)
   await tested.start()
-  await sessions.current.update({ metadata: { memory: 'user', history: 'branched', copyOf: 'source' } })
+  await sessions.current.update({ metadata: { memory: 'user', history: 'branched' } })
   await lapse()
   expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
 })
 
 test('a child that never gets its message ends once its redirect window has passed since its process started, though its mods reloaded since', async () => {
-  const { tested } = setup({ status: 'ready', processStartedAt: '2026-12-31T23:00:00.000Z', setUpAt: '2027-01-01T00:00:00.000Z', metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'source' } } })
+  const { tested } = setup({ branchOf: 'source', status: 'ready', processStartedAt: '2026-12-31T23:00:00.000Z', setUpAt: '2027-01-01T00:00:00.000Z', metadata: { totalrecall: { memory: 'user', history: 'branched' } } })
   withBranchTimer(tested)
   await tested.start()
   await tested.settle()
@@ -706,8 +710,8 @@ test('a child that never gets its message ends once its redirect window has pass
 })
 
 test('a session whose entry reads empty while its recall is on keeps its recall and its entry, as when its plugins reload', async () => {
-  const entry = { memory: 'user', history: 'branched', copyOf: 'source', conversation: 'jarvis' }
-  const { tested, filters } = setup({ status: 'ready', metadata: { totalrecall: { ...entry, status: 'user' } }, state: { session: { isOn: false, applied: 'user', isBranched: true, conversations: {} } } })
+  const entry = { memory: 'user', history: 'branched' }
+  const { tested, filters } = setup({ status: 'ready', metadata: { totalrecall: entry }, state: { session: { applied: 'user', isBranched: true, fromEntry: true, conversations: {} } } })
   const call = tested.fakes.cmod.call
   tested.fakes.cmod.call = (async (request: { method: string }) => {
     const answer = await call?.(request as never)
@@ -715,11 +719,11 @@ test('a session whose entry reads empty while its recall is on keeps its recall 
   }) as never
   await tested.start()
   await tested.settle()
-  expect({ filters: filters.map(({ method }) => method), entry: sessions.current.metadata['totalrecall'] }).toEqual({ filters: [], entry: { ...entry, status: 'user' } })
+  expect({ filters: filters.map(({ method }) => method), entry: sessions.current.metadata['totalrecall'], recall: tested.state.memory.recall }).toEqual({ filters: [], entry, recall: { memory: 'user', isBranched: true } })
 })
 
 test('a child whose own turn ended without ending it, as when its plugins reload at that moment, ends at its next look', async () => {
-  const { tested } = setup({ status: 'ready', processStartedAt: '2025-12-31T00:00:00.000Z', metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'source' } } })
+  const { tested } = setup({ branchOf: 'source', status: 'ready', processStartedAt: '2025-12-31T00:00:00.000Z', metadata: { totalrecall: { memory: 'user', history: 'branched' } } })
   const lapse = withBranchTimer(tested)
   const call = tested.fakes.cmod.call
   let isCut = true
@@ -737,7 +741,7 @@ test('a child whose own turn ended without ending it, as when its plugins reload
 })
 
 test('a child that is busy when its redirect window closes looks again one window later', async () => {
-  const { tested } = setup({ status: 'running', metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'source' } } })
+  const { tested } = setup({ branchOf: 'source', status: 'running', metadata: { totalrecall: { memory: 'user', history: 'branched' } } })
   const timers: number[] = []
   const after = tested.fakes.clock.after
   tested.fakes.clock.after = ((ms: number, fire: () => unknown) => (ms === 600_000 && timers.push(ms) === 1 ? (void Promise.resolve().then(fire), { cancel: () => undefined }) : after?.(ms, fire as never) ?? { cancel: () => undefined })) as never
@@ -748,20 +752,20 @@ test('a child that is busy when its redirect window closes looks again one windo
 })
 
 test('a child still on its message when a redirect can no longer reach it keeps working', async () => {
-  const { tested } = setup({ status: 'running', setUpAt: '2026-12-11T10:00:00.000Z' })
+  const { tested } = setup({ branchOf: 'source', status: 'running', setUpAt: '2026-12-11T10:00:00.000Z' })
   const lapse = withBranchTimer(tested)
   await tested.start()
-  await sessions.current.update({ metadata: { memory: 'user', history: 'branched', copyOf: 'source' } })
+  await sessions.current.update({ metadata: { memory: 'user', history: 'branched' } })
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
   await lapse()
   expect(tested.shown.ended).toEqual([])
 })
 
 test('a child whose copy ends in the turn its parent had open still ends when no message reaches it', async () => {
-  const { tested } = setup({ status: 'ready', messages: [{ type: Prompt, text: 'what is your hooks status?' }] })
+  const { tested } = setup({ branchOf: 'source', status: 'ready', messages: [{ type: Prompt, text: 'what is your hooks status?' }] })
   const lapse = withBranchTimer(tested)
   await tested.start()
-  await sessions.current.update({ metadata: { memory: 'user', history: 'branched', copyOf: 'source' } })
+  await sessions.current.update({ metadata: { memory: 'user', history: 'branched' } })
   await lapse()
   expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
 })
@@ -776,9 +780,8 @@ test('a session that is no child stays however long nothing reaches it', async (
 })
 
 test('a child whose background work still runs stays until a later turn ends with none', async () => {
-  const { tested } = setup({ status: 'running', hasBackgroundWork: true })
+  const { tested } = setup({ branchOf: 'source', status: 'running', hasBackgroundWork: true })
   await tested.type('/totalrecall branched')
-  await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
   await tested.add({ type: Prompt, text: 'Watch the deploy' })
   await tested.endTurn()
   await tested.settle()
@@ -786,9 +789,8 @@ test('a child whose background work still runs stays until a later turn ends wit
 })
 
 test('a child whose turn ends while a mail is still on its way to it stays for that mail', async () => {
-  const { tested } = setup({ status: 'ready', mail: [{ id: 9, session: SessionId.parse('test-session'), from: SessionId.parse('reviewer'), type: Prompt, text: 'One more thing.', via: [SessionId.parse('source')], sentAt: '2026-01-01T00:00:06.000Z' }] })
+  const { tested } = setup({ branchOf: 'source', status: 'ready', mail: [{ id: 9, session: SessionId.parse('test-session'), from: SessionId.parse('reviewer'), type: Prompt, text: 'One more thing.', via: [SessionId.parse('source')], sentAt: '2026-01-01T00:00:06.000Z' }] })
   await tested.type('/totalrecall branched')
-  await sessions.current.update({ metadata: { ...(sessions.current.metadata['totalrecall'] as object), copyOf: 'source' } })
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
   await tested.endTurn()
   await tested.settle()
@@ -818,4 +820,67 @@ test('another mod in the session reads whether recall is on, its scope, and whet
   await tested.settle()
   expect(await recall!.state()).toBeNull()
   expect(heard).toHaveLength(2)
+})
+
+const acts = (tested: ReturnType<typeof setup>['tested'], action: string): string[] =>
+  tested.calls.flatMap(({ call, args }) => {
+    const request = args[0] as { method: string; input?: { action?: string; session?: string } }
+    return call === 'cmod.call' && request.method === 'cmod:act' && request.input?.action === action ? [String(request.input.session)] : []
+  })
+
+test('a branch knows itself from cmod’s record, as a fork of a session of its own agent, and names that session to the filter', async () => {
+  const { tested, filters } = setup({ branchOf: 'source', status: 'ready', processStartedAt: '2025-12-30T23:55:00.000Z', metadata: { totalrecall: { memory: 'user', history: 'branched' } } })
+  await tested.start()
+  await tested.settle()
+  expect(urlOf(filters).searchParams.get('copyOf')).toBe('source')
+  await tested.add({ type: Prompt, text: 'Ship the release notes' })
+  await tested.endTurn()
+  await tested.settle()
+  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+  expect(await tested.raise.beforeMail(MAIL as never)).toBeUndefined()
+})
+
+test('a fork with an agent of its own is no branch: it routes its mail and outlives its turns', async () => {
+  const { tested, filters } = setup({ status: 'ready', processStartedAt: '2025-12-30T23:55:00.000Z', metadata: { totalrecall: { memory: 'user', history: 'branched' } } })
+  records({ 'test-session': { forkedFrom: SessionId.parse('source'), agent: AGENT }, source: { agent: 'ag_someone_else' } })
+  await tested.start()
+  await tested.settle()
+  expect(urlOf(filters).searchParams.get('copyOf')).toBeNull()
+  expect(await tested.raise.beforeMail(MAIL as never)).toMatchObject({ session: expect.any(String) })
+  await tested.add({ type: Prompt, text: 'Ship the release notes' })
+  await tested.endTurn()
+  await tested.settle()
+  expect(tested.shown.ended).toEqual([])
+})
+
+test('a recall change that fails at start is tried again until it lands, so the session never runs a turn without recall', async () => {
+  const { tested, filters, oneclaude } = setup({ status: 'ready', metadata: { totalrecall: { memory: 'user' } } })
+  const timers: { ms: number; fire: () => unknown }[] = []
+  tested.fakes.clock.after = (ms: number, fire: () => unknown) => (timers.push({ ms, fire }), { cancel: () => undefined })
+  oneclaude.refusal = 'oneclaude did not answer in time, so Claude Code went on without it.'
+  await tested.start()
+  await tested.settle()
+  expect(filters).toEqual([])
+  delete oneclaude.refusal
+  for (const timer of timers.filter(({ ms }) => ms <= 1000)) await timer.fire()
+  await tested.settle()
+  expect(urlOf(filters).searchParams.get('history')).toBe('user/claude')
+  expect(tested.state.memory.recall).toEqual({ memory: 'user', isBranched: false })
+})
+
+test('a branch that no longer opens is replaced, and deleted once the chat logged it, so ended branches never pile up', async () => {
+  const { tested } = await branched({ state: { session: { applied: null, isBranched: false, fromEntry: false, conversations: { jarvis: 'child' } } }, sessions: [{ id: 'child', isRunning: false }], logged: ['child'] })
+  records({ child: { open: async () => Promise.reject(new Error('child did not start')) } })
+  expect(await tested.raise.beforeMail(MAIL as never)).toMatchObject({ session: expect.any(String) })
+  await tested.settle()
+  expect({ started: starts(tested), deleted: acts(tested, 'delete') }).toEqual({ started: 1, deleted: ['child'] })
+})
+
+test('a replaced branch the chat never logged is kept, and the Log names it', async () => {
+  const { tested } = await branched({ state: { session: { applied: null, isBranched: false, fromEntry: false, conversations: { jarvis: 'child' } } }, sessions: [{ id: 'child', isRunning: false }] })
+  records({ child: { open: async () => Promise.reject(new Error('child did not start')) } })
+  await tested.raise.beforeMail(MAIL as never)
+  await tested.settle()
+  expect(acts(tested, 'delete')).toEqual([])
+  expect(tested.shown.debug).toContain('totalrecall: totalrecall keeps branch child, which a newer branch replaces, as the chat never logged it')
 })
