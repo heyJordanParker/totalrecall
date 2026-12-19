@@ -242,6 +242,15 @@ test('a metadata change from outside the session turns recall on without /totalr
   expect(urlOf(filters).searchParams.get('history')).toBe('everything')
 })
 
+test('after a reload whose first recall change fails, the badge shows the recall the session still runs', async () => {
+  const { tested, oneclaude } = setup({ status: 'ready', metadata: { totalrecall: { memory: 'user', history: 'branched', status: 'user' } }, state: { session: { isOn: false, applied: 'user', isBranched: true, conversations: {} } } })
+  oneclaude.refusal = 'oneclaude did not answer in time, so Claude Code went on without it.'
+  await tested.start()
+  await tested.settle()
+  const [recall] = await providers('totalrecall/Recall')
+  expect(await recall!.state()).toEqual({ scope: 'user', isBranched: true })
+})
+
 test('a recall change oneclaude refuses leaves the badge on the recall oneclaude still runs, and says why in the Log', async () => {
   const { tested, filters, oneclaude } = setup()
   await tested.type('/totalrecall')
@@ -516,7 +525,7 @@ test('mail with no reply link from an agent the branched session wrote to in an 
 
 test('a reply to a branch that went to sleep before a reload resumes that branch instead of forking a new one', async () => {
   const { tested } = await branched({
-    state: { session: { isOn: false, applied: null, conversations: { jarvis: 'child' } } },
+    state: { session: { isOn: false, applied: null, isBranched: false, conversations: { jarvis: 'child' } } },
     sessions: [{ id: 'child', isRunning: false, metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'test-session' } } }],
     mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), sender: SessionId.parse('child'), text: 'Shipped.' }],
   })
@@ -698,7 +707,7 @@ test('a child that never gets its message ends once its redirect window has pass
 
 test('a session whose entry reads empty while its recall is on keeps its recall and its entry, as when its plugins reload', async () => {
   const entry = { memory: 'user', history: 'branched', copyOf: 'source', conversation: 'jarvis' }
-  const { tested, filters } = setup({ status: 'ready', metadata: { totalrecall: { ...entry, status: 'user' } }, state: { session: { isOn: false, applied: 'user', conversations: {} } } })
+  const { tested, filters } = setup({ status: 'ready', metadata: { totalrecall: { ...entry, status: 'user' } }, state: { session: { isOn: false, applied: 'user', isBranched: true, conversations: {} } } })
   const call = tested.fakes.cmod.call
   tested.fakes.cmod.call = (async (request: { method: string }) => {
     const answer = await call?.(request as never)

@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.56]
+
+### Fixed
+- The recall badge could stay empty after a session's plugins reloaded, though recall still ran: when the first recall change after the reload failed, as when cmod or oneclaude ran past a deadline, totalrecall left the badge's state empty until a later change succeeded. The badge now shows the recall the session still runs, with whether it is branched.
+
 ## [0.7.55]
 
 ### Fixed
