@@ -2,10 +2,15 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.8.5]
+
+### Changed
+- The summarizer's prompt and totalrecall's own notes name no particular person, agent, machine or project, only the ones in this repository.
+
 ## [0.8.4]
 
 ### Fixed
-- A branch could stay up long after its turn: totalrecall looked again only once a look finished, so one cmod call that never answered stopped every later look, and on 12-19 Jarvis's branch de5dc3c6 sat idle from 15:03 to 15:46. Each look now sets the next before it asks cmod anything.
+- A branch could stay up long after its turn: totalrecall looked again only once a look finished, so one cmod call that never answered stopped every later look, and a branch could sit idle for 43 minutes. Each look now sets the next before it asks cmod anything.
 
 ## [0.8.3]
 
@@ -26,7 +31,7 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 ## [0.8.0]
 
 ### Fixed
-- A session could lose its recall settings, as Jarvis, the project manager and dent did on 12-19: whenever totalrecall wrote its own status, it rewrote the whole entry from the session's copy, and right after a reload that copy can read empty. `/totalrecall` is now the only writer of the entry, and it writes over the copy cmod stores, so a reload never erases what the person set.
+- A session could lose its recall settings: whenever totalrecall wrote its own status, it rewrote the whole entry from the session's copy, and right after a reload that copy can read empty. `/totalrecall` is now the only writer of the entry, and it writes over the copy cmod stores, so a reload never erases what the person set.
 - A session whose recall came from its entry no longer turns recall off when the entry reads empty for a moment. Recall stays until the entry says otherwise.
 - A recall change that failed when a session started, as when cmod or oneclaude ran past a deadline, was never tried again, so a new branch could run its turns without recall and the chat never logged them. A failed change is now tried again after 1, 2, 4, 8, 16, then every 30 seconds until it lands.
 - Ended branches piled up as sessions: a branch that no longer opens is replaced, and deleted once the chat has logged it, and a branch whose mail went elsewhere is deleted at once.
@@ -43,7 +48,7 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 ## [0.7.55]
 
 ### Fixed
-- A session could turn its recall off when its plugins reloaded: for a moment cmod handed totalrecall an empty entry for the session, and totalrecall read that as no recall. On 12-19 Jarvis ran without recall for 24 minutes, and his mail stayed in his main session instead of his branches. A session whose recall is on now keeps it, and keeps its entry, when its entry reads empty, and the Log names the empty read.
+- A session could turn its recall off when its plugins reloaded: for a moment cmod handed totalrecall an empty entry for the session, and totalrecall read that as no recall. A branched session then got its mail in its main session instead of its branches. A session whose recall is on now keeps it, and keeps its entry, when its entry reads empty, and the Log names the empty read.
 
 ## [0.7.54]
 
@@ -84,7 +89,7 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 ## [0.7.47]
 
 ### Fixed
-- Branches piled up after 0.7.44: a branch only released its process after its turn, and on this Mac the release failed, so branches stayed running, 61 of them at once, and slowed every agent. A branch ends after its turn again, unless a mail is still on its way to it, and a branch that never gets its mail ends when cmod's 10-minute redirect window closes, as before 0.7.44.
+- Branches piled up after 0.7.44: a branch only released its process after its turn, and the release could fail, so branches stayed running, 61 of them at once, and slowed every agent. A branch ends after its turn again, unless a mail is still on its way to it, and a branch that never gets its mail ends when cmod's 10-minute redirect window closes, as before 0.7.44.
 
 ## [0.7.46]
 
@@ -177,7 +182,7 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 ## [0.7.30]
 
 ### Fixed
-- A branched session with a long history opens a branch for an agent's message in seconds. The branch copies only the start of the session's current context, since recall gives it everything after. Before, copying the whole context of a session such as jarvis's took about 40 seconds, so cmod gave up: the message landed in the main session or failed, and the branch started anyway and sat idle.
+- A branched session with a long history opens a branch for an agent's message in seconds. The branch copies only the start of the session's current context, since recall gives it everything after. Before, copying the whole context of a long session took about 40 seconds, so cmod gave up: the message landed in the main session or failed, and the branch started anyway and sat idle.
 - Messages an agent sends a branched session in quick succession reach the one branch working on its first message. Before, a message that arrived while that branch was still starting opened a second branch.
 
 ## [0.7.29]
@@ -190,7 +195,7 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 
 ### Changed
 - On the global history each message names the agent that wrote it, as a team's history already does, and each turn tells the session its own agent name. Every session of one agent is one agent with one memory: a session reads its agent's messages from any of its sessions as its own, and another agent's as that agent's.
-- A session's recall entry can name the agent it is, such as `{"memory":"global","agent":"jarvis"}`, for a session that runs another agent file. It then writes under that name and takes that agent's recall settings.
+- A session's recall entry can name the agent it is, such as `{"memory":"global","agent":"reviewer"}`, for a session that runs another agent file. It then writes under that name and takes that agent's recall settings.
 - A message from another session names the sender's agent, never its session title.
 
 ### Fixed

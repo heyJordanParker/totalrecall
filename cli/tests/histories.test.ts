@@ -17,8 +17,8 @@ const pool = new Pool('http://127.0.0.1:9')
 test('the global history stays where the one chat always lived, and every other history gets its own folder', () => {
   expect(folderOf('/data', 'everything')).toBe('/data')
   expect(folderOf('/data', 'user/architect')).toBe('/data/histories/user/architect')
-  expect(folderOf('/data', 'project/dent/~/Developer/dent')).toBe('/data/histories/project/dent/~%2FDeveloper%2Fdent')
-  expect(folderOf('/data', 'local/triage/mac-studio:/Users/me/dent')).toBe('/data/histories/local/triage/mac-studio%3A%2FUsers%2Fme%2Fdent')
+  expect(folderOf('/data', 'project/shop/~/Developer/shop')).toBe('/data/histories/project/shop/~%2FDeveloper%2Fshop')
+  expect(folderOf('/data', 'local/triage/mac-studio:/Users/me/shop')).toBe('/data/histories/local/triage/mac-studio%3A%2FUsers%2Fme%2Fshop')
 })
 
 test('a history that names no scope, no agent, or a place its scope does not take is refused', () => {
@@ -37,7 +37,7 @@ test('each history keeps its own messages, and comes back after a restart', () =
 })
 
 test('a team’s view names the agent that wrote each message', () => {
-  const { chat } = new Histories(root(), pool, NO_CMOD).get('project/dent/~/dent')
+  const { chat } = new Histories(root(), pool, NO_CMOD).get('project/shop/~/shop')
   chat.log('user', 'plan the funnel', [], 'architect')
   chat.log('claude', 'triaged', [], 'triage')
   expect(chat.rendered()).toEqual(['0+1|user: [architect] plan the funnel', '1+1|claude: [triage] triaged'])

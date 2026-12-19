@@ -100,7 +100,7 @@ Use the space up to the limit, and give it by value:
 Avoid omissions. Name a minor item in a word or two rather than drop it: an
 absent item can never be found. Copy names, numbers, ids, paths and errors
 exactly. Tag each item with its kind and, when it has one, its agent ("user:
-[jarvis] ...; echo: ..."), and credit quoted text to its real author. Never
+[reviewer] ...; echo: ..."), and credit quoted text to its real author. Never
 make anything look further along than it was. If told the line is too long,
 shorten it. Non-ASCII characters cost 2-4 bytes.
 

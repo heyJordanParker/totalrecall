@@ -137,7 +137,7 @@ test('a turn reads none of auto memory: no MEMORY.md among the instructions, no 
   const memory = [
     '\n# Memory',
     '',
-    'You have a persistent file-based memory at `/Users/jordan/.claude/projects/-work/memory/`. This directory already exists, so write to it directly with the Write tool.',
+    'You have a persistent file-based memory at `/Users/me/.claude/projects/-work/memory/`. This directory already exists, so write to it directly with the Write tool.',
     '',
     '```markdown',
     '---',
@@ -149,9 +149,9 @@ test('a turn reads none of auto memory: no MEMORY.md among the instructions, no 
     '',
   ].join('\n')
   const system = [SYSTEM_BLOCKS[0]!, SYSTEM_BLOCKS[1]!, { type: 'text', text: guidance + memory + environment, cache_control: MARK }]
-  const claudeMd = 'Contents of /Users/jordan/.claude/CLAUDE.md (user\'s private global instructions for all projects):\n\n# WHY\n\nThe business.\n\n# Memory\n\nThe person\'s own section about memory.'
-  const memoryMd = 'Contents of /Users/jordan/.claude/projects/-work/memory/MEMORY.md (user\'s auto-memory, persists across conversations):\n\n- [User database](user-database.md): MySQL 8, singular table names'
-  const rules = 'Contents of /Users/jordan/.claude/rules/code.md (user\'s private global instructions for all projects):\n\n### Write no comments'
+  const claudeMd = 'Contents of /Users/me/.claude/CLAUDE.md (user\'s private global instructions for all projects):\n\n# WHY\n\nThe business.\n\n# Memory\n\nThe person\'s own section about memory.'
+  const memoryMd = 'Contents of /Users/me/.claude/projects/-work/memory/MEMORY.md (user\'s auto-memory, persists across conversations):\n\n- [User database](user-database.md): MySQL 8, singular table names'
+  const rules = 'Contents of /Users/me/.claude/rules/code.md (user\'s private global instructions for all projects):\n\n### Write no comments'
   const reminder = (files: string[]) => ({ type: 'text', text: `<system-reminder>\nCodebase and user instructions are shown below.\n\n${files.join('\n\n')}\n</system-reminder>` })
   const opening = { role: 'user', content: [reminder([claudeMd, memoryMd, rules]), { type: 'text', text: 'say hi' }] }
   const answer = await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: { ...body([opening]), system } })
@@ -324,7 +324,7 @@ test('a message another session mails starts a turn and logs as that session’s
 test('a message another session mails while Claude works logs after the tool result it came with', async () => {
   const { filter, chat } = setup()
   const call = { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }] }
-  const result = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a.txt' }, mail('a359c8d2-0d9d-435e-8915-3e38c1a0af98', 'jarvis', 'Also bump the version.')] }
+  const result = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a.txt' }, mail('a359c8d2-0d9d-435e-8915-3e38c1a0af98', 'reviewer', 'Also bump the version.')] }
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING, call, result]) })
   expect([2, 3].map((id) => chat.message(id))).toMatchObject([
     { kind: 'echo', text: 'a.txt' },
@@ -334,21 +334,21 @@ test('a message another session mails while Claude works logs after the tool res
 
 test('a mail names the agent its sender is: the sender’s recall entry, else the agent cmod names, else claude', async () => {
   const { filter, chat, cmod } = setup()
-  cmod.metadata.set('d784a290-3900-4af1-9c53-adf42b208f67', { totalrecall: { memory: 'global', agent: 'jarvis' } })
+  cmod.metadata.set('5b1e7c40-2f8a-4d6e-9a31-0c7f2e9b8d15', { totalrecall: { memory: 'global', agent: 'reviewer' } })
   const answered = { role: 'assistant', content: [{ type: 'text', text: 'hi' }] }
   const mailed = {
     role: 'user',
     content: [
       mail('4efba668-e9aa-499f-a39c-83b3ca477b86', 'tr-agentprobe', 'Found it.', 'researcher'),
       mail('c302147e-7487-459b-93f0-e87b9ee3a33b', 'Release notes', 'Shipped.'),
-      mail('d784a290-3900-4af1-9c53-adf42b208f67', 'jarvis', 'Build it.', 'cto'),
+      mail('5b1e7c40-2f8a-4d6e-9a31-0c7f2e9b8d15', 'reviewer', 'Build it.', 'cto'),
     ],
   }
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING, answered, mailed]) })
   expect([2, 3, 4].map((id) => chat.message(id))).toMatchObject([
     { kind: 'work', text: '[researcher] Found it.' },
     { kind: 'work', text: '[claude] Shipped.' },
-    { kind: 'work', text: '[jarvis] Build it.' },
+    { kind: 'work', text: '[reviewer] Build it.' },
   ])
 })
 
@@ -359,15 +359,15 @@ const peer = (pid: number, name: string, text: string) => ({
   text: `Another Claude session sent a message:\n<cross-session-message from="uds:/tmp/cc-socks/${pid}.sock" from-name="${name}" from-mode="bypass" from-plugin="cmod">\n${text}\n</cross-session-message>\n\n${PEER_NOTE}`,
 })
 
-const JARVIS_PROCESS = { id: 'd784a290-3900-4af1-9c53-adf42b208f67', agentType: 'cto', metadata: { totalrecall: { memory: 'global', agent: 'jarvis' } }, process: { pid: 91124, startedAt: '2026-12-14T02:49:46.103Z' } }
+const REVIEWER_PROCESS = { id: '5b1e7c40-2f8a-4d6e-9a31-0c7f2e9b8d15', agentType: 'cto', metadata: { totalrecall: { memory: 'global', agent: 'reviewer' } }, process: { pid: 91124, startedAt: '2026-12-14T02:49:46.103Z' } }
 
 test('another session’s message logs as that agent’s work, named by the running session its socket belongs to, never as the person’s words', async () => {
   const { filter, chat, cmod } = setup()
-  cmod.running.push(JARVIS_PROCESS)
+  cmod.running.push(REVIEWER_PROCESS)
   const answered = { role: 'assistant', content: [{ type: 'text', text: 'hi' }] }
-  const sent = { role: 'user', content: [peer(91124, 'jarvis review', 'Revision 11 is accepted.')] }
+  const sent = { role: 'user', content: [peer(91124, 'reviewer review', 'Revision 11 is accepted.')] }
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING, answered, sent]) })
-  expect(chat.message(2)).toMatchObject({ kind: 'work', text: '[jarvis] Revision 11 is accepted.' })
+  expect(chat.message(2)).toMatchObject({ kind: 'work', text: '[reviewer] Revision 11 is accepted.' })
   expect(chat.total).toBe(3)
   expect(cmod.asked).toEqual([['sessions', 'list', '--device', 'mac', '--running', '--every-project']])
 })
@@ -377,10 +377,10 @@ test('another session’s message from a socket no running session holds, or one
   setSystemTime(new Date('2026-12-15T18:00:00.000Z'))
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) })
   reply(filter, 'r1', 'hi')
-  cmod.running.push({ ...JARVIS_PROCESS, process: { pid: 91124, startedAt: '2026-12-15T18:00:30.000Z' } })
+  cmod.running.push({ ...REVIEWER_PROCESS, process: { pid: 91124, startedAt: '2026-12-15T18:00:30.000Z' } })
   setSystemTime(new Date('2026-12-15T18:01:00.000Z'))
   const answered = { role: 'assistant', content: [{ type: 'text', text: 'hi' }] }
-  const sent = { role: 'user', content: [peer(91124, 'jarvis', 'From a reused pid.'), peer(70000, 'gone', 'From an ended session.')] }
+  const sent = { role: 'user', content: [peer(91124, 'reviewer', 'From a reused pid.'), peer(70000, 'gone', 'From an ended session.')] }
   await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body([OPENING, answered, sent]) })
   expect(chat.message(2)).toMatchObject({ kind: 'work', text: '[a session] From a reused pid.\n\n[a session] From an ended session.' })
   expect(chat.total).toBe(3)

@@ -9,7 +9,7 @@ const VIEW = '<chat>\n0+1|user: hello\n</chat>'
 
 type Agent = { name: string; metadata: Record<string, unknown> }
 
-const DEVBOX = { id: 'devbox-id', name: 'devbox' }
+const POOL_HOST = { id: 'pool-host-id', name: 'pool-host' }
 
 const get = sessions.get
 afterEach(() => {
@@ -136,10 +136,10 @@ test('/totalrecall puts the session through the filter on the global history, an
 })
 
 test('a session whose chat another computer serves reaches that computer’s program through cmod, and still registers the filter on loopback', async () => {
-  const { tested, filters, asked } = setup({ onDevice: DEVBOX })
+  const { tested, filters, asked } = setup({ onDevice: POOL_HOST })
   await tested.type('/totalrecall')
   expect(await tested.callTool('zoom', { id: 0, n: 1 })).toEqual({ result: [{ type: 'text', text: '0+1|user: hello' }] })
-  expect(asked.map(({ device }) => device)).toEqual(['devbox'])
+  expect(asked.map(({ device }) => device)).toEqual(['pool-host'])
   expect(urlOf(filters).origin).toBe('http://127.0.0.1:8320')
 })
 
@@ -162,35 +162,35 @@ test('a session that runs an agent whose file sets a memory starts on that agent
 
 test('a project memory is one per agent and project, the same on every computer that keeps the project under its home', async () => {
   const { tested, filters } = setup({ agents: [{ name: 'architect', metadata: { memory: 'project' } }] })
-  await tested.moveTo('/Users/me/Developer/dent')
+  await tested.moveTo('/Users/me/Developer/shop')
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await tested.settle()
-  expect(urlOf(filters).searchParams.get('history')).toBe('project/architect/~/Developer/dent')
+  expect(urlOf(filters).searchParams.get('history')).toBe('project/architect/~/Developer/shop')
 })
 
 test('a local memory is one per agent and folder on this computer', async () => {
   const { tested, filters } = setup({ agents: [{ name: 'triage', metadata: { memory: 'local' } }] })
-  await tested.moveTo('/Users/me/Developer/dent')
+  await tested.moveTo('/Users/me/Developer/shop')
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'triage' })
   await tested.settle()
-  expect(urlOf(filters).searchParams.get('history')).toBe('local/triage/mac-studio:/Users/me/Developer/dent')
+  expect(urlOf(filters).searchParams.get('history')).toBe('local/triage/mac-studio:/Users/me/Developer/shop')
 })
 
 test('agents of one team share its history, and each message names the agent that wrote it', async () => {
-  const { tested, filters } = setup({ agents: [{ name: 'orchestrator', metadata: { memory: 'project', team: 'dent' } }] })
-  await tested.moveTo('/home/me/dent')
+  const { tested, filters } = setup({ agents: [{ name: 'orchestrator', metadata: { memory: 'project', team: 'shop' } }] })
+  await tested.moveTo('/home/me/shop')
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'orchestrator' })
   await tested.settle()
-  expect(urlOf(filters).searchParams.get('history')).toBe('project/dent/~/dent')
+  expect(urlOf(filters).searchParams.get('history')).toBe('project/shop/~/shop')
   expect(urlOf(filters).searchParams.get('agent')).toBe('orchestrator')
 })
 
 test('a global session names its agent to the filter, as a team does', async () => {
-  const { tested, filters } = setup({ agents: [{ name: 'jarvis', metadata: { memory: 'global' } }] })
-  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'jarvis' })
+  const { tested, filters } = setup({ agents: [{ name: 'reviewer', metadata: { memory: 'global' } }] })
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'reviewer' })
   await tested.settle()
   expect(urlOf(filters).searchParams.get('history')).toBe('everything')
-  expect(urlOf(filters).searchParams.get('agent')).toBe('jarvis')
+  expect(urlOf(filters).searchParams.get('agent')).toBe('reviewer')
 })
 
 test('a global session with no agent names itself claude to the filter', async () => {
@@ -199,23 +199,23 @@ test('a global session with no agent names itself claude to the filter', async (
   expect(urlOf(filters).searchParams.get('agent')).toBe('claude')
 })
 
-test('a cto session whose recall entry names jarvis runs as jarvis, on jarvis’s memory', async () => {
-  const { tested, filters } = setup({ agents: [{ name: 'cto', metadata: {} }, { name: 'jarvis', metadata: { memory: 'global' } }] })
+test('a cto session whose recall entry names reviewer runs as reviewer, on reviewer’s memory', async () => {
+  const { tested, filters } = setup({ agents: [{ name: 'cto', metadata: {} }, { name: 'reviewer', metadata: { memory: 'global' } }] })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'cto' })
   await tested.settle()
-  await sessions.current.update({ metadata: { agent: 'jarvis' } })
+  await sessions.current.update({ metadata: { agent: 'reviewer' } })
   await tested.settle()
   expect(urlOf(filters).searchParams.get('history')).toBe('everything')
-  expect(urlOf(filters).searchParams.get('agent')).toBe('jarvis')
+  expect(urlOf(filters).searchParams.get('agent')).toBe('reviewer')
 })
 
 test('a session’s recall entry names the agent its own history belongs to', async () => {
   const { tested, filters } = setup({ agents: [{ name: 'cto', metadata: {} }] })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'cto' })
   await tested.settle()
-  await sessions.current.update({ metadata: { memory: 'user', agent: 'jarvis' } })
+  await sessions.current.update({ metadata: { memory: 'user', agent: 'reviewer' } })
   await tested.settle()
-  expect(urlOf(filters).searchParams.get('history')).toBe('user/jarvis')
+  expect(urlOf(filters).searchParams.get('history')).toBe('user/reviewer')
   expect(urlOf(filters).searchParams.get('agent')).toBeNull()
 })
 
@@ -312,7 +312,7 @@ test('the session’s recall entry holds only the person’s settings, which rec
 })
 
 test('/totalrecall keeps the settings cmod stores when the session’s own copy reads empty, as right after a reload', async () => {
-  const { tested } = setup({ status: 'ready', metadata: { totalrecall: { memory: 'user', team: 'reviewers', agent: 'jarvis' } } })
+  const { tested } = setup({ status: 'ready', metadata: { totalrecall: { memory: 'user', team: 'reviewers', agent: 'reviewer' } } })
   await tested.start()
   await tested.settle()
   const stored = sessions.current.metadata
@@ -325,7 +325,7 @@ test('/totalrecall keeps the settings cmod stores when the session’s own copy 
     if (own === undefined) delete (sessions.current as { metadata?: unknown }).metadata
     else Object.defineProperty(sessions.current, 'metadata', own)
   }
-  expect(sessions.current.metadata['totalrecall']).toEqual({ memory: 'user', team: 'reviewers', agent: 'jarvis', history: 'branched' })
+  expect(sessions.current.metadata['totalrecall']).toEqual({ memory: 'user', team: 'reviewers', agent: 'reviewer', history: 'branched' })
 })
 
 test('a session that never turned it on stays out of the filter', async () => {
@@ -385,7 +385,7 @@ test('the /compact turn that ends a full context does not compact the next one a
   expect(ran).toEqual(['compact', 'compact'])
 })
 
-const MAIL = { id: 7, session: 'test-session', from: 'jarvis', fromTitle: 'jarvis', type: 'prompt', text: 'Ship the release notes\nThen tell me.', via: [], asUser: false, sentAt: '2026-12-11T10:00:00.000Z' }
+const MAIL = { id: 7, session: 'test-session', from: 'reviewer', fromTitle: 'reviewer', type: 'prompt', text: 'Ship the release notes\nThen tell me.', via: [], asUser: false, sentAt: '2026-12-11T10:00:00.000Z' }
 
 const boardOf = (owners: Record<string, string>) => [{
   name: 'cmod/Board',
@@ -437,7 +437,7 @@ test('mail right after an agent file change routes on the agent’s recall it ha
   } finally {
     agents.list = list
   }
-  expect(await set.tested.raise.beforeMail({ ...MAIL, id: 8, from: 'dent', fromTitle: 'dent' } as never)).toBeUndefined()
+  expect(await set.tested.raise.beforeMail({ ...MAIL, id: 8, from: 'shop', fromTitle: 'shop' } as never)).toBeUndefined()
 })
 
 test('a mail another session already routed here runs here, even in a branch whose own entry has not loaded yet', async () => {
@@ -498,34 +498,34 @@ test('a reply to the mail a running branch sent as its branched session reaches 
   records({ 'test-session': { agent: AGENT }, child: { forkedFrom: SessionId.parse('test-session'), agent: AGENT } })
   const { tested } = await branched({
     sessions: [{ id: 'child', isRunning: true, metadata: { totalrecall: { memory: 'user', history: 'branched' } } }],
-    mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), sender: SessionId.parse('child'), text: 'Which notes?' }],
+    mail: [{ id: 3, session: SessionId.parse('reviewer'), from: SessionId.parse('test-session'), sender: SessionId.parse('child'), text: 'Which notes?' }],
   })
   expect(await tested.raise.beforeMail({ ...MAIL, from: 'reviewer', fromTitle: 'reviewer', replyTo: 3, text: 'The 0.7 notes.' } as never)).toEqual({ session: SessionId.parse('child') })
 })
 
 test('a reply to a mail the branched session sent itself runs in that session', async () => {
-  const { tested } = await branched({ mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), text: 'Which notes?' }] })
+  const { tested } = await branched({ mail: [{ id: 3, session: SessionId.parse('reviewer'), from: SessionId.parse('test-session'), text: 'Which notes?' }] })
   expect(await tested.raise.beforeMail({ ...MAIL, replyTo: 3, text: 'The 0.7 notes.' } as never)).toBeUndefined()
 })
 
 test('a reply to a mail the branched session sent itself joins its running turn as a note', async () => {
-  const { tested } = await branched({ mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), text: 'Which notes?' }] })
-  await tested.add({ type: Prompt, text: 'Ask jarvis which notes ship' })
+  const { tested } = await branched({ mail: [{ id: 3, session: SessionId.parse('reviewer'), from: SessionId.parse('test-session'), text: 'Which notes?' }] })
+  await tested.add({ type: Prompt, text: 'Ask reviewer which notes ship' })
   expect(await tested.raise.beforeMail({ ...MAIL, replyTo: 3, text: 'The 0.7 notes.' } as never)).toEqual({ type: Note })
 })
 
 test('mail with no reply link from an agent the branched session wrote to in its running turn joins that turn as a note, so a long turn never leaves it waiting', async () => {
   const { tested } = await branched()
-  await tested.add({ type: Prompt, text: 'Ask jarvis which notes ship' })
+  await tested.add({ type: Prompt, text: 'Ask reviewer which notes ship' })
   setSystemTime(new Date('2026-01-01T00:00:10.000Z'))
-  await tested.raise.beforeSend({ session: SessionId.parse('jarvis'), to: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), text: 'Which notes?' } as never)
+  await tested.raise.beforeSend({ session: SessionId.parse('reviewer'), to: SessionId.parse('reviewer'), from: SessionId.parse('test-session'), text: 'Which notes?' } as never)
   expect(await tested.raise.beforeMail({ ...MAIL, text: 'The 0.7 notes.' } as never)).toEqual({ type: Note })
 })
 
 test('mail with no reply link from an agent the branched session wrote to in an earlier turn goes to a branch', async () => {
   const { tested } = await branched()
-  await tested.add({ type: Prompt, text: 'Ask jarvis which notes ship' })
-  await tested.raise.beforeSend({ session: SessionId.parse('jarvis'), to: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), text: 'Which notes?' } as never)
+  await tested.add({ type: Prompt, text: 'Ask reviewer which notes ship' })
+  await tested.raise.beforeSend({ session: SessionId.parse('reviewer'), to: SessionId.parse('reviewer'), from: SessionId.parse('test-session'), text: 'Which notes?' } as never)
   await tested.endTurn()
   await tested.add({ type: Prompt, text: 'Now the changelog' })
   expect(await tested.raise.beforeMail({ ...MAIL, text: 'The 0.7 notes.' } as never)).toMatchObject({ session: expect.any(String) })
@@ -533,16 +533,16 @@ test('mail with no reply link from an agent the branched session wrote to in an 
 
 test('a reply to a branch that went to sleep before a reload resumes that branch instead of forking a new one', async () => {
   const { tested } = await branched({
-    state: { session: { applied: null, isBranched: false, fromEntry: false, conversations: { jarvis: 'child' } } },
+    state: { session: { applied: null, isBranched: false, fromEntry: false, conversations: { reviewer: 'child' } } },
     sessions: [{ id: 'child', isRunning: false, metadata: { totalrecall: { memory: 'user', history: 'branched' } } }],
-    mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), sender: SessionId.parse('child'), text: 'Shipped.' }],
+    mail: [{ id: 3, session: SessionId.parse('reviewer'), from: SessionId.parse('test-session'), sender: SessionId.parse('child'), text: 'Shipped.' }],
   })
   expect(await tested.raise.beforeMail({ ...MAIL, replyTo: 3, text: 'Now the changelog.' } as never)).toEqual({ session: SessionId.parse('child') })
   expect(starts(tested)).toBe(0)
 })
 
 test('a prompt reaches its conversation’s branch with no call to cmod, which wakes the branch as it delivers, so a slow cmod never forks a second branch', async () => {
-  const { tested } = await branched({ sessions: [{ id: 'jarvis', isRunning: true }] })
+  const { tested } = await branched({ sessions: [{ id: 'reviewer', isRunning: true }] })
   const first = (await tested.raise.beforeMail(MAIL as never)) as { session: SessionId }
   const calls = tested.calls.length
   expect(await tested.raise.beforeMail({ ...MAIL, id: 8, text: 'Also bump the version.' } as never)).toEqual(first)
@@ -558,11 +558,11 @@ test('the next mail from an agent whose branch ended reaches that same branch, w
 })
 
 test('mail from another agent gets a branch of its own', async () => {
-  const { tested } = await branched({ sessions: [{ id: 'php', agent: 'ag_php', isRunning: true }, { id: 'dent', agent: 'ag_dent', isRunning: true }] })
+  const { tested } = await branched({ sessions: [{ id: 'php', agent: 'ag_php', isRunning: true }, { id: 'shop', agent: 'ag_shop', isRunning: true }] })
   const php = (await tested.raise.beforeMail({ ...MAIL, from: 'php', fromTitle: 'php' } as never)) as { session: SessionId }
-  const dent = (await tested.raise.beforeMail({ ...MAIL, id: 8, from: 'dent', fromTitle: 'dent' } as never)) as { session: SessionId }
-  expect(dent.session).not.toBe(php.session)
-  expect(tested.state.session.conversations).toEqual({ ag_php: String(php.session), ag_dent: String(dent.session) })
+  const shop = (await tested.raise.beforeMail({ ...MAIL, id: 8, from: 'shop', fromTitle: 'shop' } as never)) as { session: SessionId }
+  expect(shop.session).not.toBe(php.session)
+  expect(tested.state.session.conversations).toEqual({ ag_php: String(php.session), ag_shop: String(shop.session) })
 })
 
 test('mail from a worker an agent started reaches the branch working for that agent', async () => {
@@ -629,7 +629,7 @@ test('a linear session takes its mail itself', async () => {
 test('a branch leaves its mail as written, as cmod sends it from its agent', async () => {
   const { tested } = setup({ branchOf: 'source' })
   await tested.type('/totalrecall branched')
-  expect(await tested.raise.beforeSend({ session: SessionId.parse('jarvis'), text: 'Shipped.' })).toBeUndefined()
+  expect(await tested.raise.beforeSend({ session: SessionId.parse('reviewer'), text: 'Shipped.' })).toBeUndefined()
 })
 
 test('a child ends from its first turn, before its filter is in place', async () => {
@@ -883,7 +883,7 @@ test('a recall change that fails at start is tried again until it lands, so the 
 })
 
 test('a reply asks cmod once for the mail it answers, so routing it waits on one lookup', async () => {
-  const { tested } = await branched({ sessions: [{ id: 'jarvis', isRunning: true }], mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), text: 'Which notes?' }] })
+  const { tested } = await branched({ sessions: [{ id: 'reviewer', isRunning: true }], mail: [{ id: 3, session: SessionId.parse('reviewer'), from: SessionId.parse('test-session'), text: 'Which notes?' }] })
   const calls = tested.calls.length
   await tested.raise.beforeMail({ ...MAIL, replyTo: 3, text: 'The 0.7 notes.' } as never)
   const methods = tested.calls.slice(calls).flatMap(({ call, args }) => (call === 'cmod.call' ? [(args[0] as { method: string; input?: { id?: number } }).method + (JSON.stringify((args[0] as { input?: unknown }).input ?? '').includes('"id":3') ? ':3' : '')] : []))
