@@ -8463,7 +8463,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JsvnED/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SEJCKe/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8481,10 +8481,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JsvnED/release/src/state.ts
-var initialState = { session: { isOn: false, applied: null, conversations: {} }, memory: { recall: null } };
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SEJCKe/release/src/state.ts
+var initialState = { session: { isOn: false, applied: null, isBranched: false, conversations: {} }, memory: { recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JsvnED/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SEJCKe/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8504,7 +8504,7 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JsvnED/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SEJCKe/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8664,6 +8664,10 @@ var totalrecall = defineMod({
       };
       const applied = await change().catch((error) => {
         mod.log(`recall stays ${previous ?? "off"}, as the change to ${next} failed: ${error instanceof Error ? error.message : String(error)} ${record}`, { level: "warning" });
+        if (mod.state.memory.recall === null && previous !== null && previous !== "off") {
+          mod.state.memory.recall = { memory: previous, isBranched: mod.state.session.isBranched };
+          recalled.tell("Change", {});
+        }
         throw error;
       });
       history = applied.history;
@@ -8675,6 +8679,7 @@ var totalrecall = defineMod({
       if (hasChanged)
         recalled.tell("Change", {});
       mod.state.session.applied = applied.memory ?? "off";
+      mod.state.session.isBranched = applied.isBranched;
       if ((own().status ?? "off") !== mod.state.session.applied)
         await remember({ status: mod.state.session.applied });
       if (previous !== null && previous !== next && trigger !== "/totalrecall")
@@ -8935,7 +8940,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JsvnED/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-SEJCKe/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

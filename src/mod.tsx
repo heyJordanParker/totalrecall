@@ -174,6 +174,10 @@ export const totalrecall = defineMod({
       }
       const applied = await change().catch((error: unknown) => {
         mod.log(`recall stays ${previous ?? 'off'}, as the change to ${next} failed: ${error instanceof Error ? error.message : String(error)} ${record}`, { level: 'warning' })
+        if (mod.state.memory.recall === null && previous !== null && previous !== 'off') {
+          mod.state.memory.recall = { memory: previous, isBranched: mod.state.session.isBranched }
+          recalled.tell('Change', {})
+        }
         throw error
       })
       history = applied.history
@@ -184,6 +188,7 @@ export const totalrecall = defineMod({
       mod.state.memory.recall = recall
       if (hasChanged) recalled.tell('Change', {})
       mod.state.session.applied = applied.memory ?? 'off'
+      mod.state.session.isBranched = applied.isBranched
       if ((own().status ?? 'off') !== mod.state.session.applied) await remember({ status: mod.state.session.applied })
       if (previous !== null && previous !== next && trigger !== '/totalrecall') mod.log(`recall went from ${previous} to ${next}. ${record}`, { level: 'warning' })
     }
