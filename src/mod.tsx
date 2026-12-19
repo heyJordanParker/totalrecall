@@ -1,4 +1,4 @@
-import { agents, board, commands, defineMod, device, http, longestMs, mods, Note, Prompt, provide, Reply, SessionId, sessions, ToolCall, ToolResult, type Mail, type Message, type Turn } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, board, commands, defineMod, device, http, longestMs, mods, Note, Prompt, provide, Reply, SessionId, sessions, ToolCall, ToolResult, type AgentInfo, type Mail, type Message, type Session, type Turn } from '../node_modules/@cmodjs/core/mod.js'
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
@@ -69,10 +69,11 @@ export const totalrecall = defineMod({
     const speaker = (): string => own().agent ?? sessions.current.agentType ?? 'claude'
 
     const read = new Map<string, Promise<Recall>>()
+    const recallOf = (listed: readonly AgentInfo[], type: string): Recall => recallIn(listed.find((agent) => agent.name === type)?.metadata)
     const agentRecall = (): Promise<Recall> => {
       const type = own().agent ?? sessions.current.agentType
       if (type === undefined) return Promise.resolve({})
-      const known = read.get(type) ?? agents.list().then((listed) => recallIn(listed.find((agent) => agent.name === type)?.metadata))
+      const known = read.get(type) ?? agents.list().then((listed) => recallOf(listed, type))
       read.set(type, known)
       return known.catch((error: unknown) => {
         read.delete(type)
@@ -196,12 +197,26 @@ export const totalrecall = defineMod({
         : { summary: view }
     }, { timeoutMs: SETTLE_SECONDS * 1000, onFailure: 'refuse' })
 
+    const lineages = new Map<string, Promise<Session>>()
+    const lineageOf = (session: string): Promise<Session | undefined> => {
+      const found = lineages.get(session) ?? sessions.get(SessionId.parse(session))
+      lineages.set(session, found)
+      return found.catch(() => {
+        if (lineages.get(session) === found) lineages.delete(session)
+        return undefined
+      })
+    }
+
     const branches = new Set<string>()
     const isMine = async (session: SessionId | null | undefined): Promise<boolean> => {
       if (typeof session !== 'string' || session === sessions.current.id) return false
-      const found = await sessions.get(session).catch(() => undefined)
-      if (branches.has(session)) return found === undefined || found.isRunning || found.process?.status === 'starting'
-      return found !== undefined && found.isRunning && (found.parent === sessions.current.id || recallIn(found.metadata[NAME]).copyOf === String(sessions.current.id))
+      if (branches.has(session)) {
+        const found = await sessions.get(session).catch(() => undefined)
+        return found === undefined || found.isRunning || found.process?.status === 'starting'
+      }
+      const lineage = await lineageOf(session)
+      if (lineage === undefined || (lineage.parent !== sessions.current.id && recallIn(lineage.metadata[NAME]).copyOf !== String(sessions.current.id))) return false
+      return (await sessions.get(session).catch(() => undefined))?.isRunning === true
     }
 
     const childFor = async (mail: Mail): Promise<SessionId | undefined> => {
@@ -258,11 +273,11 @@ export const totalrecall = defineMod({
     }
 
     const agentOf = async (session: string): Promise<string> => {
-      let found = await sessions.get(SessionId.parse(session)).catch(() => undefined)
+      let found = await lineageOf(session)
       const seen = new Set<string>()
       while (found?.parent !== undefined && !seen.has(found.parent)) {
         seen.add(found.id)
-        const above = await sessions.get(found.parent).catch(() => undefined)
+        const above = await lineageOf(found.parent)
         if (above === undefined) break
         found = above
       }
@@ -384,9 +399,14 @@ export const totalrecall = defineMod({
     void (async () => {
       for await (const event of sessions.current.subscribe()) if (event.kind === 'change' && event.part === 'metadata') resync('metadata change')
     })().catch((error: unknown) => mod.log(`stopped hearing metadata changes: ${String(error)}`))
+    let agentChanges = 0
     agents.onChange(() => {
-      read.clear()
-      resync('agent file change')
+      const change = ++agentChanges
+      void agents.list().then((listed) => {
+        if (change !== agentChanges) return
+        for (const type of read.keys()) read.set(type, Promise.resolve(recallOf(listed, type)))
+        resync('agent file change')
+      }, (error: unknown) => mod.log(`recall keeps each agent's settings from before an agent file changed, as reading the agent files failed: ${String(error)}`, { level: 'warning' }))
     })
 
     resync('setup')

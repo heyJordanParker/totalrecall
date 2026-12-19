@@ -1,5 +1,5 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test'
-import { BelowPrompt, DeviceId, Note, Prompt, Reply, SessionId, providers, sessions, ToolCall, ToolResult } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, BelowPrompt, DeviceId, fs, Note, Prompt, Reply, SessionId, providers, sessions, ToolCall, ToolResult } from '../node_modules/@cmodjs/core/mod.js'
 import { testMod, type FakeProvider, type TestedMod } from '../node_modules/@cmodjs/core/testing.js'
 import type { TotalrecallState } from '../src/state.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
@@ -395,6 +395,35 @@ const branched = async (given: { sessions?: object[]; mail?: object[]; messages?
   return set
 }
 
+test('mail right after an agent file change routes on the agent’s recall it had, and the next mail on the changed one, so no mail waits for the agent files to be read', async () => {
+  const ticks: (() => unknown)[] = []
+  const set = setup({ status: 'ready', agents: [{ name: 'architect', metadata: { memory: 'user', history: 'branched' } }] })
+  set.tested.fakes.clock.every = ((_ms: number, tick: () => unknown) => {
+    ticks.push(tick)
+    return { cancel: () => undefined }
+  }) as never
+  await claudeCodeOf(set.tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
+  await set.tested.settle()
+  const list = agents.list
+  let read = (): void => undefined
+  const reading = new Promise<void>((done) => (read = done))
+  agents.list = async () => {
+    await reading
+    return list()
+  }
+  try {
+    await fs.write('/test/home/.claude/agents/architect.md', '---\nname: architect\ndescription: architect\nmetadata:\n  totalrecall: {"memory":"user","history":"linear"}\n---\nYou are the architect.\n')
+    for (const tick of ticks) await tick()
+    await set.tested.settle()
+    expect(await set.tested.raise.beforeMail(MAIL as never)).toMatchObject({ session: expect.any(String) })
+    read()
+    await set.tested.settle()
+  } finally {
+    agents.list = list
+  }
+  expect(await set.tested.raise.beforeMail({ ...MAIL, id: 8, from: 'dent', fromTitle: 'dent' } as never)).toBeUndefined()
+})
+
 test('a mail another session already routed here runs here, even in a branch whose own entry has not loaded yet', async () => {
   const { tested } = await branched()
   expect(await tested.raise.beforeMail({ ...MAIL, via: ['source'] } as never)).toBeUndefined()
@@ -525,6 +554,16 @@ test('mail from a worker an agent started reaches the branch working for that ag
   const { tested } = await branched({ sessions: [{ id: 'php', agent: 'ag_php', isRunning: true }, { id: 'php-worker', agent: 'ag_worker', parent: 'php', isRunning: true }] })
   const php = await tested.raise.beforeMail({ ...MAIL, from: 'php', fromTitle: 'php' } as never)
   expect(await tested.raise.beforeMail({ ...MAIL, id: 8, from: 'php-worker', fromTitle: 'php worker' } as never)).toEqual(php)
+})
+
+const lookups = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>, session: string): number =>
+  tested.calls.filter(({ call, args }) => call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:session' && (args[0] as { input?: { session?: string } }).input?.session === session).length
+
+test('a branched session asks cmod about each sender once, so its later mail routes without waiting on cmod', async () => {
+  const { tested } = await branched({ sessions: [{ id: 'php', agent: 'ag_php', isRunning: true }, { id: 'php-worker', agent: 'ag_worker', parent: 'php', isRunning: true }] })
+  const first = await tested.raise.beforeMail({ ...MAIL, from: 'php-worker', fromTitle: 'php worker' } as never)
+  expect(await tested.raise.beforeMail({ ...MAIL, id: 8, from: 'php-worker', fromTitle: 'php worker' } as never)).toEqual(first)
+  expect([lookups(tested, 'php-worker'), lookups(tested, 'php')]).toEqual([1, 1])
 })
 
 test('a Board post by another agent in a thread an agent owns reaches the branch working for the owner', async () => {

@@ -8463,7 +8463,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ORuo4p/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-u10AQ3/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8481,10 +8481,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ORuo4p/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-u10AQ3/release/src/state.ts
 var initialState = { session: { isOn: false, applied: null, conversations: {} }, memory: { recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ORuo4p/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-u10AQ3/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8504,7 +8504,7 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ORuo4p/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-u10AQ3/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8560,11 +8560,12 @@ var totalrecall = defineMod({
     const own = () => recallIn(sessions.current.metadata[NAME]);
     const speaker = () => own().agent ?? sessions.current.agentType ?? "claude";
     const read = new Map;
+    const recallOf = (listed, type) => recallIn(listed.find((agent) => agent.name === type)?.metadata);
     const agentRecall = () => {
       const type = own().agent ?? sessions.current.agentType;
       if (type === undefined)
         return Promise.resolve({});
-      const known = read.get(type) ?? agents.list().then((listed) => recallIn(listed.find((agent) => agent.name === type)?.metadata));
+      const known = read.get(type) ?? agents.list().then((listed) => recallOf(listed, type));
       read.set(type, known);
       return known.catch((error) => {
         read.delete(type);
@@ -8688,16 +8689,32 @@ var totalrecall = defineMod({
       });
       return view === undefined ? { refuse: "Total recall can't reach its program, so a compaction now would drop turns the chat hasn't logged yet. Try again once it answers." } : { summary: view };
     }, { timeoutMs: SETTLE_SECONDS * 1000, onFailure: "refuse" });
+    const lineages = new Map;
+    const lineageOf = (session) => {
+      const found = lineages.get(session) ?? sessions.get(SessionId.parse(session));
+      lineages.set(session, found);
+      return found.catch(() => {
+        if (lineages.get(session) === found)
+          lineages.delete(session);
+        return;
+      });
+    };
     const branches = new Set;
     const isMine = async (session) => {
       if (typeof session !== "string" || session === sessions.current.id)
         return false;
-      const found = await sessions.get(session).catch(() => {
-        return;
-      });
-      if (branches.has(session))
+      if (branches.has(session)) {
+        const found = await sessions.get(session).catch(() => {
+          return;
+        });
         return found === undefined || found.isRunning || found.process?.status === "starting";
-      return found !== undefined && found.isRunning && (found.parent === sessions.current.id || recallIn(found.metadata[NAME]).copyOf === String(sessions.current.id));
+      }
+      const lineage = await lineageOf(session);
+      if (lineage === undefined || lineage.parent !== sessions.current.id && recallIn(lineage.metadata[NAME]).copyOf !== String(sessions.current.id))
+        return false;
+      return (await sessions.get(session).catch(() => {
+        return;
+      }))?.isRunning === true;
     };
     const childFor = async (mail) => {
       const answered = typeof mail.replyTo !== "number" ? [] : await sessions.current.mail({ id: mail.replyTo });
@@ -8753,15 +8770,11 @@ var totalrecall = defineMod({
       return turn !== undefined && at !== undefined && Date.parse(at) >= Date.parse(turn.openedAt);
     };
     const agentOf = async (session) => {
-      let found = await sessions.get(SessionId.parse(session)).catch(() => {
-        return;
-      });
+      let found = await lineageOf(session);
       const seen = new Set;
       while (found?.parent !== undefined && !seen.has(found.parent)) {
         seen.add(found.id);
-        const above = await sessions.get(found.parent).catch(() => {
-          return;
-        });
+        const above = await lineageOf(found.parent);
         if (above === undefined)
           break;
         found = above;
@@ -8899,9 +8912,16 @@ var totalrecall = defineMod({
         if (event.kind === "change" && event.part === "metadata")
           resync("metadata change");
     })().catch((error) => mod.log(`stopped hearing metadata changes: ${String(error)}`));
+    let agentChanges = 0;
     agents.onChange(() => {
-      read.clear();
-      resync("agent file change");
+      const change = ++agentChanges;
+      agents.list().then((listed) => {
+        if (change !== agentChanges)
+          return;
+        for (const type of read.keys())
+          read.set(type, Promise.resolve(recallOf(listed, type)));
+        resync("agent file change");
+      }, (error) => mod.log(`recall keeps each agent's settings from before an agent file changed, as reading the agent files failed: ${String(error)}`, { level: "warning" }));
     });
     resync("setup");
     const isDrawnByCmodClaudeCode = await mods.isLoaded("cmod-claude-code").catch((error) => {
@@ -8913,7 +8933,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ORuo4p/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-u10AQ3/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

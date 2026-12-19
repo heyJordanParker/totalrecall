@@ -2,6 +2,12 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.54]
+
+### Fixed
+- Mail reached a branched session seconds late, and each mail queued behind the one before: totalrecall asked cmod about the sender and its parents again for every mail, and each answer took 0.3 to 8 seconds. It now asks about each session once, so later mail from the same sender routes in about 2 ms.
+- Mail could wait seconds after any agent file changed, while totalrecall read the agent files again. Mail now routes on the agent's settings it already has until the new ones are read.
+
 ## [0.7.53]
 
 ### Fixed
