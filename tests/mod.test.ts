@@ -737,6 +737,29 @@ test('a child whose own turn ended without ending it, as when its plugins reload
   expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
 })
 
+test('a child whose look hangs on a cmod call that never answers still ends at its next look', async () => {
+  const { tested } = setup({ branchOf: 'source', status: 'ready', processStartedAt: '2025-12-31T00:00:00.000Z', metadata: { totalrecall: { memory: 'user', history: 'branched' } } })
+  const timers: (() => unknown)[] = []
+  tested.fakes.clock.after = ((ms: number, fire: () => unknown) => (ms === 600_000 && timers.push(fire), { cancel: () => undefined })) as never
+  const call = tested.fakes.cmod.call
+  let isLooking = false
+  tested.fakes.cmod.call = (async (request: { method: string }) => {
+    if (request.method === 'cmod:turns' && isLooking) {
+      isLooking = false
+      return new Promise(() => undefined)
+    }
+    return call?.(request as never)
+  }) as never
+  await tested.start()
+  await tested.settle()
+  isLooking = true
+  void timers.shift()?.()
+  await tested.settle()
+  await timers.shift()?.()
+  await tested.settle()
+  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+})
+
 test('a child that is busy when its redirect window closes looks again one window later', async () => {
   const { tested } = setup({ branchOf: 'source', status: 'running', metadata: { totalrecall: { memory: 'user', history: 'branched' } } })
   const timers: number[] = []

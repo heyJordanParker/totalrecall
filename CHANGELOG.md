@@ -5,6 +5,7 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 ## [0.8.3]
 
 ### Fixed
+- A branch could stay up long after its turn: totalrecall looked again only once a look finished, so one cmod call that never answered stopped every later look, and on 12-19 Jarvis's branch de5dc3c6 sat idle from 15:03 to 15:46. Each look now sets the next before it asks cmod anything.
 - Every session without recall asked oneclaude to remove totalrecall's filter each time it started, and since 0.8.0 asked again until that worked, so a slow oneclaude got these calls from every such session over and over. A session whose recall was already off now asks oneclaude for nothing.
 
 ## [0.8.2]
