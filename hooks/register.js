@@ -8463,7 +8463,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-u10AQ3/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JsvnED/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8481,10 +8481,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-u10AQ3/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JsvnED/release/src/state.ts
 var initialState = { session: { isOn: false, applied: null, conversations: {} }, memory: { recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-u10AQ3/release/src/widgets/recall.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JsvnED/release/src/widgets/recall.tsx
 var COLORS = { global: "magenta", user: "blue", project: "green", local: "yellow" };
 var recallWidget = {
   id: "recall",
@@ -8504,7 +8504,7 @@ var recallWidget = {
   }
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-u10AQ3/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JsvnED/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8635,6 +8635,8 @@ var totalrecall = defineMod({
           mod.state.session.isOn = false;
         }
         const entry = sessions.current.metadata[NAME];
+        if (Object.keys(own()).length === 0 && previous !== null && previous !== "off")
+          throw new Error(`the session's entry read empty while recall was ${previous}`);
         const agent = await agentRecall();
         const { memory, team, isBranched: branched } = await memoryOf();
         next = memory ?? "off";
@@ -8933,7 +8935,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-u10AQ3/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-JsvnED/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

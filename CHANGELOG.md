@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.7.55]
+
+### Fixed
+- A session could turn its recall off when its plugins reloaded: for a moment cmod handed totalrecall an empty entry for the session, and totalrecall read that as no recall. On 12-19 Jarvis ran without recall for 24 minutes, and his mail stayed in his main session instead of his branches. A session whose recall is on now keeps it, and keeps its entry, when its entry reads empty, and the Log names the empty read.
+
 ## [0.7.54]
 
 ### Fixed

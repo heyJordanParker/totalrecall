@@ -148,6 +148,7 @@ export const totalrecall = defineMod({
           mod.state.session.isOn = false
         }
         const entry = sessions.current.metadata[NAME]
+        if (Object.keys(own()).length === 0 && previous !== null && previous !== 'off') throw new Error(`the session's entry read empty while recall was ${previous}`)
         const agent = await agentRecall()
         const { memory, team, isBranched: branched } = await memoryOf()
         next = memory ?? 'off'

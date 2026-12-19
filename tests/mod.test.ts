@@ -696,6 +696,19 @@ test('a child that never gets its message ends once its redirect window has pass
   expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
 })
 
+test('a session whose entry reads empty while its recall is on keeps its recall and its entry, as when its plugins reload', async () => {
+  const entry = { memory: 'user', history: 'branched', copyOf: 'source', conversation: 'jarvis' }
+  const { tested, filters } = setup({ status: 'ready', metadata: { totalrecall: { ...entry, status: 'user' } }, state: { session: { isOn: false, applied: 'user', conversations: {} } } })
+  const call = tested.fakes.cmod.call
+  tested.fakes.cmod.call = (async (request: { method: string }) => {
+    const answer = await call?.(request as never)
+    return request.method === 'cmod:currentSession' ? { ...(answer as object), metadata: {} } : answer
+  }) as never
+  await tested.start()
+  await tested.settle()
+  expect({ filters: filters.map(({ method }) => method), entry: sessions.current.metadata['totalrecall'] }).toEqual({ filters: [], entry: { ...entry, status: 'user' } })
+})
+
 test('a child whose own turn ended without ending it, as when its plugins reload at that moment, ends at its next look', async () => {
   const { tested } = setup({ status: 'ready', processStartedAt: '2025-12-31T00:00:00.000Z', metadata: { totalrecall: { memory: 'user', history: 'branched', copyOf: 'source' } } })
   const lapse = withBranchTimer(tested)
