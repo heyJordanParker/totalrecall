@@ -49,7 +49,6 @@ export const recall = (histories: Histories, path: string, input: Record<string,
     const { chat, branches } = histories.get(history)
     return Response.json(view(chat) + branches.own(String(input['session'])))
   }
-  if (path === '/logged') return Response.json(histories.get(history).sessions.keys(String(input['session'])).length > 0)
   return undefined
 }
 

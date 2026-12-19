@@ -29,7 +29,7 @@ const records = (fields: Record<string, Record<string, unknown>>): void => {
 }
 const asBranchOf = (source: string): void => records({ 'test-session': { forkedFrom: SessionId.parse(source), agent: AGENT }, [source]: { agent: AGENT } })
 
-const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string; logged?: string[] } = {}) => {
+const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string } = {}) => {
   if (options.branchOf !== undefined) asBranchOf(options.branchOf)
   setSystemTime(new Date(options.setUpAt ?? '2025-12-31T00:00:00.000Z'))
   const filters: { method: string; input: object }[] = []
@@ -40,7 +40,6 @@ const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: strin
     '/date': ({ history, id }) => ({ args: [history, id], answer: 'Friday' }),
     '/view': ({ history, session }) => ({ args: [history, session], answer: VIEW }),
     '/agent': ({ history, name }) => ({ args: [history, name], answer: name === 'Check the ads' ? CHECKER : null }),
-    '/logged': ({ history, session }) => ({ args: [history, session], answer: (options.logged ?? []).includes(String(session)) }),
   }
   const copy = {
     program: 'totalrecall',
@@ -405,7 +404,7 @@ const posted = (thread: string, by: string, text: string) => ({
 const starts = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>): number =>
   tested.calls.filter(({ call, args }) => call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:start').length
 
-const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[]; owners?: Record<string, string>; state?: { session: TotalrecallState['session'] }; logged?: string[] } = {}) => {
+const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[]; owners?: Record<string, string>; state?: { session: TotalrecallState['session'] } } = {}) => {
   const set = setup({ ...given, ...(given.owners === undefined ? {} : { providers: boardOf(given.owners) }), status: 'ready', agents: [{ name: 'architect', metadata: { memory: 'user', history: 'branched' } }] })
   await claudeCodeOf(set.tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await set.tested.settle()
@@ -496,11 +495,11 @@ test('more mail from the same agent reaches the running child working on its fir
 })
 
 test('a reply to the mail a running branch sent as its branched session reaches that branch, even one started before a restart', async () => {
+  records({ 'test-session': { agent: AGENT }, child: { forkedFrom: SessionId.parse('test-session'), agent: AGENT } })
   const { tested } = await branched({
     sessions: [{ id: 'child', isRunning: true, metadata: { totalrecall: { memory: 'user', history: 'branched' } } }],
     mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), sender: SessionId.parse('child'), text: 'Which notes?' }],
   })
-  records({ 'test-session': { agent: AGENT }, child: { forkedFrom: SessionId.parse('test-session'), agent: AGENT } })
   expect(await tested.raise.beforeMail({ ...MAIL, from: 'reviewer', fromTitle: 'reviewer', replyTo: 3, text: 'The 0.7 notes.' } as never)).toEqual({ session: SessionId.parse('child') })
 })
 
@@ -539,16 +538,15 @@ test('a reply to a branch that went to sleep before a reload resumes that branch
     mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), sender: SessionId.parse('child'), text: 'Shipped.' }],
   })
   expect(await tested.raise.beforeMail({ ...MAIL, replyTo: 3, text: 'Now the changelog.' } as never)).toEqual({ session: SessionId.parse('child') })
-  expect((await sessions.get(SessionId.parse('child'))).isRunning).toBe(true)
   expect(starts(tested)).toBe(0)
 })
 
-test('a mail for a running branch opens it as it is handed over, so a branch whose turn ends while the mail is routed comes back for it', async () => {
-  const { tested } = await branched()
+test('a prompt reaches its conversation’s branch with no call to cmod, which wakes the branch as it delivers, so a slow cmod never forks a second branch', async () => {
+  const { tested } = await branched({ sessions: [{ id: 'jarvis', isRunning: true }] })
   const first = (await tested.raise.beforeMail(MAIL as never)) as { session: SessionId }
-  const opened = (): number => tested.calls.filter(({ call, args }) => call === 'cmod.call' && (args[0] as { method: string; input?: { action?: string; session?: string } }).method === 'cmod:act' && (args[0] as { input?: { action?: string; session?: string } }).input?.action === 'open' && (args[0] as { input?: { session?: string } }).input?.session === String(first.session)).length
+  const calls = tested.calls.length
   expect(await tested.raise.beforeMail({ ...MAIL, id: 8, text: 'Also bump the version.' } as never)).toEqual(first)
-  expect(opened()).toBe(1)
+  expect(tested.calls.slice(calls).filter(({ call, args }) => call === 'cmod.call' && ['cmod:act', 'cmod:start', 'cmod:session'].includes((args[0] as { method: string }).method))).toEqual([])
 })
 
 test('the next mail from an agent whose branch ended reaches that same branch, woken', async () => {
@@ -556,7 +554,6 @@ test('the next mail from an agent whose branch ended reaches that same branch, w
   const first = (await tested.raise.beforeMail(MAIL as never)) as { session: SessionId }
   await (await sessions.get(first.session)).end()
   expect(await tested.raise.beforeMail({ ...MAIL, id: 8, text: 'Also bump the version.' } as never)).toEqual(first)
-  expect((await sessions.get(first.session)).isRunning).toBe(true)
   expect(starts(tested)).toBe(1)
 })
 
@@ -822,12 +819,6 @@ test('another mod in the session reads whether recall is on, its scope, and whet
   expect(heard).toHaveLength(2)
 })
 
-const acts = (tested: ReturnType<typeof setup>['tested'], action: string): string[] =>
-  tested.calls.flatMap(({ call, args }) => {
-    const request = args[0] as { method: string; input?: { action?: string; session?: string } }
-    return call === 'cmod.call' && request.method === 'cmod:act' && request.input?.action === action ? [String(request.input.session)] : []
-  })
-
 test('a branch knows itself from cmod’s record, as a fork of a session of its own agent, and names that session to the filter', async () => {
   const { tested, filters } = setup({ branchOf: 'source', status: 'ready', processStartedAt: '2025-12-30T23:55:00.000Z', metadata: { totalrecall: { memory: 'user', history: 'branched' } } })
   await tested.start()
@@ -866,21 +857,4 @@ test('a recall change that fails at start is tried again until it lands, so the 
   await tested.settle()
   expect(urlOf(filters).searchParams.get('history')).toBe('user/claude')
   expect(tested.state.memory.recall).toEqual({ memory: 'user', isBranched: false })
-})
-
-test('a branch that no longer opens is replaced, and deleted once the chat logged it, so ended branches never pile up', async () => {
-  const { tested } = await branched({ state: { session: { applied: null, isBranched: false, fromEntry: false, conversations: { jarvis: 'child' } } }, sessions: [{ id: 'child', isRunning: false }], logged: ['child'] })
-  records({ child: { open: async () => Promise.reject(new Error('child did not start')) } })
-  expect(await tested.raise.beforeMail(MAIL as never)).toMatchObject({ session: expect.any(String) })
-  await tested.settle()
-  expect({ started: starts(tested), deleted: acts(tested, 'delete') }).toEqual({ started: 1, deleted: ['child'] })
-})
-
-test('a replaced branch the chat never logged is kept, and the Log names it', async () => {
-  const { tested } = await branched({ state: { session: { applied: null, isBranched: false, fromEntry: false, conversations: { jarvis: 'child' } } }, sessions: [{ id: 'child', isRunning: false }] })
-  records({ child: { open: async () => Promise.reject(new Error('child did not start')) } })
-  await tested.raise.beforeMail(MAIL as never)
-  await tested.settle()
-  expect(acts(tested, 'delete')).toEqual([])
-  expect(tested.shown.debug).toContain('totalrecall: totalrecall keeps branch child, which a newer branch replaces, as the chat never logged it')
 })

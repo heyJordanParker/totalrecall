@@ -2,6 +2,12 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.8.1]
+
+### Fixed
+- A mail for a conversation whose branch slept could fork a second branch when cmod was slow to wake the first, and 0.8.0 then deleted the first one. A prompt now goes straight to its conversation's branch, which cmod wakes as it delivers, so a conversation keeps one branch and no branch is deleted for being slow to wake.
+- A branch's routing asks cmod about the session itself once, shared with the sender lookups, so mail waits on one fewer cmod call.
+
 ## [0.8.0]
 
 ### Fixed
