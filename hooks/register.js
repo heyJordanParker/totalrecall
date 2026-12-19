@@ -8458,7 +8458,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-6atfZI/release/src/clip.ts
+// ../../var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-WhvqFu/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8476,10 +8476,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-6atfZI/release/src/state.ts
+// ../../var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-WhvqFu/release/src/state.ts
 var initialState = { session: { applied: null, isBranched: false, fromEntry: false, conversations: {} }, memory: { recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-6atfZI/release/src/mod.tsx
+// ../../var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-WhvqFu/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8625,7 +8625,7 @@ var totalrecall = defineMod({
         if (memory === undefined) {
           if (hasTools)
             await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/strip`, timeoutSeconds: SETTLE_SECONDS, failOpen: true });
-          else
+          else if (previous !== "off")
             await mod.dependencies.oneclaude.removeFilter({ name: NAME });
           return { memory, isBranched: branched, history };
         }
@@ -8927,7 +8927,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-6atfZI/release/hooks/register.ts
+// ../../var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-WhvqFu/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

@@ -866,3 +866,10 @@ test('a reply asks cmod once for the mail it answers, so routing it waits on one
   const methods = tested.calls.slice(calls).flatMap(({ call, args }) => (call === 'cmod.call' ? [(args[0] as { method: string; input?: { id?: number } }).method + (JSON.stringify((args[0] as { input?: unknown }).input ?? '').includes('"id":3') ? ':3' : '')] : []))
   expect(methods.filter((method) => method.endsWith(':3'))).toHaveLength(1)
 })
+
+test('a session whose recall was already off asks oneclaude for nothing when it starts again, so sessions without recall cost oneclaude no calls', async () => {
+  const { tested, filters } = setup({ status: 'ready', state: { session: { applied: 'off', isBranched: false, fromEntry: false, conversations: {} } } })
+  await tested.start()
+  await tested.settle()
+  expect(filters).toEqual([])
+})

@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.8.3]
+
+### Fixed
+- Every session without recall asked oneclaude to remove totalrecall's filter each time it started, and since 0.8.0 asked again until that worked, so a slow oneclaude got these calls from every such session over and over. A session whose recall was already off now asks oneclaude for nothing.
+
 ## [0.8.2]
 
 ### Fixed

@@ -160,7 +160,7 @@ export const totalrecall = defineMod({
         record = `Trigger: ${trigger}. Session entry: ${JSON.stringify(entry ?? null)}. Agent ${own().agent ?? sessions.current.agentType ?? 'none'}: ${JSON.stringify(agent)}. Filter call: ${call}.`
         if (memory === undefined) {
           if (hasTools) await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/strip`, timeoutSeconds: SETTLE_SECONDS, failOpen: true })
-          else await mod.dependencies.oneclaude.removeFilter({ name: NAME })
+          else if (previous !== 'off') await mod.dependencies.oneclaude.removeFilter({ name: NAME })
           return { memory, isBranched: branched, history }
         }
         const nextHistory = await historyOf(memory, team)
