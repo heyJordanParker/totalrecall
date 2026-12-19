@@ -377,15 +377,18 @@ export const totalrecall = defineMod({
       const [last] = await sessions.current.turns({ last: 1 })
       const isOwnTurnOpen = process !== undefined && last !== undefined && last.openedAt >= process.startedAt && last.closedAt === undefined
       if (process !== undefined && process.status !== 'running' && !process.hasBackgroundWork && !isOwnTurnOpen) await endBranch()
+    }
+    const look = (): void => {
       lookAgain(REDIRECT_WAITS_MS)
+      void endUnused().catch(() => undefined)
     }
     const lookAgain = (ms: number): void => {
-      mod.after(ms, () => endUnused().catch(() => lookAgain(REDIRECT_WAITS_MS)))
+      mod.after(ms, look)
     }
     void sessions.get(sessions.current.id).then(({ process }) => {
       const left = Math.min(REDIRECT_WAITS_MS, (process === undefined ? Date.now() : Date.parse(process.startedAt)) + REDIRECT_WAITS_MS - Date.now())
       if (left > 0) lookAgain(left)
-      else void endUnused().catch(() => lookAgain(REDIRECT_WAITS_MS))
+      else look()
     }, () => lookAgain(REDIRECT_WAITS_MS))
 
     let compactedAt: number | undefined

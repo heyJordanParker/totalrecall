@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.8.4]
+
+### Fixed
+- A branch could stay up long after its turn: totalrecall looked again only once a look finished, so one cmod call that never answered stopped every later look, and on 12-19 Jarvis's branch de5dc3c6 sat idle from 15:03 to 15:46. Each look now sets the next before it asks cmod anything.
+
 ## [0.8.3]
 
 ### Fixed
