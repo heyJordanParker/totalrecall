@@ -8458,7 +8458,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-MCGwOd/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-O4WCBq/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8476,10 +8476,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-MCGwOd/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-O4WCBq/release/src/state.ts
 var initialState = { session: { applied: null, isBranched: false, fromEntry: false, conversations: {} }, memory: { recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-MCGwOd/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-O4WCBq/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8564,18 +8564,6 @@ var totalrecall = defineMod({
     const remember = async (change) => {
       const stored = recallIn((await sessions.get(sessions.current.id)).metadata[NAME]);
       await sessions.current.update({ metadata: { ...own(), ...stored, ...change } });
-    };
-    let branchRead;
-    const branchParent = () => {
-      branchRead ??= sessions.get(sessions.current.id).then(async ({ forkedFrom, agent }) => {
-        if (forkedFrom === undefined || agent === undefined)
-          return;
-        return (await sessions.get(forkedFrom)).agent === agent ? String(forkedFrom) : undefined;
-      });
-      return branchRead.catch((error) => {
-        branchRead = undefined;
-        throw error;
-      });
     };
     const historyOf = async (memory, team) => {
       if (memory === "global")
@@ -8705,6 +8693,17 @@ var totalrecall = defineMod({
         return;
       });
     };
+    const branchParent = async () => {
+      const self = await lineageOf(String(sessions.current.id));
+      if (self === undefined)
+        throw new Error(`cmod gave no record of session ${sessions.current.id}`);
+      if (self.forkedFrom === undefined || self.agent === undefined)
+        return;
+      const source = await lineageOf(String(self.forkedFrom));
+      if (source === undefined)
+        throw new Error(`cmod gave no record of session ${self.forkedFrom}`);
+      return source.agent === self.agent ? String(self.forkedFrom) : undefined;
+    };
     const branches = new Set;
     const isMine = async (session) => {
       if (typeof session !== "string" || session === sessions.current.id)
@@ -8715,8 +8714,10 @@ var totalrecall = defineMod({
         });
         return found === undefined || found.isRunning || found.process?.status === "starting";
       }
-      const [lineage, self] = await Promise.all([lineageOf(session), lineageOf(String(sessions.current.id))]);
-      if (lineage === undefined || lineage.parent !== sessions.current.id && (lineage.forkedFrom !== sessions.current.id || lineage.agent !== self?.agent))
+      const lineage = await lineageOf(session);
+      if (lineage === undefined)
+        return false;
+      if (lineage.parent !== sessions.current.id && (lineage.forkedFrom !== sessions.current.id || lineage.agent !== (await lineageOf(String(sessions.current.id)))?.agent))
         return false;
       return (await sessions.get(session).catch(() => {
         return;
@@ -8796,13 +8797,6 @@ var totalrecall = defineMod({
       const author = owner ?? event?.payload?.by?.profile ?? (typeof mail.from === "string" ? mail.from : undefined);
       return author === undefined ? undefined : agentOf(author);
     };
-    const collect = async (branch) => {
-      const logged = await ask("/logged", { history, session: String(branch.id) }).catch(() => false);
-      if (logged)
-        await branch.delete();
-      else
-        mod.log(`totalrecall keeps branch ${branch.id}, which a newer branch replaces, as the chat never logged it`, { level: "warning" });
-    };
     const contextStart = async () => {
       const [first] = await (await sessions.current.context()).turns();
       return first === undefined ? undefined : (await first.messages()).at(-1)?.id;
@@ -8825,21 +8819,12 @@ var totalrecall = defineMod({
       const conversation = await conversationOf(mail);
       const branch = conversation === undefined ? undefined : mod.state.session.conversations[conversation];
       const known = branch === undefined || branch === String(sessions.current.id) ? undefined : SessionId.parse(branch);
-      const found = known === undefined ? undefined : await sessions.get(known).catch(() => {
-        return;
-      });
-      if (found !== undefined && (found.isRunning || mail.type === Prompt)) {
-        const isOpen = await found.open().then(() => true, (error) => {
-          if (!found.isRunning)
-            mod.log(`totalrecall forks a new branch for ${conversation}, as its branch ${found.id} did not open: ${String(error)}`, { level: "warning" });
-          return false;
-        });
-        if (isOpen || found.isRunning)
-          return { session: found.id };
-        collect(found);
-      }
+      if (known !== undefined && mail.type === Prompt)
+        return { session: known };
       if (mail.type !== Prompt)
-        return;
+        return known !== undefined && (await sessions.get(known).catch(() => {
+          return;
+        }))?.isRunning === true ? { session: known } : undefined;
       const at = await contextStart();
       const started = await sessions.start({
         parent: sessions.current.id,
@@ -8942,7 +8927,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-MCGwOd/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-O4WCBq/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

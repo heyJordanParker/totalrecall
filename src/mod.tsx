@@ -99,17 +99,6 @@ export const totalrecall = defineMod({
       await sessions.current.update({ metadata: { ...own(), ...stored, ...change } })
     }
 
-    let branchRead: Promise<string | undefined> | undefined
-    const branchParent = (): Promise<string | undefined> => {
-      branchRead ??= sessions.get(sessions.current.id).then(async ({ forkedFrom, agent }) => {
-        if (forkedFrom === undefined || agent === undefined) return undefined
-        return (await sessions.get(forkedFrom)).agent === agent ? String(forkedFrom) : undefined
-      })
-      return branchRead.catch((error: unknown) => {
-        branchRead = undefined
-        throw error
-      })
-    }
 
     const historyOf = async (memory: Memory, team: string | undefined): Promise<string> => {
       if (memory === 'global') return 'everything'
@@ -243,6 +232,15 @@ export const totalrecall = defineMod({
       })
     }
 
+    const branchParent = async (): Promise<string | undefined> => {
+      const self = await lineageOf(String(sessions.current.id))
+      if (self === undefined) throw new Error(`cmod gave no record of session ${sessions.current.id}`)
+      if (self.forkedFrom === undefined || self.agent === undefined) return undefined
+      const source = await lineageOf(String(self.forkedFrom))
+      if (source === undefined) throw new Error(`cmod gave no record of session ${self.forkedFrom}`)
+      return source.agent === self.agent ? String(self.forkedFrom) : undefined
+    }
+
     const branches = new Set<string>()
     const isMine = async (session: SessionId | null | undefined): Promise<boolean> => {
       if (typeof session !== 'string' || session === sessions.current.id) return false
@@ -250,8 +248,9 @@ export const totalrecall = defineMod({
         const found = await sessions.get(session).catch(() => undefined)
         return found === undefined || found.isRunning || found.process?.status === 'starting'
       }
-      const [lineage, self] = await Promise.all([lineageOf(session), lineageOf(String(sessions.current.id))])
-      if (lineage === undefined || (lineage.parent !== sessions.current.id && (lineage.forkedFrom !== sessions.current.id || lineage.agent !== self?.agent))) return false
+      const lineage = await lineageOf(session)
+      if (lineage === undefined) return false
+      if (lineage.parent !== sessions.current.id && (lineage.forkedFrom !== sessions.current.id || lineage.agent !== (await lineageOf(String(sessions.current.id)))?.agent)) return false
       return (await sessions.get(session).catch(() => undefined))?.isRunning === true
     }
 
@@ -329,12 +328,6 @@ export const totalrecall = defineMod({
     }
 
 
-    const collect = async (branch: Session): Promise<void> => {
-      const logged = await ask<boolean>('/logged', { history, session: String(branch.id) }).catch(() => false)
-      if (logged) await branch.delete()
-      else mod.log(`totalrecall keeps branch ${branch.id}, which a newer branch replaces, as the chat never logged it`, { level: 'warning' })
-    }
-
     const contextStart = async (): Promise<string | undefined> => {
       const [first] = await (await sessions.current.context()).turns()
       return first === undefined ? undefined : (await first.messages()).at(-1)?.id
@@ -352,16 +345,8 @@ export const totalrecall = defineMod({
       const conversation = await conversationOf(mail)
       const branch = conversation === undefined ? undefined : mod.state.session.conversations[conversation]
       const known = branch === undefined || branch === String(sessions.current.id) ? undefined : SessionId.parse(branch)
-      const found = known === undefined ? undefined : await sessions.get(known).catch(() => undefined)
-      if (found !== undefined && (found.isRunning || mail.type === Prompt)) {
-        const isOpen = await found.open().then(() => true, (error: unknown) => {
-          if (!found.isRunning) mod.log(`totalrecall forks a new branch for ${conversation}, as its branch ${found.id} did not open: ${String(error)}`, { level: 'warning' })
-          return false
-        })
-        if (isOpen || found.isRunning) return { session: found.id }
-        void collect(found)
-      }
-      if (mail.type !== Prompt) return undefined
+      if (known !== undefined && mail.type === Prompt) return { session: known }
+      if (mail.type !== Prompt) return known !== undefined && (await sessions.get(known).catch(() => undefined))?.isRunning === true ? { session: known } : undefined
       const at = await contextStart()
       const started = await sessions.start({
         parent: sessions.current.id,
