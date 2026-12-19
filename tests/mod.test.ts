@@ -858,3 +858,11 @@ test('a recall change that fails at start is tried again until it lands, so the 
   expect(urlOf(filters).searchParams.get('history')).toBe('user/claude')
   expect(tested.state.memory.recall).toEqual({ memory: 'user', isBranched: false })
 })
+
+test('a reply asks cmod once for the mail it answers, so routing it waits on one lookup', async () => {
+  const { tested } = await branched({ sessions: [{ id: 'jarvis', isRunning: true }], mail: [{ id: 3, session: SessionId.parse('jarvis'), from: SessionId.parse('test-session'), text: 'Which notes?' }] })
+  const calls = tested.calls.length
+  await tested.raise.beforeMail({ ...MAIL, replyTo: 3, text: 'The 0.7 notes.' } as never)
+  const methods = tested.calls.slice(calls).flatMap(({ call, args }) => (call === 'cmod.call' ? [(args[0] as { method: string; input?: { id?: number } }).method + (JSON.stringify((args[0] as { input?: unknown }).input ?? '').includes('"id":3') ? ':3' : '')] : []))
+  expect(methods.filter((method) => method.endsWith(':3'))).toHaveLength(1)
+})

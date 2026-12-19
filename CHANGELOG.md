@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.8.2]
+
+### Fixed
+- A reply to a branched session asked cmod twice for the mail it answers, and each ask took up to 3 seconds on a busy computer. It now asks once.
+
 ## [0.8.1]
 
 ### Fixed

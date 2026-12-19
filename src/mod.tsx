@@ -254,16 +254,15 @@ export const totalrecall = defineMod({
       return (await sessions.get(session).catch(() => undefined))?.isRunning === true
     }
 
-    const childFor = async (mail: Mail): Promise<SessionId | undefined> => {
-      const answered = typeof mail.replyTo !== 'number' ? [] : await sessions.current.mail({ id: mail.replyTo })
+    const childFor = async (answered: readonly Mail[]): Promise<SessionId | undefined> => {
       for (const child of new Set(answered.flatMap((earlier) => (typeof earlier.sender === 'string' ? [earlier.sender] : [])))) if (await isMine(child)) return child
       return undefined
     }
 
     const isOwn = (earlier: Mail): boolean => earlier.from === sessions.current.id && earlier.sender === undefined
 
-    const askedHere = async (mail: Mail): Promise<boolean> => {
-      if (typeof mail.replyTo === 'number') return (await sessions.current.mail({ id: mail.replyTo })).some(isOwn)
+    const askedHere = async (mail: Mail, answered: readonly Mail[]): Promise<boolean> => {
+      if (typeof mail.replyTo === 'number') return answered.some(isOwn)
       const message = eventIn(mail.text)?.message
       const replied = [message?.thread, message?.re, message?.replyTo].flatMap((id) => (typeof id === 'string' ? [repliedAt.get(id)] : [])).filter((at) => at !== undefined).sort().at(-1)
       if (await isOpenSince(replied)) return true
@@ -339,8 +338,9 @@ export const totalrecall = defineMod({
       if (chosen.memory === undefined || !chosen.isBranched || (await branchParent()) !== undefined) return undefined
       if (typeof mail.task === 'string') return mail.type === Prompt ? { type: Note } : undefined
       if (mail.from === sessions.current.id || (await isMine(mail.from))) return undefined
-      if (await askedHere(mail)) return mail.type === Prompt && (await openTurn()) !== undefined ? { type: Note } : undefined
-      const child = await childFor(mail)
+      const answered = typeof mail.replyTo === 'number' ? await sessions.current.mail({ id: mail.replyTo }) : []
+      if (await askedHere(mail, answered)) return mail.type === Prompt && (await openTurn()) !== undefined ? { type: Note } : undefined
+      const child = await childFor(answered)
       if (child !== undefined) return { session: child }
       const conversation = await conversationOf(mail)
       const branch = conversation === undefined ? undefined : mod.state.session.conversations[conversation]
