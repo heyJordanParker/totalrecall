@@ -214,11 +214,14 @@ export const totalrecall = defineMod({
 
     sessions.current.beforeContextEnd(async () => {
       if (!isOn) return undefined
-      const view = await ask<string>('/view', { history, session: String(sessions.current.id) }).catch(() => undefined)
-      return view === undefined
-        ? { refuse: 'Total recall can\'t reach its program, so a compaction now would drop turns the chat hasn\'t logged yet. Try again once it answers.' }
-        : { summary: view }
-    }, { timeoutMs: SETTLE_SECONDS * 1000, onFailure: 'refuse' })
+      return ask<string>('/view', { history, session: String(sessions.current.id) }).then(
+        (view) => ({ summary: view }),
+        (error: unknown) => {
+          mod.log(`Claude Code compacts this session itself, as total recall's program did not answer with the chat's view: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })
+          return undefined
+        },
+      )
+    }, { timeoutMs: SETTLE_SECONDS * 1000 })
 
     const lineages = new Map<string, Promise<Session>>()
     const lineageOf = (session: string): Promise<Session | undefined> => {
