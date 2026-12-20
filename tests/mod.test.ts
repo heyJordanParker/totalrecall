@@ -344,11 +344,11 @@ test('a recall session’s compaction starts the new context from the chat’s v
   expect(asked.at(-1)).toEqual({ method: 'view', args: [expect.stringMatching(/^project\/claude\//), 'test-session'], device: 'mac-studio' })
 })
 
-test('a recall session refuses a compaction while its program does not answer', async () => {
+test('a recall session whose program does not answer lets Claude Code compact it', async () => {
   const { tested } = setup({ isServing: false })
   await tested.add({ type: Prompt, text: 'hello' })
   await tested.type('/totalrecall')
-  expect(await tested.raise.beforeContextEnd()).toMatchObject({ refuse: expect.stringContaining('can\'t reach its program') })
+  expect(await tested.raise.beforeContextEnd()).toBeUndefined()
 })
 
 test('a recall session compacts Claude Code’s own copy once it passes 80% of the window', async () => {

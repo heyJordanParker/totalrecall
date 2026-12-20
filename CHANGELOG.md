@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.8.7]
+
+### Fixed
+- A recall session could not compact while total recall's program was out of reach, such as when another machine holds the chat and the link to it is down, so the session stopped at its context limit. Claude Code now compacts it itself, and the chat, which logged every turn already, opens the next context with its view.
+
 ## [0.8.6]
 
 ### Fixed
