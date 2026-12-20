@@ -2,7 +2,7 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
-## [Unreleased]
+## [0.8.6]
 
 ### Fixed
 - A branch that came back as a new process, after a plugin reload or a wake, lost track of which session it works for, so it stayed up after its turn and missed that session's cache. totalrecall now runs on the current cmod core, which reads that from cmod.
