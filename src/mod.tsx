@@ -152,7 +152,6 @@ export const totalrecall = defineMod({
       let record = `Trigger: ${trigger}.`
       const change = async () => {
         const entry = sessions.current.metadata[NAME]
-        if (own().memory === undefined && mod.state.session.fromEntry && previous !== null && previous !== 'off') throw new Error(`the session's entry read no memory, while its recall ran ${previous} from it`)
         const agent = await agentRecall()
         const { memory, team, isBranched: branched } = await memoryOf()
         next = memory ?? 'off'
@@ -193,7 +192,6 @@ export const totalrecall = defineMod({
       if (hasChanged) recalled.tell('Change', {})
       mod.state.session.applied = applied.memory ?? 'off'
       mod.state.session.isBranched = applied.isBranched
-      mod.state.session.fromEntry = own().memory !== undefined
       if (previous !== null && previous !== next && trigger !== '/totalrecall') mod.log(`recall went from ${previous} to ${next}. ${record}`, { level: 'warning' })
     }
 

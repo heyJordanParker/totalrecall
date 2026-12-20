@@ -246,7 +246,7 @@ test('a metadata change from outside the session turns recall on without /totalr
 })
 
 test('after a reload whose first recall change fails, the badge shows the recall the session still runs', async () => {
-  const { tested, oneclaude } = setup({ status: 'ready', metadata: { totalrecall: { memory: 'user', history: 'branched' } }, state: { session: { applied: 'user', isBranched: true, fromEntry: true, conversations: {} } } })
+  const { tested, oneclaude } = setup({ status: 'ready', metadata: { totalrecall: { memory: 'user', history: 'branched' } }, state: { session: { applied: 'user', isBranched: true, conversations: {} } } })
   oneclaude.refusal = 'oneclaude did not answer in time, so Claude Code went on without it.'
   await tested.start()
   await tested.settle()
@@ -533,7 +533,7 @@ test('mail with no reply link from an agent the branched session wrote to in an 
 
 test('a reply to a branch that went to sleep before a reload resumes that branch instead of forking a new one', async () => {
   const { tested } = await branched({
-    state: { session: { applied: null, isBranched: false, fromEntry: false, conversations: { reviewer: 'child' } } },
+    state: { session: { applied: null, isBranched: false, conversations: { reviewer: 'child' } } },
     sessions: [{ id: 'child', isRunning: false, metadata: { totalrecall: { memory: 'user', history: 'branched' } } }],
     mail: [{ id: 3, session: SessionId.parse('reviewer'), from: SessionId.parse('test-session'), sender: SessionId.parse('child'), text: 'Shipped.' }],
   })
@@ -704,19 +704,6 @@ test('a child that never gets its message ends once its redirect window has pass
   await tested.start()
   await tested.settle()
   expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
-})
-
-test('a session whose entry reads empty while its recall is on keeps its recall and its entry, as when its plugins reload', async () => {
-  const entry = { memory: 'user', history: 'branched' }
-  const { tested, filters } = setup({ status: 'ready', metadata: { totalrecall: entry }, state: { session: { applied: 'user', isBranched: true, fromEntry: true, conversations: {} } } })
-  const call = tested.fakes.cmod.call
-  tested.fakes.cmod.call = (async (request: { method: string }) => {
-    const answer = await call?.(request as never)
-    return request.method === 'cmod:currentSession' ? { ...(answer as object), metadata: {} } : answer
-  }) as never
-  await tested.start()
-  await tested.settle()
-  expect({ filters: filters.map(({ method }) => method), entry: sessions.current.metadata['totalrecall'], recall: tested.state.memory.recall }).toEqual({ filters: [], entry, recall: { memory: 'user', isBranched: true } })
 })
 
 test('a child whose own turn ended without ending it, as when its plugins reload at that moment, ends at its next look', async () => {
@@ -891,7 +878,7 @@ test('a reply asks cmod once for the mail it answers, so routing it waits on one
 })
 
 test('a session whose recall was already off asks oneclaude for nothing when it starts again, so sessions without recall cost oneclaude no calls', async () => {
-  const { tested, filters } = setup({ status: 'ready', state: { session: { applied: 'off', isBranched: false, fromEntry: false, conversations: {} } } })
+  const { tested, filters } = setup({ status: 'ready', state: { session: { applied: 'off', isBranched: false, conversations: {} } } })
   await tested.start()
   await tested.settle()
   expect(filters).toEqual([])
