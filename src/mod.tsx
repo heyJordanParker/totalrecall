@@ -1,9 +1,9 @@
-import { agents, board, commands, defineMod, device, http, longestMs, Note, Prompt, provide, Reply, SessionId, sessions, ToolCall, ToolResult, type AgentInfo, type Mail, type Message, type Session, type Turn } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, board, commands, defineMod, device, http, longestMs, model, Note, Prompt, provide, Reply, SessionId, sessions, ToolCall, ToolResult, type AgentInfo, type Mail, type Message, type Session, type Turn } from '../node_modules/@cmodjs/core/mod.js'
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
 import { page } from './clip.js'
-import type { Block, Zoom } from './protocol.js'
+import type { Block, Fold, FoldAnswer, Pulled, Zoom } from './protocol.js'
 import { initialState } from './state.js'
 
 const NAME = 'totalrecall'
@@ -13,6 +13,7 @@ const COMPACT_AT = 0.8
 const REDIRECT_WAITS_MS = 600_000
 const SETTLE_SECONDS = 120
 const RETRY_MS = [1000, 2000, 4000, 8000, 16_000, 30_000]
+const FOLDS_DOWN_MS = 30_000
 
 const MEMORIES = ['global', 'user', 'project', 'local'] as const
 type Memory = (typeof MEMORIES)[number]
@@ -59,6 +60,35 @@ export const totalrecall = defineMod({
       if (!response.ok) throw new Error(`${NAME}: the program on ${host.name} answered ${path} with ${response.status}: ${response.text}`)
       return JSON.parse(response.text) as Answer
     }
+
+    const fold = async ({ id, system, content, maxTokens, effort, thinking }: Fold & { readonly id: number }): Promise<void> => {
+      const result = await model.complete({ model: 'haiku', system: system as never, prompt: [{ role: 'user', content }], maxTokens, effort, thinking }).catch((error: unknown) => {
+        mod.log(`a summary could not be asked of the model: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })
+        return undefined
+      })
+      const answer: FoldAnswer =
+        result === undefined ? { isAnswered: false, reason: 'refused' } : result.isAnswered ? { isAnswered: true, text: result.text, usage: result.usage } : { isAnswered: false, reason: result.reason, ...('status' in result ? { status: result.status } : {}), usage: result.usage }
+      await ask('/line', { id, answer }).catch((error: unknown) => mod.log(`a summary's line did not reach the program, which asks for it again: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' }))
+    }
+    let isFoldingDown = false
+    const pullFolds = async (): Promise<void> => {
+      for (;;) {
+        const pulled = await ask<Pulled>('/fold', { session: String(sessions.current.id) }).then(
+          (next) => ((isFoldingDown = false), next),
+          (error: unknown) => {
+            if (!isFoldingDown) mod.log(`summaries wait for the program, which did not hand one out: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })
+            isFoldingDown = true
+            return { waitMs: FOLDS_DOWN_MS }
+          },
+        )
+        if ('fold' in pulled) void fold(pulled.fold)
+        else if (pulled.waitMs > 0) {
+          mod.after(pulled.waitMs, () => void pullFolds())
+          return
+        }
+      }
+    }
+    void pullFolds()
 
     const recalled = provide('totalrecall/Recall', {
       state: () => {

@@ -8060,6 +8060,9 @@ var agents = {
   list: () => bound().agents.list(),
   onChange: (listener) => bound().agents.onChange(listener)
 };
+var model = {
+  complete: (request, options) => bound().model.complete(request, options)
+};
 var board = {
   upload: (file) => bound().board.upload(file),
   download: (id) => bound().board.download(id),
@@ -8631,7 +8634,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Ih5EJt/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-7NhWzY/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8649,10 +8652,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Ih5EJt/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-7NhWzY/release/src/state.ts
 var initialState = { session: { applied: null, isBranched: false, conversations: {} }, memory: { recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Ih5EJt/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-7NhWzY/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8660,6 +8663,7 @@ var COMPACT_AT = 0.8;
 var REDIRECT_WAITS_MS = 600000;
 var SETTLE_SECONDS = 120;
 var RETRY_MS = [1000, 2000, 4000, 8000, 16000, 30000];
+var FOLDS_DOWN_MS = 30000;
 var MEMORIES = ["global", "user", "project", "local"];
 var LINES = ["linear", "branched"];
 var FIRST_LINE_CHARACTERS = 80;
@@ -8704,6 +8708,32 @@ var totalrecall = defineMod({
         throw new Error(`${NAME}: the program on ${host.name} answered ${path} with ${response.status}: ${response.text}`);
       return JSON.parse(response.text);
     };
+    const fold = async ({ id, system, content, maxTokens, effort, thinking }) => {
+      const result = await model.complete({ model: "haiku", system, prompt: [{ role: "user", content }], maxTokens, effort, thinking }).catch((error) => {
+        mod.log(`a summary could not be asked of the model: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" });
+        return;
+      });
+      const answer = result === undefined ? { isAnswered: false, reason: "refused" } : result.isAnswered ? { isAnswered: true, text: result.text, usage: result.usage } : { isAnswered: false, reason: result.reason, ..."status" in result ? { status: result.status } : {}, usage: result.usage };
+      await ask("/line", { id, answer }).catch((error) => mod.log(`a summary's line did not reach the program, which asks for it again: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" }));
+    };
+    let isFoldingDown = false;
+    const pullFolds = async () => {
+      for (;; ) {
+        const pulled = await ask("/fold", { session: String(sessions.current.id) }).then((next) => (isFoldingDown = false, next), (error) => {
+          if (!isFoldingDown)
+            mod.log(`summaries wait for the program, which did not hand one out: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" });
+          isFoldingDown = true;
+          return { waitMs: FOLDS_DOWN_MS };
+        });
+        if ("fold" in pulled)
+          fold(pulled.fold);
+        else if (pulled.waitMs > 0) {
+          mod.after(pulled.waitMs, () => void pullFolds());
+          return;
+        }
+      }
+    };
+    pullFolds();
     const recalled = provide("totalrecall/Recall", {
       state: () => {
         const { recall } = mod.state.memory;
@@ -9102,7 +9132,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Ih5EJt/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-7NhWzY/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
