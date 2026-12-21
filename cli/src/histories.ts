@@ -7,6 +7,7 @@ import { Filter } from './filter.ts'
 import type { Model } from './folds.ts'
 import { Imports } from './import.ts'
 import type { Senders } from './senders.ts'
+import type { Tally } from './tally.ts'
 import { Sessions } from './sessions.ts'
 
 export const EVERYTHING = 'everything'
@@ -41,6 +42,7 @@ export class Histories {
     private readonly root: string,
     private readonly model: Model,
     private readonly senders: Senders,
+    private readonly tally?: Tally,
   ) {
     for (const key of [EVERYTHING, ...keysIn(root)]) this.get(key)
     setInterval(() => this.landStale(), LANDING_MS).unref()
@@ -60,7 +62,7 @@ export class Histories {
     const sessions = new Sessions(join(folder, 'sessions'))
     const imports = new Imports(chat, sessions, join(folder, 'imported.json'))
     const branches = new Branches(join(folder, 'branches'), chat)
-    const filter = new Filter(chat, compactor, sessions, this.senders, (session) => imports.has(session), branches)
+    const filter = new Filter(chat, compactor, sessions, this.senders, (session) => imports.has(session), branches, this.tally)
     chat.listen(compactor)
     const history = { key, chat, compactor, sessions, imports, branches, filter }
     this.open.set(key, history)

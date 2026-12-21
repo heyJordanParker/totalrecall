@@ -4,6 +4,7 @@ import { Histories } from './histories.ts'
 import { runImport } from './import.ts'
 import { Folds } from './folds.ts'
 import { folding, imports, onFilter, recall } from './routes.ts'
+import { Tally } from './tally.ts'
 import { cmodJson, Senders } from './senders.ts'
 import { PORT, poolAddresses, poolUrl } from './service.ts'
 import plugin from '../../.claude-plugin/plugin.json' with { type: 'json' }
@@ -33,12 +34,12 @@ const isPoolHere = (): Promise<boolean> =>
 const serve = async (folder: string): Promise<void> => {
   while (!(await isPoolHere())) await Bun.sleep(POOL_CHECK_MS)
   mkdirSync(folder, { recursive: true })
-  const folds = new Folds()
+  const tally = new Tally()
+  const folds = new Folds(tally)
   setInterval(() => {
-    const report = folds.report()
-    if (report !== undefined) console.error(report)
+    for (const line of tally.report()) console.error(line)
   }, REPORT_MS).unref()
-  const histories = new Histories(folder, folds.complete, new Senders(cmodJson))
+  const histories = new Histories(folder, folds.complete, new Senders(cmodJson), tally)
   const error = (failure: Error): Response => {
     console.error(`totalrecall: ${failure.message}`)
     return new Response(failure.message, { status: 500 })

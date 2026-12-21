@@ -10,6 +10,7 @@ import type { Block } from '../src/pool.ts'
 import type { Fold, FoldAnswer } from '../../src/protocol.ts'
 import { SYSTEM } from '../src/prompt.ts'
 import { Senders } from '../src/senders.ts'
+import { Tally } from '../src/tally.ts'
 import { Sessions } from '../src/sessions.ts'
 
 const folders: string[] = []
@@ -44,8 +45,9 @@ const setup = (lines: (string | FoldAnswer | Promise<FoldAnswer>)[] = []) => {
     if (args[2] === 'metadata') return cmod.metadata.get(args[3]!) ?? {}
     throw new Error(`no fake for cmod ${args.join(' ')}`)
   })
-  const filter = new Filter(chat, compactor, sessions, senders, (session) => imported.has(session))
-  return { folder, chat, compactor, sessions, filter, calls, imported, cmod }
+  const tally = new Tally()
+  const filter = new Filter(chat, compactor, sessions, senders, (session) => imported.has(session), undefined, tally)
+  return { folder, chat, compactor, sessions, filter, calls, imported, cmod, tally }
 }
 
 const NO_CMOD = new Senders(async (args) => {
@@ -632,6 +634,16 @@ test('a line over 512 bytes is asked for again with only a note added, never the
   expect(String(retry.at(-1)!['text'])).toStartWith('Too long: your last line for this <input> was 600 bytes,')
   expect(marks(retry)).toBe(marks(first))
   expect(chat.text({ l: 0, i: 0 })).toBe('user: short enough')
+})
+
+test('a turn the filter rewrote counts its cache use, and a request it passed counts none', async () => {
+  const { filter, tally } = setup()
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) })
+  const usage = { input_tokens: 3, cache_creation_input_tokens: 7, cache_read_input_tokens: 990 }
+  filter.response({ id: 'r1', body: { type: 'message_start', message: { id: 'm', role: 'assistant', content: [], usage } }, endOfStream: false })
+  filter.response({ id: 'r1', body: { type: 'message_stop' }, endOfStream: true })
+  filter.response({ id: 'other', body: { type: 'message_start', message: { id: 'm', role: 'assistant', content: [], usage } }, endOfStream: true })
+  expect(tally.report()).toEqual(['totalrecall: 1 turns in the last hour read 99.0% of their 1000 input tokens from the cache'])
 })
 
 test('a fold a recall session asks the model for passes the filter untouched, and the chat logs none of it', async () => {

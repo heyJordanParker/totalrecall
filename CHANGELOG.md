@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.8.9]
+
+### Changed
+- total recall's log on the computer that holds the chat reports each hour how many recall turns and summaries ran, and how much of their input the cache held.
+
 ## [0.8.8]
 
 ### Changed

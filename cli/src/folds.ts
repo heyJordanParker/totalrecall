@@ -1,4 +1,5 @@
 import type { Fold, FoldAnswer, Pulled } from '../../src/protocol.ts'
+import type { Tally } from './tally.ts'
 
 export const HOLD_MS = 30_000
 export const ANSWER_MS = 600_000
@@ -14,9 +15,11 @@ export class Folds {
   private readonly handed = new Map<number, Waiting>()
   private readonly pulls: (() => void)[] = []
   private holder: { readonly session: string; readonly at: number } | undefined
-  private readonly used = { folds: 0, input: 0, read: 0 }
 
-  constructor(private readonly pollMs = POLL_MS) {}
+  constructor(
+    private readonly tally: Tally,
+    private readonly pollMs = POLL_MS,
+  ) {}
 
   readonly complete: Model = (fold) =>
     new Promise((resolve) => {
@@ -59,18 +62,8 @@ export class Folds {
     const handed = this.handed.get(id)
     if (handed === undefined) return
     this.handed.delete(id)
-    const { input_tokens = 0, cache_creation_input_tokens = 0, cache_read_input_tokens = 0 } = answer.usage ?? {}
-    this.used.folds += 1
-    this.used.input += input_tokens + cache_creation_input_tokens + cache_read_input_tokens
-    this.used.read += cache_read_input_tokens
+    this.tally.add('summaries', answer.usage)
     handed.resolve(answer)
-  }
-
-  report(): string | undefined {
-    const { folds, input, read } = this.used
-    if (folds === 0) return undefined
-    Object.assign(this.used, { folds: 0, input: 0, read: 0 })
-    return `totalrecall: ${folds} summaries in the last hour read ${input === 0 ? '0.0' : ((read / input) * 100).toFixed(1)}% of their ${input} input tokens from the cache`
   }
 
   private reclaim(now: number): void {

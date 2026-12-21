@@ -7,6 +7,8 @@ import { SYSTEM } from './prompt.ts'
 import { CACHE, chatBlocks, mark, markedEnd, unmarked, type CacheMark, type Place } from './render.ts'
 import type { Senders } from './senders.ts'
 import type { Sessions } from './sessions.ts'
+import type { Tally } from './tally.ts'
+import type { FoldUsage } from '../../src/protocol.ts'
 
 export const PLUGIN = 'totalrecall'
 export const OWN_TOOLS = { zoom: `mcp__${PLUGIN}__zoom`, date: `mcp__${PLUGIN}__date` } as const
@@ -24,7 +26,7 @@ export type ResponseAnswer = { body?: unknown; clearBody?: true }
 
 export type Tool = { name: string; cache_control?: unknown; [field: string]: unknown }
 type Body = { system?: string | Block[]; tools?: Tool[]; messages?: ApiMessage[]; metadata?: unknown; [field: string]: unknown }
-type Pending = { readonly history: string; readonly device: string; readonly reply: Accumulator }
+type Pending = { readonly history: string; readonly device: string; readonly reply: Accumulator; usage?: FoldUsage | undefined }
 type Span = { readonly from: number; readonly to: number }
 
 const isOwn = (tool: unknown): boolean => tool === OWN_TOOLS.zoom || tool === OWN_TOOLS.date
@@ -110,6 +112,7 @@ export class Filter {
     private readonly senders: Senders,
     private readonly wasImported: (session: string) => boolean = () => false,
     private readonly branches?: Branches,
+    private readonly tally?: Tally,
   ) {}
 
   async request(device: string, filtered: FilteredRequest, speaker: Speaker = {}): Promise<RequestAnswer> {
@@ -148,7 +151,9 @@ export class Filter {
   response({ id, body, endOfStream }: FilteredResponse): ResponseAnswer {
     const pending = this.pending.get(id)
     if (pending === undefined) return {}
-    const event = body as StreamEvent & { content?: Block[] }
+    const event = body as StreamEvent & { content?: Block[]; usage?: FoldUsage; message?: { usage?: FoldUsage } }
+    if (event.type === 'message_start') pending.usage = event.message?.usage
+    if (event.type === 'message') pending.usage = event.usage
     if (event.type === 'message' && Array.isArray(event.content)) {
       for (const block of event.content) pending.reply.add({ type: 'content_block_start', index: pending.reply.content.length, content_block: block })
     } else {
@@ -156,6 +161,7 @@ export class Filter {
     }
     if (endOfStream) {
       this.pending.delete(id)
+      this.tally?.add('turns', pending.usage)
       this.logReply(pending)
     }
     return {}
