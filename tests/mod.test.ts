@@ -29,11 +29,14 @@ const records = (fields: Record<string, Record<string, unknown>>): void => {
 }
 const asBranchOf = (source: string): void => records({ 'test-session': { forkedFrom: SessionId.parse(source), agent: AGENT }, [source]: { agent: AGENT } })
 
-const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string } = {}) => {
+const setup = (options: { folds?: object[]; setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string } = {}) => {
   if (options.branchOf !== undefined) asBranchOf(options.branchOf)
   setSystemTime(new Date(options.setUpAt ?? '2025-12-31T00:00:00.000Z'))
   const filters: { method: string; input: object }[] = []
   const asked: { method: string; args: unknown[]; device: string }[] = []
+  const folds = [...(options.folds ?? [])]
+  const pulls: string[] = []
+  const lines: { id: unknown; answer: unknown }[] = []
   const device = options.onDevice?.name ?? 'mac-studio'
   const answers: Record<string, (body: Record<string, unknown>) => { args: unknown[]; answer: unknown }> = {
     '/zoom': ({ history, zoom }) => ({ args: [history, zoom], answer: [{ type: 'text', text: '0+1|user: hello' }] }),
@@ -45,6 +48,15 @@ const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: strin
     program: 'totalrecall',
     ...(options.onDevice === undefined ? {} : { device: options.onDevice }),
     fetch: ({ path, body }: { path: string; body?: string }) => {
+      const input = JSON.parse(body ?? '{}') as Record<string, unknown>
+      if (path === '/fold') {
+        pulls.push(String(input['session']))
+        return { status: 200, text: JSON.stringify(folds.shift() ?? { waitMs: 30_000 }) }
+      }
+      if (path === '/line') {
+        lines.push({ id: input['id'], answer: input['answer'] })
+        return { status: 200, text: '{}' }
+      }
       const answered = answers[path]?.(JSON.parse(body ?? '{}') as Record<string, unknown>)
       if (answered === undefined) return { status: 404, text: 'No such route.' }
       asked.push({ method: path.slice(1), args: answered.args, device })
@@ -93,7 +105,7 @@ const setup = (options: { setUpAt?: string; onDevice?: { id: string; name: strin
     return {}
   }) as never
   tested.fakes.session.usage = (async () => ({ startedAt: Date.now(), context: { window: 1_000_000, breakdown: { agents: agents.map((agent) => ({ agentType: agent.name, source: 'userSettings' })) } }, rateLimits: [] })) as never
-  return { tested, filters, asked, ran, oneclaude }
+  return { tested, filters, asked, ran, oneclaude, pulls, lines }
 }
 
 const CHECKER = '5f0c8a52-7d4e-4c3b-9a61-2e8d4f1b7c90'
@@ -333,6 +345,59 @@ test('a session that never turned it on stays out of the filter', async () => {
   await tested.start()
   await tested.settle()
   expect(filters.map(({ method }) => method)).toEqual(['removeFilter'])
+})
+
+test('a session asks the model each fold its program hands out, and posts the model’s line back', async () => {
+  const fold = { id: 7, system: [{ text: 'You fold a chat.', cache: true }], content: [{ type: 'text', text: '<chat>\n</chat>', cache_control: { type: 'ephemeral' } }], maxTokens: 32_000, effort: 'high', thinking: true }
+  const { tested, pulls, lines } = setup({ folds: [{ fold }] })
+  const asked: unknown[] = []
+  tested.fakes.model.complete = (async (request: unknown) => (asked.push(request), { isAnswered: true, text: 'user: a line', usage: {} })) as never
+  await tested.add({ type: Prompt, text: 'hello' })
+  await tested.settle()
+  expect(asked).toEqual([{ model: 'haiku', system: [{ text: 'You fold a chat.', cache: true }], prompt: [{ role: 'user', content: fold.content }], maxTokens: 32_000, effort: 'high', thinking: true }])
+  expect(lines).toEqual([{ id: 7, answer: { isAnswered: true, text: 'user: a line', usage: {} } }])
+  expect(pulls).toEqual(['test-session', 'test-session'])
+})
+
+test('a fold the model fails is posted back as its failure, so the program decides whether to try again', async () => {
+  const fold = { id: 3, system: [{ text: 'You fold a chat.' }], content: [{ type: 'text', text: 'x' }], maxTokens: 32_000, effort: 'high', thinking: true }
+  const { tested, lines } = setup({ folds: [{ fold }] })
+  tested.fakes.model.complete = (async () => ({ isAnswered: false, reason: 'api-error', status: 529, error: 'overloaded', usage: {} })) as never
+  await tested.add({ type: Prompt, text: 'hello' })
+  await tested.settle()
+  expect(lines).toEqual([{ id: 3, answer: { isAnswered: false, reason: 'api-error', status: 529, usage: {} } }])
+})
+
+test('a session another session holds the folds for asks again only when the program says, and logs nothing', async () => {
+  const { tested, pulls } = setup()
+  const timers: number[] = []
+  tested.fakes.clock.after = ((ms: number, fire: () => unknown) => {
+    timers.push(ms)
+    const timer = ms === 30_000 ? undefined : setTimeout(fire, ms)
+    return { cancel: () => clearTimeout(timer) }
+  }) as never
+  await tested.add({ type: Prompt, text: 'hello' })
+  await tested.settle()
+  expect(pulls).toEqual(['test-session'])
+  expect(timers).toContain(30_000)
+  expect(tested.shown.debug.filter((line) => line.includes('summar'))).toEqual([])
+})
+
+test('a session whose program does not answer asks for folds again 30 seconds later, and logs it once', async () => {
+  const { tested } = setup({ isServing: false })
+  const later: (() => unknown)[] = []
+  tested.fakes.clock.after = ((ms: number, fire: () => unknown) => {
+    if (ms === 30_000) later.push(fire)
+    const timer = ms === 30_000 ? undefined : setTimeout(fire, ms)
+    return { cancel: () => clearTimeout(timer) }
+  }) as never
+  await tested.add({ type: Prompt, text: 'hello' })
+  await tested.settle()
+  expect(later.length).toBeGreaterThan(0)
+  for (const fire of later.splice(0)) await fire()
+  await tested.settle()
+  expect(later.length).toBeGreaterThan(0)
+  expect(tested.shown.debug.filter((line) => line.includes('summaries wait for the program')).length).toBe(1)
 })
 
 test('a recall session’s compaction starts the new context from the chat’s view, and no model runs', async () => {

@@ -3,9 +3,9 @@ import { join } from 'node:path'
 import { Branches } from './branches.ts'
 import { Chat } from './chat.ts'
 import { Compactor } from './compactor.ts'
-import { Filter, PLUGIN } from './filter.ts'
+import { Filter } from './filter.ts'
+import type { Model } from './folds.ts'
 import { Imports } from './import.ts'
-import type { Pool } from './pool.ts'
 import type { Senders } from './senders.ts'
 import { Sessions } from './sessions.ts'
 
@@ -39,7 +39,7 @@ export class Histories {
 
   constructor(
     private readonly root: string,
-    private readonly pool: Pool,
+    private readonly model: Model,
     private readonly senders: Senders,
   ) {
     for (const key of [EVERYTHING, ...keysIn(root)]) this.get(key)
@@ -56,7 +56,7 @@ export class Histories {
     const folder = folderOf(this.root, key)
     mkdirSync(folder, { recursive: true })
     const chat = new Chat(folder)
-    const compactor = new Compactor(chat, this.pool, `${PLUGIN}-compaction`)
+    const compactor = new Compactor(chat, this.model)
     const sessions = new Sessions(join(folder, 'sessions'))
     const imports = new Imports(chat, sessions, join(folder, 'imported.json'))
     const branches = new Branches(join(folder, 'branches'), chat)

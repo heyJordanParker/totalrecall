@@ -1,21 +1,17 @@
+import type { FoldAnswer } from '../../src/protocol.ts'
 import { LINE_BYTES, type Chat, type ChatEvents } from './chat.ts'
+import type { Model } from './folds.ts'
 import { imageBlock } from './history.ts'
-import { PoolError, textOf, type Block, type Pool, type Reply } from './pool.ts'
+import type { Block } from './pool.ts'
 import { compressTask, headBytes, mergeTask, SYSTEM, tooLong } from './prompt.ts'
-import { CACHE, chatBlocks, mark, markedEnd, type Place } from './render.ts'
+import { CACHE, chatBlocks, mark, type Place } from './render.ts'
 import { children, end, first, flat, name, render, slot, type Line } from './view.ts'
 
-export const COMPACTION_MODEL = 'claude-haiku-5-5'
 export const AT_ONCE = 64
 const TRIES = 5
 const LONGEST_WAIT_MS = 60_000
-const COMPACTION_SYSTEM: readonly Block[] = markedEnd(
-  [
-    { type: 'text', text: "You are Claude Code, Anthropic's official CLI for Claude." },
-    { type: 'text', text: SYSTEM },
-  ],
-  CACHE,
-)
+const MAX_TOKENS = 32_000
+const LASTING_STATUSES = new Set([400, 413])
 
 type Side = 0 | 1
 type Waiter = { readonly before: number; readonly resolve: () => void }
@@ -43,8 +39,7 @@ export class Compactor implements ChatEvents {
 
   constructor(
     private readonly chat: Chat,
-    private readonly pool: Pool,
-    private readonly sessionId: string,
+    private readonly model: Model,
     private readonly wait: (ms: number) => Promise<unknown> = (ms) => Bun.sleep(ms),
   ) {}
 
@@ -147,20 +142,12 @@ export class Compactor implements ChatEvents {
     const content = [...view.blocks, ...this.task(line, source)]
     const places: Place[] = view.marked >= 0 ? [{ message: 0, block: view.marked }] : []
     const prefix = String(Bun.hash(JSON.stringify(view.blocks.slice(0, view.marked + 1))))
-    const headers = { 'anthropic-version': '2023-06-01', 'x-claude-code-session-id': this.sessionId }
     const lines: string[] = []
     for (let note: Block[] = []; lines.length < TRIES; ) {
-      const body = {
-        model: COMPACTION_MODEL,
-        max_tokens: 32_000,
-        system: COMPACTION_SYSTEM,
-        thinking: { type: 'adaptive' },
-        output_config: { effort: 'high' },
-        messages: mark([{ role: 'user', content: [...content, ...note] }], places, CACHE),
-      }
-      const reply = await this.patiently(line, () => this.whileWriting(prefix, (started) => this.pool.complete(body, headers, started)))
-      const isWhole = reply !== undefined && (reply.stopReason === 'end_turn' || reply.stopReason === 'stop_sequence')
-      const text = isWhole ? textOf(reply.content).replace(/^\d+\+\d+\|/, '') : ''
+      const [asked] = mark([{ role: 'user', content: [...content, ...note] }], places, CACHE)
+      const fold = { system: [{ text: SYSTEM, cache: true as const }], content: asked!.content as Block[], maxTokens: MAX_TOKENS, effort: 'high', thinking: true }
+      const answer = await this.patiently(line, () => this.whileWriting(prefix, () => this.model(fold)))
+      const text = answer?.isAnswered === true ? answer.text.trim().replace(/^\d+\+\d+\|/, '') : ''
       if (text === '') break
       lines.push(text)
       if (Buffer.byteLength(text) <= LINE_BYTES) break
@@ -171,35 +158,34 @@ export class Compactor implements ChatEvents {
     this.chat.build(line, best ?? headBytes(flat(source), LINE_BYTES))
   }
 
-  private async patiently(line: Line, call: () => Promise<Reply>): Promise<Reply | undefined> {
+  private async patiently(line: Line, call: () => Promise<FoldAnswer>): Promise<FoldAnswer | undefined> {
     for (let attempt = 0; ; attempt += 1) {
-      try {
-        const reply = await call()
+      const answer = await call()
+      if (answer.isAnswered || answer.reason === 'empty-reply') {
         if (attempt > 0) console.error(`totalrecall: the compaction of ${name(line)} went through after ${attempt + 1} tries`)
-        return reply
-      } catch (error) {
-        if (error instanceof PoolError && error.isLasting) {
-          console.error(`totalrecall: the pool refused the compaction of ${name(line)} for good: ${error.message}`)
-          return undefined
-        }
-        if (attempt === 0) console.error(`totalrecall: the compaction of ${name(line)} waits to try again: ${error instanceof Error ? error.message : String(error)}`)
-        await this.wait(error instanceof PoolError && error.retryAfterMs !== undefined ? error.retryAfterMs : Math.min(1000 * 2 ** attempt, LONGEST_WAIT_MS))
+        return answer
       }
+      if (answer.reason === 'refused' || (answer.reason === 'api-error' && typeof answer.status === 'number' && LASTING_STATUSES.has(answer.status))) {
+        console.error(`totalrecall: the model refused the compaction of ${name(line)} for good: ${answer.reason}${typeof answer.status === 'number' ? ` ${answer.status}` : ''}`)
+        return undefined
+      }
+      if (attempt === 0) console.error(`totalrecall: the compaction of ${name(line)} waits to try again: ${answer.reason}${typeof answer.status === 'number' ? ` ${answer.status}` : ''}`)
+      await this.wait(Math.min(1000 * 2 ** attempt, LONGEST_WAIT_MS))
     }
   }
 
-  private async whileWriting<T>(prefix: string, call: (started: () => void) => Promise<T>): Promise<T> {
+  private async whileWriting<T>(prefix: string, call: () => Promise<T>): Promise<T> {
     const writer = this.writing.get(prefix)
     if (writer !== undefined) {
       await writer
-      return call(() => {})
+      return call()
     }
-    let started = (): void => {}
-    this.writing.set(prefix, new Promise((resolve) => (started = resolve)))
+    let done = (): void => {}
+    this.writing.set(prefix, new Promise((resolve) => (done = resolve)))
     try {
-      return await call(started)
+      return await call()
     } finally {
-      started()
+      done()
       this.writing.delete(prefix)
     }
   }

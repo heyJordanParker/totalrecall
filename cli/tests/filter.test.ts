@@ -5,7 +5,9 @@ import { join } from 'node:path'
 import { Chat } from '../src/chat.ts'
 import { Compactor } from '../src/compactor.ts'
 import { Filter, OWN_TOOLS, type Tool } from '../src/filter.ts'
-import { Pool, type Block } from '../src/pool.ts'
+import type { Model } from '../src/folds.ts'
+import type { Block } from '../src/pool.ts'
+import type { Fold, FoldAnswer } from '../../src/protocol.ts'
 import { SYSTEM } from '../src/prompt.ts'
 import { Senders } from '../src/senders.ts'
 import { Sessions } from '../src/sessions.ts'
@@ -16,33 +18,22 @@ afterEach(() => {
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
 
-type Call = { body: { messages: { role: string; content: Block[] }[]; model: string; system: Block[]; tools: Tool[] }; headers: Record<string, string> }
 
-const sse = (text: string, stop = 'end_turn'): Response => {
-  const events = [
-    { type: 'message_start', message: { id: 'm', role: 'assistant', content: [] } },
-    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
-    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } },
-    { type: 'content_block_stop', index: 0 },
-    { type: 'message_delta', delta: { stop_reason: stop } },
-    { type: 'message_stop' },
-  ]
-  return new Response(events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''))
-}
+const said = (text: string): FoldAnswer => ({ isAnswered: true, text })
 
 const briefly = () => Bun.sleep(1)
 
-const setup = (lines: (string | Response)[] = []) => {
+const setup = (lines: (string | FoldAnswer | Promise<FoldAnswer>)[] = []) => {
   const folder = mkdtempSync(join(tmpdir(), 'totalrecall-'))
   folders.push(folder)
-  const calls: Call[] = []
-  const send = (async (_url: string, init: RequestInit) => {
-    calls.push({ body: JSON.parse(String(init.body)), headers: init.headers as Record<string, string> })
+  const calls: Fold[] = []
+  const model: Model = async (fold) => {
+    calls.push(fold)
     const next = lines.shift() ?? 'user: a summary'
-    return typeof next === 'string' ? sse(next) : next
-  }) as unknown as typeof fetch
+    return typeof next === 'string' ? said(next) : next
+  }
   const chat = new Chat(folder)
-  const compactor = new Compactor(chat, new Pool('http://pool', send), 'totalrecall-compaction', briefly)
+  const compactor = new Compactor(chat, model, briefly)
   chat.listen(compactor)
   const sessions = new Sessions(join(folder, 'sessions'))
   const imported = new Set<string>()
@@ -470,10 +461,7 @@ test('a long message waits for its summary before the next turn reads the view',
     body: body([long, { role: 'assistant', content: [{ type: 'text', text: 'ok' }] }, { role: 'user', content: [{ type: 'text', text: 'next' }] }]),
   })
   expect(calls.length).toBe(1)
-  expect(calls[0]!.body.model).toBe('claude-haiku-5-5')
-  expect(calls[0]!.headers['x-claude-code-session-id']).toBe('totalrecall-compaction')
-  expect(calls[0]!.headers['x-oneclaude-cache-key']).toBeUndefined()
-  expect(String(calls[0]!.body.messages[0]!.content.at(-2)!['text'])).toStartWith('Compaction: compress message 0 into one line')
+  expect(String(calls[0]!.content.at(-2)!['text'])).toStartWith('Compaction: compress message 0 into one line')
   const opening = (answer.body as { messages: { content: Block[] }[] }).messages[0]!.content
   expect(opening[0]!['text']).toBe('<chat>\n0+1|user: asked for a long thing\n1+1|claude: ok\n</chat>')
   expect(chat.text({ l: 0, i: 0 })).toBe('user: asked for a long thing')
@@ -484,9 +472,9 @@ test('a turn gets its view only after every earlier message is summarized, howev
   folders.push(folder)
   let release: () => void = () => {}
   const released = new Promise<void>((resolve) => (release = resolve))
-  const send = (async () => (await released, sse('user: asked for a long thing'))) as unknown as typeof fetch
+  const model: Model = async () => (await released, said('user: asked for a long thing'))
   const chat = new Chat(folder)
-  const compactor = new Compactor(chat, new Pool('http://pool', send), 'totalrecall-compaction', briefly)
+  const compactor = new Compactor(chat, model, briefly)
   chat.listen(compactor)
   const filter = new Filter(chat, compactor, new Sessions(join(folder, 'sessions')), NO_CMOD)
   const long = { role: 'user', content: [{ type: 'text', text: 'x'.repeat(2_000) }] }
@@ -508,9 +496,9 @@ test('a summary the pool is too busy for is tried again by itself, so the next t
   const folder = mkdtempSync(join(tmpdir(), 'totalrecall-'))
   folders.push(folder)
   let isFailing = true
-  const send = (async () => (isFailing ? new Response('overloaded', { status: 529 }) : sse('user: asked for a long thing'))) as unknown as typeof fetch
+  const model: Model = async () => (isFailing ? { isAnswered: false, reason: 'api-error', status: 529 } : said('user: asked for a long thing'))
   const chat = new Chat(folder)
-  const compactor = new Compactor(chat, new Pool('http://pool', send), 'totalrecall-compaction', briefly)
+  const compactor = new Compactor(chat, model, briefly)
   chat.listen(compactor)
   const filter = new Filter(chat, compactor, new Sessions(join(folder, 'sessions')), NO_CMOD)
   const long = { role: 'user', content: [{ type: 'text', text: 'x'.repeat(2_000) }] }
@@ -613,13 +601,8 @@ test('an imported backlog is summarized from the moment it lands, before any tur
   const { chat, calls } = setup(['user: an old long question'])
   chat.logImported([{ kind: 'user', text: 'w'.repeat(1_000), date: '2026-06-01T10:00:00.000Z' }])
   await Bun.sleep(50)
-  const compaction = calls[0]!.body
-  expect(compaction.system.map((block) => block['text'])).toEqual(["You are Claude Code, Anthropic's official CLI for Claude.", SYSTEM])
-  expect(calls[0]!.headers['x-claude-code-session-id']).toBe('totalrecall-compaction')
-  expect(compaction.tools).toBeUndefined()
-  expect((compaction as unknown as { output_config: unknown }).output_config).toEqual({ effort: 'high' })
-  expect(compaction.messages.length).toBe(1)
-  expect(compaction.messages[0]!.content.map((block) => String(block['text']).slice(0, 40))).toEqual(['<chat>\n</chat>', 'Compaction: compress message 0 into one ', '\n</input>'])
+  expect(calls[0]).toMatchObject({ system: [{ text: SYSTEM, cache: true }], maxTokens: 32_000, effort: 'high', thinking: true })
+  expect(calls[0]!.content.map((block) => String(block['text']).slice(0, 40))).toEqual(['<chat>\n</chat>', 'Compaction: compress message 0 into one ', '\n</input>'])
   expect(chat.text({ l: 0, i: 0 })).toBe('user: an old long question')
 })
 
@@ -631,7 +614,7 @@ test('a picture in a tool result is kept with its message, and its summary is wr
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING, call, result]) })
   await Bun.sleep(50)
   expect(chat.message(2)).toMatchObject({ kind: 'echo', text: '[image]', images: [{ media_type: 'image/png', data: 'iVBORw0KGgo=' }] })
-  const task = calls[0]!.body.messages[0]!.content.slice(-3)
+  const task = calls[0]!.content.slice(-3)
   expect(String(task[0]!['text'])).toEndWith('<input>\necho: [image]')
   expect(task[1]).toEqual(picture)
   expect(task[2]).toMatchObject({ type: 'text', text: '\n</input>' })
@@ -643,14 +626,19 @@ test('a line over 512 bytes is asked for again with only a note added, never the
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([{ role: 'user', content: [{ type: 'text', text: 'z'.repeat(1_000) }] }]) })
   await Bun.sleep(50)
   expect(calls.length).toBe(2)
-  const first = calls[0]!.body.messages
-  const retry = calls[1]!.body.messages
-  expect(retry.map((message) => message.role)).toEqual(['user'])
-  expect(retry[0]!.content.slice(0, -1).map((block) => block['text'])).toEqual(first[0]!.content.map((block) => block['text']))
-  expect(String(retry[0]!.content.at(-1)!['text'])).toStartWith('Too long: your last line for this <input> was 600 bytes,')
-  expect(marks(retry)).toBe(0)
-  expect(marks(calls[1]!.body.system)).toBe(1)
+  const first = calls[0]!.content
+  const retry = calls[1]!.content
+  expect(retry.slice(0, -1).map((block) => block['text'])).toEqual(first.map((block) => block['text']))
+  expect(String(retry.at(-1)!['text'])).toStartWith('Too long: your last line for this <input> was 600 bytes,')
+  expect(marks(retry)).toBe(marks(first))
   expect(chat.text({ l: 0, i: 0 })).toBe('user: short enough')
+})
+
+test('a fold a recall session asks the model for passes the filter untouched, and the chat logs none of it', async () => {
+  const { filter, chat } = setup()
+  const fold = { model: 'claude-haiku-5-5', max_tokens: 32_000, system: SYSTEM_BLOCKS, messages: [{ role: 'user', content: [{ type: 'text', text: '<chat>\n</chat>' }, { type: 'text', text: 'Compaction: compress message 0 into one line' }] }] }
+  expect(await filter.request(DEVICE, { id: 'f1', path: '/v1/messages', headers: HEADERS, body: fold })).toEqual({})
+  expect(chat.total).toBe(0)
 })
 
 test('a message the model writes no line for gets its source cut to 512 bytes as its line', async () => {
@@ -660,8 +648,8 @@ test('a message the model writes no line for gets its source cut to 512 bytes as
   expect(chat.text({ l: 0, i: 0 })).toBe(`user: ${'q'.repeat(506)}`)
 })
 
-test('a reply the model stopped before its end is never a line: the source cut to 512 bytes is', async () => {
-  const { filter, chat } = setup([sse('user: I won', 'refusal')])
+test('a reply the model never gave is never a line: the source cut to 512 bytes is', async () => {
+  const { filter, chat } = setup([{ isAnswered: false, reason: 'empty-reply' }])
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([{ role: 'user', content: [{ type: 'text', text: 'q'.repeat(1_000) }] }]) })
   await Bun.sleep(50)
   expect(chat.text({ l: 0, i: 0 })).toBe(`user: ${'q'.repeat(506)}`)
@@ -678,8 +666,16 @@ test('a session the import brought in logs only what follows when recall turns o
   expect((answer.body as { messages: { content: Block[] }[] }).messages[0]!.content.at(-1)!['text']).toBe('next')
 })
 
-test('a message the pool refuses for good gets its source cut to 512 bytes, and a busy pool is waited out', async () => {
-  const { filter, chat, calls } = setup([new Response('busy', { status: 429 }), new Response('bad image', { status: 400 })])
+test('a fold the session could not ask the model for at all gets its source cut to 512 bytes', async () => {
+  const { filter, chat, calls } = setup([{ isAnswered: false, reason: 'refused' }])
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([{ role: 'user', content: [{ type: 'text', text: 'q'.repeat(1_000) }] }]) })
+  await Bun.sleep(50)
+  expect(calls.length).toBe(1)
+  expect(chat.text({ l: 0, i: 0 })).toBe(`user: ${'q'.repeat(506)}`)
+})
+
+test('a message the model refuses for good gets its source cut to 512 bytes, and a busy model is waited out', async () => {
+  const { filter, chat, calls } = setup([{ isAnswered: false, reason: 'api-error', status: 429 }, { isAnswered: false, reason: 'api-error', status: 400 }])
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([{ role: 'user', content: [{ type: 'text', text: 'q'.repeat(1_000) }] }]) })
   await Bun.sleep(50)
   expect(calls.length).toBe(2)
@@ -703,7 +699,7 @@ test('a failed tool result logs as an error', async () => {
 })
 
 test('a turn’s view leaves out imported lines not summarized yet, and shows the imported AI as ai', async () => {
-  const { filter, chat } = setup([new Response(new ReadableStream({ start: () => {} }))])
+  const { filter, chat } = setup([new Promise<FoldAnswer>(() => {})])
   chat.logImported([
     { kind: 'note', text: 'Claude Code session in /work on mac, from 2026-06-01 10:00 (imported)', date: '2026-06-01T10:00:00.000Z' },
     { kind: 'claude', text: 'an old reply', date: '2026-06-01T10:00:01.000Z' },

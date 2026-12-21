@@ -2,8 +2,8 @@ import { mkdirSync } from 'node:fs'
 import { AT_ONCE } from './compactor.ts'
 import { Histories } from './histories.ts'
 import { runImport } from './import.ts'
-import { Pool } from './pool.ts'
-import { imports, onFilter, recall } from './routes.ts'
+import { Folds } from './folds.ts'
+import { folding, imports, onFilter, recall } from './routes.ts'
 import { cmodJson, Senders } from './senders.ts'
 import { PORT, poolAddresses, poolUrl } from './service.ts'
 import plugin from '../../.claude-plugin/plugin.json' with { type: 'json' }
@@ -19,6 +19,7 @@ const notJson = (request: Request): Response => {
 }
 
 const POOL_CHECK_MS = 60_000
+const REPORT_MS = 3_600_000
 
 const isPoolHere = (): Promise<boolean> =>
   poolAddresses().then(
@@ -32,7 +33,12 @@ const isPoolHere = (): Promise<boolean> =>
 const serve = async (folder: string): Promise<void> => {
   while (!(await isPoolHere())) await Bun.sleep(POOL_CHECK_MS)
   mkdirSync(folder, { recursive: true })
-  const histories = new Histories(folder, new Pool(poolUrl()), new Senders(cmodJson))
+  const folds = new Folds()
+  setInterval(() => {
+    const report = folds.report()
+    if (report !== undefined) console.error(report)
+  }, REPORT_MS).unref()
+  const histories = new Histories(folder, folds.complete, new Senders(cmodJson))
   const error = (failure: Error): Response => {
     console.error(`totalrecall: ${failure.message}`)
     return new Response(failure.message, { status: 500 })
@@ -45,7 +51,7 @@ const serve = async (folder: string): Promise<void> => {
       const url = new URL(request.url)
       const input = await bodyOf(request)
       if (input === undefined) return notJson(request)
-      return imports(histories, url.pathname, input) ?? recall(histories, url.pathname, input) ?? (await onFilter(histories.get(url.searchParams.get('history') ?? undefined), url, input))
+      return imports(histories, url.pathname, input) ?? recall(histories, url.pathname, input) ?? (await folding(folds, url.pathname, input, request.signal)) ?? (await onFilter(histories.get(url.searchParams.get('history') ?? undefined), url, input))
     },
     error,
   })

@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { folderOf, Histories } from '../src/histories.ts'
-import { Pool } from '../src/pool.ts'
+import type { Model } from '../src/folds.ts'
 import { recall } from '../src/routes.ts'
 import { Senders } from '../src/senders.ts'
 
@@ -12,7 +12,7 @@ const NO_CMOD = new Senders(async (args) => {
 })
 
 const root = () => mkdtempSync(join(tmpdir(), 'histories-'))
-const pool = new Pool('http://127.0.0.1:9')
+const model: Model = async () => ({ isAnswered: false, reason: 'api-error', status: 500 })
 
 test('the global history stays where the one chat always lived, and every other history gets its own folder', () => {
   expect(folderOf('/data', 'everything')).toBe('/data')
@@ -27,24 +27,24 @@ test('a history that names no scope, no agent, or a place its scope does not tak
 
 test('each history keeps its own messages, and comes back after a restart', () => {
   const folder = root()
-  const histories = new Histories(folder, pool, NO_CMOD)
+  const histories = new Histories(folder, model, NO_CMOD)
   histories.get('user/architect').chat.log('user', 'only the architect reads this')
   expect(histories.get('everything').chat.total).toBe(0)
   expect(histories.get('user/architect').chat.total).toBe(1)
-  const again = new Histories(folder, pool, NO_CMOD)
+  const again = new Histories(folder, model, NO_CMOD)
   expect(again.get('user/architect').chat.rendered()).toEqual(['0+1|user: only the architect reads this'])
   expect(again.get().chat.total).toBe(0)
 })
 
 test('a team’s view names the agent that wrote each message', () => {
-  const { chat } = new Histories(root(), pool, NO_CMOD).get('project/shop/~/shop')
+  const { chat } = new Histories(root(), model, NO_CMOD).get('project/shop/~/shop')
   chat.log('user', 'plan the funnel', [], 'architect')
   chat.log('claude', 'triaged', [], 'triage')
   expect(chat.rendered()).toEqual(['0+1|user: [architect] plan the funnel', '1+1|claude: [triage] triaged'])
 })
 
 test('the program answers zoom, date, agent, and view on its own address, from the history each call names', async () => {
-  const histories = new Histories(root(), pool, NO_CMOD)
+  const histories = new Histories(root(), model, NO_CMOD)
   histories.get('user/architect').chat.log('user', 'only the architect reads this')
   const asked = async (path: string, input: Record<string, unknown>) => recall(histories, path, input)?.json()
   expect(await asked('/zoom', { history: 'user/architect', zoom: { id: 0, n: 1 } })).toEqual([{ type: 'text', text: '0|user: only the architect reads this' }])

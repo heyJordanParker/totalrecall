@@ -4,10 +4,11 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Chat, type Entry as Imported } from '../src/chat.ts'
-import { COMPACTION_MODEL, Compactor } from '../src/compactor.ts'
+import { Compactor } from '../src/compactor.ts'
+import type { Model } from '../src/folds.ts'
 import { Filter, OWN_TOOLS, type Tool } from '../src/filter.ts'
 import type { ApiMessage } from '../src/history.ts'
-import { Pool, type Block } from '../src/pool.ts'
+import type { Block } from '../src/pool.ts'
 import { Senders } from '../src/senders.ts'
 import { Sessions } from '../src/sessions.ts'
 
@@ -151,22 +152,6 @@ const events = (block: Block, stop: string): object[] => [
   { type: 'message_stop' },
 ]
 
-const stream = (all: object[]): Response => {
-  const sse = (some: object[]): Uint8Array => new TextEncoder().encode(some.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(''))
-  const ms = span(3000, 9000)
-  return new Response(
-    new ReadableStream({
-      start(out) {
-        later(FIRST, () => out.enqueue(sse(all.slice(0, 1))))
-        later(ms, () => {
-          out.enqueue(sse(all.slice(1)))
-          out.close()
-        })
-      },
-    }),
-  )
-}
-
 const taskSize = (messages: ApiMessage[]): number => {
   const content = messages[0]!.content as Block[]
   const close = content.findIndex((block) => String(block['text'] ?? '').endsWith('</chat>'))
@@ -178,16 +163,22 @@ const replay = () => {
   folders.push(folder)
   const uses: Uses = { turn: { read: 0, write: 0, input: 0, n: 0 }, compaction: { read: 0, write: 0, input: 0, n: 0 } }
   const anthropic = cached()
-  const send = (async (_url: string, init: RequestInit) => {
-    const body = JSON.parse(String(init.body)) as Body
-    expect(body.model).toBe(COMPACTION_MODEL)
+  const model: Model = async (fold) => {
+    const body: Body = {
+      model: 'haiku',
+      thinking: fold.thinking,
+      output_config: { effort: fold.effort },
+      system: [{ type: 'text', text: "You are Claude Code, Anthropic's official CLI for Claude." }, ...fold.system.map(({ text, cache }) => ({ type: 'text', text, ...(cache === undefined ? {} : { cache_control: { type: 'ephemeral' } }) }))],
+      messages: [{ role: 'user', content: [...fold.content] }],
+    }
     count(anthropic(body), uses.compaction, taskSize(body.messages))
-    const isRetry = (body.messages[0]!.content as Block[]).some((block) => String(block['text'] ?? '').startsWith('Too long:'))
+    const isRetry = fold.content.some((block) => String(block['text'] ?? '').startsWith('Too long:'))
     const line = `user: ${'x'.repeat(!isRetry && rand() < 0.25 ? 600 : 120 + Math.floor(rand() * 330))}`
-    return stream(events({ type: 'text', text: line }, 'end_turn'))
-  }) as unknown as typeof fetch
+    await after(span(3000, 9000))
+    return { isAnswered: true, text: line }
+  }
   const chat = new Chat(join(folder, 'chat'))
-  const compactor = new Compactor(chat, new Pool('http://pool', send), 'totalrecall-compaction', (ms) => after(ms))
+  const compactor = new Compactor(chat, model, (ms) => after(ms))
   chat.listen(compactor)
   const filter = new Filter(chat, compactor, new Sessions(join(folder, 'sessions')), new Senders(async (args) => { throw new Error(`no cmod in this test: ${args.join(' ')}`) }))
   const history: ApiMessage[] = []

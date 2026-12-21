@@ -6,7 +6,8 @@ import { imageBlock } from './history.ts'
 import type { Imported } from './import.ts'
 import type { Block } from './pool.ts'
 import { chatBlocks } from './render.ts'
-import type { Zoom } from '../../src/protocol.ts'
+import type { FoldAnswer, Zoom } from '../../src/protocol.ts'
+import type { Folds } from './folds.ts'
 import { children, render } from './view.ts'
 
 export const zoom = ({ chat, branches }: Pick<History, 'chat' | 'branches'>, input: Zoom): Block[] => {
@@ -56,6 +57,15 @@ export const imports = (histories: Histories, path: string, input: Record<string
   const { imports } = histories.get()
   if (path === '/imported') return Response.json(imports.state())
   if (path === '/import') return Response.json({ messages: imports.add(input['sessions'] as Imported[]) })
+  return undefined
+}
+
+export const folding = async (folds: Folds, path: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<Response | undefined> => {
+  if (path === '/fold') return Response.json(await folds.pull(String(input['session']), signal))
+  if (path === '/line') {
+    folds.answer(Number(input['id']), input['answer'] as FoldAnswer)
+    return Response.json({})
+  }
   return undefined
 }
 

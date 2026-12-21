@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.8.8]
+
+### Changed
+- Summaries now come from the model through Claude Code's own login, asked by one open session with total recall installed at a time, so total recall's program no longer reaches the model itself. They still see a message's images and still read the chat from the cache.
+
 ## [0.8.7]
 
 ### Fixed
