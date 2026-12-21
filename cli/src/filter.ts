@@ -83,6 +83,15 @@ const cacheOf = (request: Body): CacheMark => {
   return (blocks.find((block) => block['cache_control'] !== undefined)?.['cache_control'] as CacheMark | undefined) ?? CACHE
 }
 
+const afterAnswers = <M extends { readonly role: string }>(messages: readonly M[], answers: number): M => {
+  let seen = 0
+  for (const message of messages) {
+    if (message.role === 'assistant') seen += 1
+    else if (seen === answers) return message
+  }
+  return messages.at(-1)!
+}
+
 const joined = (messages: ApiMessage[]): ApiMessage[] => {
   const out: (ApiMessage & { content: Block[] })[] = []
   for (const message of messages) {
@@ -93,7 +102,7 @@ const joined = (messages: ApiMessage[]): ApiMessage[] => {
   return out
 }
 
-type Note = { readonly text: string; message?: number }
+type Note = { readonly text: string; answers?: number }
 
 export class Filter {
   private readonly pending = new Map<string, Pending>()
@@ -317,8 +326,8 @@ export class Filter {
       else out.push({ ...message, content: [...blocksOf(message)] })
     }
     for (const note of notes) {
-      note.message ??= out.length - 1
-      out[note.message]?.content.push({ type: 'text', text: note.text })
+      note.answers ??= out.filter((message) => message.role === 'assistant').length
+      afterAnswers(out, note.answers).content.push({ type: 'text', text: note.text })
     }
     places.push({ message: out.length - 1, block: out.at(-1)!.content.length - 1 })
     const cache = cacheOf(request)

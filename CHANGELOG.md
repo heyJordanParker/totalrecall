@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.8.10]
+
+### Fixed
+- A branched session's turn no longer fails with "This model does not support assistant message prefill" when a branch opens while it runs.
+
 ## [0.8.9]
 
 ### Changed

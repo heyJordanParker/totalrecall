@@ -140,6 +140,25 @@ test('a branch that opens while a turn runs shows at the end of that turn’s ne
   expect(again.flatMap((message) => message.content).filter((block) => block['text'] === line)).toHaveLength(1)
 })
 
+test('a branch that opens beside a message Claude Code sends once keeps its note out of every assistant message', async () => {
+  const { filter } = setup()
+  setSystemTime(new Date('2026-12-17T01:02:00.000Z'))
+  const asked = said('plan the release')
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: headers('s1'), body: body([asked]) }, BRANCHED)
+  const call = { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'git log' } }
+  answer(filter, 'r1', call)
+  await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: headers('copy'), body: body([said('fix the login bug')]) }, { ...BRANCHED, copyOf: 's1' })
+  const result = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a1b2 release 0.7' }] }
+  const once = { role: 'system', content: [{ type: 'text', text: '<system-reminder>The release branch is protected.</system-reminder>' }] }
+  await filter.request(DEVICE, { id: 'r3', path: '/v1/messages', headers: headers('s1'), body: body([asked, { role: 'assistant', content: [call] }, result, once]) }, BRANCHED)
+  const next = { type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'git tag' } }
+  answer(filter, 'r3', next)
+  const later = await filter.request(DEVICE, { id: 'r4', path: '/v1/messages', headers: headers('s1'), body: body([asked, { role: 'assistant', content: [call] }, result, { role: 'assistant', content: [next] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't2', content: 'v0.7.34' }] }]) }, BRANCHED)
+  const sent = (later.body as { messages: { role: string; content: Block[] }[] }).messages
+  expect(sent.filter((message) => message.role === 'assistant').map((message) => message.content.map((block) => block.type))).toEqual([['tool_use'], ['tool_use']])
+  expect(sent.flatMap((message) => message.content).filter((block) => String(block['text']).startsWith('Branch "fix the login bug" opened at 01:02.'))).toHaveLength(1)
+})
+
 test('a branch named by a long first line carries no space at the end of its name', async () => {
   const { branches, filter } = setup()
   setSystemTime(new Date('2026-12-17T01:02:00.000Z'))
