@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.0]
+
+### Changed
+- An agent that runs branches is one agent on the Board. Each branch's inbox lists only the threads it works on, and a post, a label, a claim, or a block in a thread another branch works on is refused, with the command that hands that branch the words. Before, a branch opened the whole inbox, and several could give a verdict on one plan. It needs cmod 33.8.
+
 ## [0.11.4]
 
 ### Fixed

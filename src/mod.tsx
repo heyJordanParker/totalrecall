@@ -1,4 +1,4 @@
-import { agents, board, commands, defineMod, device, http, longestMs, model, Note, Prompt, provide, providers, Reply, SessionId, sessions, ToolCall, ToolResult, type Agent, type Mail, type Message, type Session, type Turn } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, board, commands, defineMod, device, http, longestMs, model, Note, Prompt, provide, providers, Reply, SessionId, sessions, ToolCall, ToolResult, type Agent, type BoardCall, type BoardCallAnswer, type BoardInboxPage, type BoardInboxQuery, type Mail, type Message, type Session, type Turn } from '../node_modules/@cmodjs/core/mod.js'
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
@@ -6,6 +6,7 @@ import { page } from './clip.js'
 import { holderOf, TwoChats, type Reach } from './holder.js'
 import type { Block, Device, FilterMetadata, FoldAnswer, HandedFold, Pulled, Recall as Shown, Zoom } from './protocol.js'
 import { initialState } from './state.js'
+import { decide, HEARD } from './threads.js'
 
 const NAME = 'totalrecall'
 const FILTER = 'totalrecall/Filter'
@@ -21,6 +22,7 @@ const LINES = ['linear', 'branched'] as const
 type Lines = (typeof LINES)[number]
 type Recall = { readonly memory?: Memory | 'off'; readonly team?: string; readonly history?: Lines; readonly agent?: string }
 const FIRST_LINE_CHARACTERS = 80
+const INBOX_ITEMS = 50
 const HOME = /^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(?=\/|$)/
 
 const recallIn = (value: unknown): Recall => {
@@ -286,6 +288,7 @@ export const totalrecall = defineMod({
     let failures = 0
     let problem: string | undefined
     const reconcile = (trigger: string): void => {
+      void hearBoard().catch(() => undefined)
       rest?.stop()
       rest = undefined
       if (isTrying) {
@@ -383,18 +386,18 @@ export const totalrecall = defineMod({
 
     const askedHere = async (mail: Mail, answered: readonly Mail[]): Promise<boolean> => {
       if (typeof mail.replyTo === 'number') return answered.some(isOwn)
-      const message = eventIn(mail.text)?.message
-      if (message?.thread !== undefined && message.thread in mod.state.session.conversations) return false
-      const replied = [message?.thread, message?.re, message?.replyTo].flatMap((id) => (typeof id === 'string' ? [repliedAt.get(id)] : [])).filter((at) => at !== undefined).sort().at(-1)
-      if (await isOpenSince(replied)) return true
+      const thread = threadOf(mail)
+      if (thread !== undefined) return mod.state.session.conversations[thread] === String(sessions.current.id) && (await openTurn()) !== undefined
       return typeof mail.from === 'string' && isOpenSince(wroteAt.get(mail.from))
     }
 
-    type BoardEvent = { message?: { text?: unknown; thread?: string; re?: string; replyTo?: string | null } }
+    type BoardEvent = { message?: { text?: unknown; thread?: string } }
     const eventIn = (text: string): BoardEvent | undefined => {
       const event = /^<board-event>([\s\S]*)<\/board-event>\s*$/.exec(text.trim())?.[1]
       return event === undefined ? undefined : (JSON.parse(event) as BoardEvent)
     }
+
+    const threadOf = (mail: Mail): string | undefined => eventIn(mail.text)?.message?.thread
 
     const titleOf = (text: string): string => {
       const event = eventIn(text)
@@ -402,20 +405,51 @@ export const totalrecall = defineMod({
       return (read.split('\n').find((line) => line.trim() !== '') ?? sessions.current.title).trim().slice(0, FIRST_LINE_CHARACTERS)
     }
 
-    const repliedAt = new Map<string, string>()
     const wroteAt = new Map<string, string>()
     sessions.current.beforeSend(async (mail) => {
       const to = mail.to ?? mail.session
       if (typeof to === 'string') wroteAt.set(to, new Date().toISOString())
       return undefined
     })
-    board.beforePost(async (write) => {
-      if (write.action !== 'reply') return undefined
-      const at = new Date().toISOString()
-      repliedAt.set(write.target, at)
-      void board.thread(write.target).then(({ message }) => repliedAt.set(message.id, at)).catch(() => undefined)
+
+    const release = (isReleased: (holder: string, conversation: string) => boolean): void => {
+      const { conversations } = mod.state.session
+      const kept = Object.entries(conversations).filter(([conversation, holder]) => !isReleased(holder, conversation))
+      if (kept.length < Object.keys(conversations).length) mod.state.session.conversations = Object.fromEntries(kept)
+    }
+    const isMain = (holder: string): boolean => holder === String(sessions.current.id)
+
+    const routesBranches = async (): Promise<boolean> => {
+      const { memory, isBranched } = await memoryOf()
+      return memory !== undefined && isBranched && (await branchParent()) === undefined
+    }
+
+    const inboxOf = async (query: BoardInboxQuery | undefined, isListed: (thread: string) => boolean): Promise<BoardInboxPage> => {
+      const page = await board.inbox.items(query)
+      const items = page.items.filter(({ id }) => isListed(id))
+      let { older } = page
+      while (older !== null && items.length < (query?.limit ?? INBOX_ITEMS)) {
+        const next = await board.inbox.items({ ...query, before: older })
+        items.push(...next.items.filter(({ id }) => isListed(id)))
+        older = next.older
+      }
+      return { ...page, items, older }
+    }
+
+    let hearsBoard = false
+    const hearBoard = async (): Promise<void> => {
+      if (!(await routesBranches()) || hearsBoard) return
+      hearsBoard = true
+      board.beforeCall({ method: HEARD }, decideCall)
+    }
+    const decideCall = async (call: BoardCall): Promise<BoardCallAnswer | undefined> => {
+      if (!(await routesBranches())) return undefined
+      const decision = decide(call, mod.state.session.conversations, String(sessions.current.id))
+      if (decision === undefined || 'refuse' in decision) return decision
+      if ('lists' in decision) return { result: await inboxOf(call.args[0] as BoardInboxQuery | undefined, decision.lists) }
+      mod.state.session.conversations = { ...mod.state.session.conversations, [decision.takes]: call.session }
       return undefined
-    })
+    }
 
     const openTurn = async (): Promise<Turn | undefined> => {
       const [turn] = await sessions.current.turns({ last: 1 })
@@ -440,7 +474,7 @@ export const totalrecall = defineMod({
     }
 
     const conversationOf = async (mail: Mail): Promise<string | undefined> => {
-      const thread = eventIn(mail.text)?.message?.thread
+      const thread = threadOf(mail)
       if (thread !== undefined) return thread
       return typeof mail.from === 'string' ? agentOf(mail.from) : undefined
     }
@@ -452,6 +486,7 @@ export const totalrecall = defineMod({
 
     const startBranch = async (id: SessionId, mail: Mail, { memory, team }: Awaited<ReturnType<typeof memoryOf>>): Promise<void> => {
       const { agentType } = sessions.current
+      await hearBoard()
       const [at, agent] = await Promise.all([contextStart(), agentType === undefined ? null : agentNamed(agentType)])
       await sessions.start({
         id,
@@ -484,7 +519,7 @@ export const totalrecall = defineMod({
       if (conversation !== undefined) mod.state.session.conversations = { ...mod.state.session.conversations, [conversation]: String(id) }
       void startBranch(id, mail, chosen).catch((error: unknown) => {
         branches.delete(id)
-        mod.state.session.conversations = Object.fromEntries(Object.entries(mod.state.session.conversations).filter(([, branch]) => branch !== String(id)))
+        release((holder) => holder === String(id))
         mod.log(`branch ${id} did not start, so its mail goes back to its sender: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })
       })
       return { session: id }
@@ -495,12 +530,15 @@ export const totalrecall = defineMod({
       if (!waiting) await sessions.current.end()
     }
 
+    const hasOwnTurnOpen = async (process: Session['process']): Promise<boolean> => {
+      const turn = await openTurn()
+      return process !== undefined && turn !== undefined && turn.openedAt >= process.startedAt
+    }
+
     const endUnused = async (): Promise<void> => {
       if ((await branchParent()) === undefined) return
       const { process } = await sessions.get(sessions.current.id)
-      const [last] = await sessions.current.turns({ last: 1 })
-      const isOwnTurnOpen = process !== undefined && last !== undefined && last.openedAt >= process.startedAt && last.closedAt === undefined
-      if (process !== undefined && process.status !== 'running' && !process.hasBackgroundWork && !isOwnTurnOpen) await endBranch()
+      if (process !== undefined && process.status !== 'running' && !process.hasBackgroundWork && !(await hasOwnTurnOpen(process))) await endBranch()
     }
     const lookForEnd = (): void => {
       lookAgain(REDIRECT_WAITS_MS)
@@ -510,6 +548,7 @@ export const totalrecall = defineMod({
       mod.after(ms, lookForEnd)
     }
     void sessions.get(sessions.current.id).then(({ process }) => {
+      void hasOwnTurnOpen(process).then((isOpen) => isOpen || release(isMain)).catch((error: unknown) => mod.log(`the threads this session worked on stay its own until its next turn ends: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' }))
       const left = Math.min(REDIRECT_WAITS_MS, (process === undefined ? Date.now() : Date.parse(process.startedAt)) + REDIRECT_WAITS_MS - Date.now())
       if (left > 0) lookAgain(left)
       else lookForEnd()
@@ -522,6 +561,7 @@ export const totalrecall = defineMod({
         if (process !== undefined && turn.openedAt >= process.startedAt && !process.hasBackgroundWork) await endBranch()
         return
       }
+      release(isMain)
       if (chat() === null) return
       const contexts = (await sessions.current.contexts()).length
       if (compactedAt === contexts) return

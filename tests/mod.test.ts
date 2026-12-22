@@ -563,7 +563,7 @@ const unblocked = (id: number, thread: string) =>
 const starts = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>): number =>
   tested.calls.filter(({ call, args }) => call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:start').length
 
-const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; state?: { session: TotalrecallState['session'] } } = {}) => {
+const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; state?: { session: TotalrecallState['session'] } } = {}) => {
   const set = setup({ ...given, status: 'ready', agents: [{ name: 'architect', settings: { recall: 'user', history: 'branched' } }] })
   await claudeCodeOf(set.tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await set.tested.settle()
@@ -806,23 +806,83 @@ test('a Board post reaches its thread’s own branch, never the branch that answ
   expect(new Set([mailed, first, second].map((answer) => (answer as { session: string }).session)).size).toBe(3)
 })
 
-const replyIn = async (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>, thread: string): Promise<void> => {
-  await tested.add({ type: Prompt, text: `Review ${thread}` })
-  setSystemTime(new Date('2026-01-01T00:00:10.000Z'))
-  await (tested.providers as unknown as { ask(event: string, payload: object): Promise<unknown> }[])[1]!.ask('Post', { session: 'test-session', action: 'reply', target: thread, text: 'NOT ACCEPTED, one gap.' })
-}
+const asked = async (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>, session: string, method: string, ...args: unknown[]): Promise<unknown> =>
+  (await (tested.providers as unknown as { ask(event: string, payload: object): Promise<unknown[]> }[])[1]!.ask('Call', { session, method, args }))[0]
+const REFUSED = { refuse: expect.stringContaining('works on #') }
 
-test('a Board post in a thread the branched session replied to in its running turn joins that turn as a note', async () => {
+test('a Board post in a thread the branched session wrote in during its running turn joins that turn as a note', async () => {
   const { tested } = await branched({ providers: [BOARD] })
-  await replyIn(tested, 'php-1')
+  await tested.add({ type: Prompt, text: 'Review php-1' })
+  expect(await asked(tested, 'test-session', 'reply', 'php-1', { text: 'NOT ACCEPTED, one gap.' })).toBeUndefined()
   expect(await tested.raise.beforeMail(posted(8, 'php-1', 'Rev 2 closes the gap.', { profile: 'php' }))).toEqual({ type: Note })
 })
 
-test('a Board post in a thread a branch works on reaches that branch, even once the branched session replied there too', async () => {
+test('a thread a branch works on stays with it: the branched session’s write there is refused, and the next post reaches the branch', async () => {
   const { tested } = await branched({ providers: [BOARD] })
-  const branch = await tested.raise.beforeMail(posted(8, 'php-1', 'Is this past due?'))
-  await replyIn(tested, 'php-1')
+  const branch = (await tested.raise.beforeMail(posted(8, 'php-1', 'Is this past due?'))) as { session: SessionId }
+  await tested.add({ type: Prompt, text: 'Review php-1' })
+  expect(await asked(tested, 'test-session', 'reply', 'php-1', { text: 'Yes.' })).toEqual({ refuse: `another branch of you works on #php-1. Hand it your words: cmod sessions send ${branch.session} "<your words>"` })
   expect(await tested.raise.beforeMail(posted(9, 'php-1', 'Answer me.'))).toEqual(branch)
+})
+
+test('the branched session gives up its threads when its turn ends, so the next post there goes to a new branch', async () => {
+  const { tested } = await branched({ providers: [BOARD] })
+  await tested.add({ type: Prompt, text: 'Review php-1' })
+  await asked(tested, 'test-session', 'reply', 'php-1', { text: 'NOT ACCEPTED, one gap.' })
+  await tested.endTurn()
+  await tested.settle()
+  expect(tested.state.session.conversations).toEqual({})
+  expect(await tested.raise.beforeMail(posted(8, 'php-1', 'Rev 2 closes the gap.'))).toEqual({ session: expect.any(String) })
+})
+
+test('a branched session that restarts gives up the threads of the turn it lost, and no branch loses its own', async () => {
+  const { tested } = await branched({ providers: [BOARD], state: { session: { conversations: { 'php-1': 'test-session', 'php-2': 'one' } } } })
+  expect(tested.state.session.conversations).toEqual({ 'php-2': 'one' })
+})
+
+test('a branched session whose plugins reload in its turn keeps the threads it works on', async () => {
+  const { tested } = await branched({ providers: [BOARD], processStartedAt: '2025-12-30T00:00:00.000Z', messages: [{ type: Prompt, text: 'Review php-1' }], state: { session: { conversations: { 'php-1': 'test-session' } } } })
+  expect(tested.state.session.conversations).toEqual({ 'php-1': 'test-session' })
+})
+
+test('one of two branches that write in a free thread at once gets it, and the other’s verdict there is refused', async () => {
+  const { tested } = await branched({ providers: [BOARD] })
+  const verdict = { set: { verdict: 'accepted' } }
+  expect(await Promise.all([asked(tested, 'one', 'label', 'php-1', verdict), asked(tested, 'two', 'label', 'php-1', verdict)])).toEqual([undefined, REFUSED])
+  expect(tested.state.session.conversations).toEqual({ 'php-1': 'one' })
+})
+
+test('a branch’s inbox lists the threads it works on, from every page, and the branched session’s the ones no branch works on', async () => {
+  const pages: Record<string, object> = { first: { items: [{ id: 'php-1' }, { id: 'free' }], older: '2' }, '2': { items: [{ id: 'php-2' }, { id: 'php-3' }], older: null } }
+  const inboxItems = async (_session: string, query?: { before?: string }) => pages[query?.before ?? 'first']
+  const { tested } = await branched({ providers: [{ ...BOARD, methods: { ...BOARD.methods, inboxItems } }], state: { session: { conversations: { 'php-1': 'one', 'php-2': 'one', 'php-3': 'two' } } } })
+  const listed = async (session: string) => ((await asked(tested, session, 'inbox.items', { unread: true })) as { result: { items: { id: string }[] } }).result.items.map(({ id }) => id)
+  expect({ one: await listed('one'), two: await listed('two'), main: await listed('test-session') }).toEqual({ one: ['php-1', 'php-2'], two: ['php-3'], main: ['free'] })
+})
+
+const hearsBoard = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>): boolean =>
+  tested.calls.some(({ call, args }) => call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:listenProvided' && JSON.stringify(args[0]).includes('"event":"Call"'))
+
+test('a session with a linear history hears no Board call, so none waits for it, and hears them once its history is branched', async () => {
+  const { tested } = setup({ status: 'running', providers: [BOARD] })
+  await tested.type('/totalrecall user linear')
+  await tested.settle()
+  expect(hearsBoard(tested)).toBe(false)
+  await tested.type('/totalrecall branched')
+  await tested.settle()
+  expect(hearsBoard(tested)).toBe(true)
+})
+
+test('a branch hears no Board call, as its main session decides them', async () => {
+  const { tested } = setup({ branchOf: 'source', providers: [BOARD] })
+  await tested.type('/totalrecall user branched')
+  await tested.settle()
+  expect(hearsBoard(tested)).toBe(false)
+})
+
+test('a branched session hears its agent’s Board calls before its first branch starts, as cmod copies them to the branch at that start', async () => {
+  const { tested } = await branched({ providers: [BOARD] })
+  expect([hearsBoard(tested), starts(tested)]).toEqual([true, 0])
 })
 
 test('a child’s report reaches its branched session as a note, which starts no turn', async () => {
