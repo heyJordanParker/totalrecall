@@ -1,4 +1,4 @@
-import { agents, board, commands, defineMod, device, http, longestMs, model, Note, Prompt, provide, Reply, SessionId, sessions, ToolCall, ToolResult, type AgentInfo, type Mail, type Message, type Session, type Turn } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, board, commands, defineMod, device, http, longestMs, model, Note, Prompt, provide, Reply, SessionId, sessions, ToolCall, ToolResult, type Agent, type Mail, type Message, type Session, type Turn } from '../node_modules/@cmodjs/core/mod.js'
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
@@ -27,6 +27,8 @@ const recallIn = (value: unknown): Recall => {
   const { memory, team, history, agent } = value as Recall
   return { ...(memory === undefined ? {} : { memory }), ...(team === undefined ? {} : { team }), ...(history === undefined ? {} : { history }), ...(agent === undefined ? {} : { agent }) }
 }
+
+const recallOf = ({ settings: { recall, team, history } }: Agent): Recall => recallIn({ memory: recall, team, history })
 
 const spokenIn = (message: Message): string[] => {
   if (message.type === Prompt) return [`user: ${message.text}`]
@@ -88,7 +90,7 @@ export const totalrecall = defineMod({
       )
     const fold = async ({ id, system, content, maxTokens, effort, thinking }: HandedFold): Promise<void> => {
       working.add(id)
-      const result = await model.complete({ model: 'haiku', system: system as never, prompt: [{ role: 'user', content }], maxTokens, effort, thinking }).catch((error: unknown) => {
+      const result = await model.complete({ model: 'haiku', system, prompt: [{ role: 'user', content }], maxTokens, effort, thinking }).catch((error: unknown) => {
         mod.log(`a summary could not be asked of the model: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })
         return undefined
       })
@@ -129,11 +131,15 @@ export const totalrecall = defineMod({
     const speaker = (): string => own().agent ?? sessions.current.agentType ?? 'claude'
 
     const read = new Map<string, Promise<Recall>>()
-    const recallOf = (listed: readonly AgentInfo[], type: string): Recall => recallIn(listed.find((agent) => agent.name === type)?.metadata)
+    const agentNamed = (name: string): Promise<Agent | null> => agents.get(name, { path: sessions.current.project })
+    const readRecall = async (type: string): Promise<Recall> => {
+      const agent = await agentNamed(type)
+      return agent === null ? {} : recallOf(agent)
+    }
     const agentRecall = (): Promise<Recall> => {
       const type = own().agent ?? sessions.current.agentType
       if (type === undefined) return Promise.resolve({})
-      const known = read.get(type) ?? agents.list().then((listed) => recallOf(listed, type))
+      const known = read.get(type) ?? readRecall(type)
       read.set(type, known)
       return known.catch((error: unknown) => {
         read.delete(type)
@@ -393,14 +399,15 @@ export const totalrecall = defineMod({
     }
 
     const startBranch = async (id: SessionId, mail: Mail, { memory, team }: Awaited<ReturnType<typeof memoryOf>>): Promise<void> => {
-      const at = await contextStart()
+      const { agentType } = sessions.current
+      const [at, agent] = await Promise.all([contextStart(), agentType === undefined ? null : agentNamed(agentType)])
       await sessions.start({
         id,
         parent: sessions.current.id,
         asAgent: true,
         fork: { source: sessions.current.id, ...(at === undefined ? {} : { at }) },
         title: titleOf(mail.text),
-        ...(sessions.current.agentType === undefined ? {} : { agentType: sessions.current.agentType }),
+        ...(agent === null ? {} : { agent }),
         metadata: { ...own(), ...(memory === undefined ? {} : { memory }), ...(team === undefined ? {} : { team }), history: 'branched' },
       })
     }
@@ -499,9 +506,9 @@ export const totalrecall = defineMod({
     let agentChanges = 0
     agents.onChange(() => {
       const change = ++agentChanges
-      void agents.list().then((listed) => {
+      void Promise.all([...read.keys()].map(async (type) => [type, await readRecall(type)] as const)).then((changed) => {
         if (change !== agentChanges) return
-        for (const type of read.keys()) read.set(type, Promise.resolve(recallOf(listed, type)))
+        for (const [type, recall] of changed) read.set(type, Promise.resolve(recall))
         resync('agent file change')
       }, (error: unknown) => mod.log(`recall keeps each agent's settings from before an agent file changed, as reading the agent files failed: ${String(error)}`, { level: 'warning' }))
     })

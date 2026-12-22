@@ -2,6 +2,14 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.10.0]
+
+### Changed
+- An agent file sets its recall in top-level keys: `recall: project`, `history: branched`, and `team: <name>`. Move `memory` from `metadata:` then `totalrecall:` to `recall`, and `history` and `team` to the top level. total recall no longer reads the old place. It needs cmod 32.
+
+### Fixed
+- An agent that cmod starts or resumes has the recall its file sets. On cmod 32 only an agent you started by hand had it.
+
 ## [0.9.3]
 
 ### Fixed

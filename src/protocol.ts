@@ -27,6 +27,11 @@ export type RequestAnswer = { readonly headers?: Readonly<Record<string, string 
 export type FilteredResponse = { readonly id: string; readonly body: unknown; readonly endOfStream: boolean }
 
 declare module 'claude-code' {
+  interface AgentSettings {
+    readonly recall?: Recall['scope'] | 'off'
+    readonly team?: string
+    readonly history?: 'linear' | 'branched'
+  }
   interface CmodInterfaces {
     'totalrecall/Filter': {
       methods: {
