@@ -15,7 +15,8 @@ The setting was saved each time. Applying it failed, in `src/mod.tsx`:
 - **A try waits up to four times in a row:** for the agent's file, cmod's record, the chat's computer, and
   oneclaude. Each wait can last cmod's 30 s limit.
 - **A try that already waited 30 s waits again,** up to 30 s more, before the next one.
-- **A try that got no answer counts as refused.** oneclaude may still take it, so the footer can show a
+- **A try that got no answer counts as refused.** cmod holds a call until oneclaude has started. The call can fail
+  at 30 s and still run later, so the footer can show a
   recall the session no longer has.
 - **`/totalrecall` runs beside a retry.** Its own failure is never tried again.
 
@@ -48,13 +49,10 @@ took none.
 ### Depends on
 
 - cmod, for the session's entry and agent.
-- oneclaude 0.15.0, for the filter and for `oneclaude/Filters`, planned in #th_vm3yva5zq2be. Its revision 2
-  does not have these yet:
+- oneclaude 0.15.0, for the filter and for `oneclaude/Filters`, in revision 4 of #th_vm3yva5zq2be:
   - `saved`: the filters it keeps for this session and brings to the pool itself. A refused filter leaves it
-  - `taken`: the filters in the last record of this session the pool answered with 200. It stays through a failed
-    status ask and a quit, because the pool keeps that record in a file
+  - `taken`: the filters in the last record of this session the pool answered with 200
   - `Change`, each time either list changes
-  - a record the pool lacks goes again at each status the pool answers, also when the status did not change
 - `cli/`, the program the filter reaches.
 
 ## Overlaps
@@ -114,8 +112,8 @@ took none.
 
 This can ship before #th_d6ejx74gt74p. Until then a session can wake with an empty entry (#th_w74mtmexi23p).
 
-**After a force quit, an idle session shows its recall with nobody typing.** The mod's `setup` reads `taken` and
-the footer draws it. oneclaude's `setup` posts the record, as `start` in its `src/mod.tsx` does today, and the
+**After a force quit, an idle session shows its recall with nobody typing.** Once oneclaude has started, the mod
+reads `taken` and the footer draws it. oneclaude's `setup` posts the record, as `start` in its `src/mod.tsx` does today, and the
 pool's 200 confirms it. If that gets no answer, the next status brings it again.
 
 **Off** after recall saves this mod's filter in the form that strips the tools from each request, as today. That
@@ -137,6 +135,7 @@ Each pass compares the filter the session should have with `saved`. When they di
 
 - **oneclaude alone delivers.** A call that passes 30 s with the filter in `saved` ends in `idle`, and `taken`
   changes when the stall ends. The loop calls again only for a filter oneclaude lacks, after a rest.
+  A call that failed before oneclaude started saved nothing, so it comes again.
 - **A refusal cannot spin.** It takes the filter out of `saved`, and its `Change` does not shorten the wait.
 - **The footer follows `taken`, and the tools follow `saved`.** `Change` updates both, in every state.
 - **A pass asks for everything it lacks at once,** so it waits at most 30 s before oneclaude, not 90.
