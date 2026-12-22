@@ -85,14 +85,17 @@ A conversation is a thread's id, or for other mail the agent that sent it, as to
 | mail reaches main, whose open turn holds that conversation | | main gets it as a note | |
 | any other mail reaches main | a new branch takes it | | the holder gets it, and wakes |
 | a session opens its inbox | listed in main only | listed | left out |
+| a branch runs `cmod board inbox catch-up` | refused, naming `cmod board inbox --unread` | refused | refused |
 | a session writes in a thread: a post, a label, a claim, a block | the writer takes it | goes through | refused, with the command that sends the holder the words |
 | main's turn ends | | main releases it | |
 | a branch's turn ends | | it keeps it, asleep | |
-| the holder is deleted, or does not start | | | released, and the mail takes the first column |
+| a branch does not start | | | it releases its threads, and its mail goes back to its sender |
 
 - **Every kind of Board event of a thread goes the same way**, a mention, an unblock, and a finished task alike.
 - **Jordan's words typed into main** can be about a held thread. The refusal gives main the command to pass them on, so one branch still does the work.
 - **Main restarts with a turn open:** the turn is over, so main releases what it held at its next start.
+- **A session starts a new thread:** the thread is free until a session of the agent writes in it again, or mail about it starts a branch.
+- **An agent whose history is linear** registers no `beforeCall` listener, so its Board calls ask nothing and wait for nothing.
 - **Main does not answer:** cmod refuses the call after 10 s, and mail waits in cmod, so a stall never makes a second branch.
 
 ### Order
@@ -122,3 +125,4 @@ The thread's first post holds this same list.
 - 2: main decides for every branch, on cmod's revision 2. So the record stays in main, and the program and its three new calls go. The key is released first, alone.
 - 3: Jordan's correction is the requirement: one agent to everyone outside. The table under UX changes names every place a branch shows today, and whose half closes it. Step 1 is released in 0.11.2.
 - 4: one Done-when list, the same here and in the thread's first post.
+- 5: what the build found. `inbox catch-up` is refused in a branch, a linear session registers no listener, and the row for a deleted holder goes, because cmod tells a mod nothing of it and nobody has hit it.
