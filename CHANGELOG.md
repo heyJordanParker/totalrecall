@@ -2,19 +2,19 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
-## [0.12.0]
-
-### Changed
-- An agent that runs branches is one agent on the Board. Each branch's inbox lists only the threads it works on, and a post, a label, a claim, or a block in a thread another branch works on is refused, with the command that hands that branch the words. Before, a branch opened the whole inbox, and several could give a verdict on one plan. It needs cmod 33.8.
-
-## [0.11.4]
+## [0.12.1]
 
 ### Fixed
 - A session keeps its recall when cmod or oneclaude stalls or is force quit. It comes back by itself, also in sessions you don't type in. Before, it could stay off until you ran `/totalrecall` again.
 - The footer shows the recall the session really has, also right after a restart.
 - `/totalrecall` answers after 1 second when oneclaude stalls, and says that your choice is saved. Typed while the footer is still empty, it no longer turns off a recall you set.
 
-It needs oneclaude 0.15.0.
+It needs oneclaude 0.15.1.
+
+## [0.12.0]
+
+### Changed
+- An agent that runs branches is one agent on the Board. Each branch's inbox lists only the threads it works on, and a post, a label, a claim, or a block in a thread another branch works on is refused, with the command that hands that branch the words. Before, a branch opened the whole inbox, and several could give a verdict on one plan. It needs cmod 33.8.
 
 ## [0.11.3]
 
