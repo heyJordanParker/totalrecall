@@ -64,7 +64,7 @@ UniiChat, as `src/Precedent.md` says, has no agents. The keys follow cmod's agen
 - The mod reads no old form, so each agent file moves in two steps:
   1. Before the release, the file's owner adds the new keys beside the old block. 0.9.3 ignores them, so nothing changes yet. A template that writes agent files moves too.
   2. Once the agent's sessions run 0.10.0, the owner deletes the old block.
-- The release waits for step 1. A scan reads the front matter of every agent file on every computer that runs totalrecall, and counts the files with only the old block. `cmod publish` runs only after it counts 0 on each. The Board thread holds the files, their owners, and the scan.
+- The release waits for step 1. A scan reads the front matter of every agent file on every computer that runs totalrecall, and counts the files with only the old block. `cmod publish` runs once no agent whose sessions have recall today is left on only the old block in the checkout they run from. An agent whose sessions have none today loses nothing, and gets its recall once its owner adds the keys. The Board thread holds the files, their owners, and the scan.
 - For everyone else, the 0.10.0 changelog opens with the change to make, and the Updated toast shows it.
 
 ## Verification
@@ -79,7 +79,7 @@ Undo: publish 0.9.3's code as 0.10.1. Every file still holds the old block then,
 
 ## Done when
 
-- The scan counts 0 files with only the old block on each computer, before the release.
+- Before the release, no agent whose sessions have recall today is left on only the old block in the checkout they run from.
 - After the release, a session cmod starts as each moved agent shows in its footer the recall its file names.
 - The agent has no agent memory of Claude Code's own: no `.claude/agent-memory` folder appears.
 - `grep -c "as never" src/mod.tsx` prints 0.
