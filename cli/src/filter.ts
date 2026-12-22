@@ -194,12 +194,21 @@ export class Filter {
     const { agent, isBranched, copyOf } = this.speakers.get(history) ?? {}
     if (isBranched === true && this.branches !== undefined) this.branches.add(history, { kind: item.kind, text: item.text, images: item.images, ...(agent === undefined ? {} : { agent }) }, new Date(), copyOf)
     else this.chat.log(item.kind, item.text, item.images, agent)
+    this.sessions.log(this.source(history), item.key)
   }
 
-  private async logFrom(history: string, items: readonly Item[], from: number): Promise<void> {
+  private source(history: string): string {
+    return this.speakers.get(history)?.copyOf ?? history
+  }
+
+  private async logFrom(history: string, items: readonly Item[], from: number, turnAt = items.length): Promise<void> {
     const fresh = await Promise.all(items.slice(from).map((item) => this.named(history, item)))
     if (from < items.length && this.matched(history, items) === items.length) return
-    for (const item of fresh) this.log(history, item)
+    const isRebuilt = from < this.sessions.keys(history).length
+    const logged = this.sessions.logged(this.source(history))
+    fresh.forEach((item, index) => {
+      if (!isRebuilt || from + index >= turnAt || !logged.has(item.key)) this.log(history, item)
+    })
     this.sessions.keep(history, fresh.map((item) => item.key), from)
   }
 
@@ -253,7 +262,7 @@ export class Filter {
     const same = this.matched(history, all)
     const isFirstRequest = !messages.slice(start + 1).some((message) => message.role === 'assistant')
     if (!isFirstRequest) {
-      await this.logFrom(history, all, same)
+      await this.logFrom(history, all, same, before.length)
       if (this.passing.has(history)) return undefined
       const turn = this.turns.get(history) ?? { from: this.chat.total }
       this.turns.set(history, turn)
@@ -261,7 +270,7 @@ export class Filter {
     }
     const known = same > before.length ? this.turns.get(history) : undefined
     if (known?.view !== undefined) {
-      await this.logFrom(history, all, same)
+      await this.logFrom(history, all, same, before.length)
       return this.passing.has(history) ? undefined : known.view
     }
     const logged = Math.min(same, before.length)
@@ -277,7 +286,7 @@ export class Filter {
     if (joining !== undefined && !this.compactor.isSummarized(joining.from, joining.to)) {
       this.passing.add(history)
       this.turns.delete(history)
-      await this.logFrom(history, all, turnFrom)
+      await this.logFrom(history, all, turnFrom, before.length)
       return undefined
     }
     this.joining.delete(history)
@@ -285,7 +294,7 @@ export class Filter {
     this.branches?.land(history)
     const turn: OpenTurn = { from: known?.from ?? this.chat.total }
     this.turns.set(history, turn)
-    await this.logFrom(history, all, turnFrom)
+    await this.logFrom(history, all, turnFrom, before.length)
     await this.compactor.whenSummarized(turn.from)
     const view = this.chat.rendered(turn.from)
     if (this.turns.get(history) !== turn) return view

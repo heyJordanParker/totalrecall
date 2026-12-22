@@ -1002,3 +1002,29 @@ test('a program killed while a request waits for a summary holds that request’
   await again.filter.request(DEVICE, { id: 'r3', path: '/v1/messages', headers: HEADERS, body: body(third) })
   for (const text of ['say hi', 'read the notes', 'the notes']) expect([text, textsNow().filter((each) => each === text).length]).toEqual([text, 1])
 })
+
+const parallel = (one: string, two: string) => [
+  { role: 'assistant', content: [one, two].map((id) => ({ type: 'tool_use', id, name: 'Bash', input: { command: id } })) },
+  { role: 'user', content: [one, two].map((id) => ({ type: 'tool_result', tool_use_id: id, content: `out ${id}` })) },
+]
+
+test('a resumed session whose rebuilt conversation lost one of two parallel calls logs only what is new', async () => {
+  const { filter, chat } = setup()
+  const ask = (id: string, messages: unknown[]) => filter.request(DEVICE, { id, path: '/v1/messages', headers: HEADERS, body: body(messages) })
+  await ask('r1', [OPENING])
+  await ask('r2', [OPENING, ...parallel('t1', 't2')])
+  reply(filter, 'r2', 'they say hello')
+  await briefly()
+  const before = chat.total
+  await ask('r3', [OPENING, ...step('t1'), claude('they say hello'), user('say hi')])
+  expect(Array.from({ length: chat.total - before }, (_, id) => chat.message(before + id).text)).toEqual(['say hi'])
+})
+
+test('two equal prompts that arrive together are both logged', async () => {
+  const { filter, chat } = setup()
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) })
+  reply(filter, 'r1', 'hi there')
+  await briefly()
+  await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body([OPENING, claude('hi there'), user('go on'), user('go on')]) })
+  expect(Array.from({ length: chat.total }, (_, id) => chat.message(id).text).filter((text) => text === 'go on')).toHaveLength(2)
+})

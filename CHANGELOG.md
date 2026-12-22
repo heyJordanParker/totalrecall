@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.3]
+
+### Fixed
+- A branch, or a session you resume, no longer logs old messages again when Claude Code rebuilds its conversation with a parallel tool call missing, or from before a compaction. Each repeat needed a summary, so every later turn waited longer.
+
 ## [0.12.2]
 
 ### Fixed

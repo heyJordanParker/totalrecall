@@ -193,3 +193,42 @@ test('two branches of one session that wait for a summary at once each log their
   const texts = Array.from({ length: chat.total }, (_, id) => chat.message(id).text)
   for (const text of ['work for a', 'out ta', 'a is done', 'work for b', 'b is done']) expect([text, texts.filter((t) => t === text).length]).toEqual([text, 1])
 })
+
+const both = (one: string, two: string) => [
+  { role: 'assistant', content: [one, two].map((id) => ({ type: 'tool_use', id, name: 'Bash', input: { command: `echo ${id}` } })) },
+  { role: 'user', content: [one, two].map((id) => ({ type: 'tool_result', tool_use_id: id, content: `out ${id}` })) },
+]
+const only = (id: string) => [{ role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: `echo ${id}` } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `out ${id}` }] }]
+const replied = (text: string) => ({ role: 'assistant', content: [{ type: 'text', text }] })
+const textsOf = (chat: Chat): string[] => Array.from({ length: chat.total }, (_, id) => chat.message(id).text)
+const sender = (filter: Filter) => {
+  let next = 0
+  return async (session: string, messages: unknown[], reply: string, copyOf?: string): Promise<void> => {
+    const id = `${session}-${(next += 1)}`
+    await filter.request(DEVICE, { id, path: '/v1/messages', headers: headers(session), body: body(messages) }, copyOf === undefined ? {} : { ...BRANCHED, copyOf })
+    answer(filter, id, { type: 'text', text: reply })
+    await Bun.sleep(1)
+  }
+}
+
+test('a branch whose rebuilt conversation lost one of two parallel calls logs only what is new', async () => {
+  const { chat, filter } = setup()
+  const send = sender(filter)
+  await send('main', [said('look around'), ...both('t1', 't2')], 'I looked.')
+  const before = textsOf(chat).length
+  await send('b', [said('look around'), ...only('t1'), replied('I looked.'), said('work for b')], 'b is done', 'main')
+  expect(textsOf(chat).slice(before)).toEqual([expect.stringContaining('Branch "work for b"'), 'work for b', 'b is done'])
+})
+
+test('two branches that start before their main session’s compaction, with a restart between them, log only their own words', async () => {
+  const { folder, chat, filter } = setup()
+  const send = sender(filter)
+  await send('main', [said('look around'), ...only('t1')], 'I looked.')
+  await send('main', [said('go on after the compaction')], 'I went on.')
+  const before = chat.total
+  const old = [said('look around'), ...only('t1'), replied('I looked.')]
+  await send('a', [...old, said('work for a')], 'a is done', 'main')
+  const restarted = setup(folder)
+  await sender(restarted.filter)('b', [...old, said('work for b')], 'b is done', 'main')
+  expect(textsOf(restarted.chat).slice(before)).toEqual([expect.stringContaining('Branch "work for a"'), 'work for a', 'a is done', expect.stringContaining('Branch "work for b"'), 'work for b', 'b is done'])
+})

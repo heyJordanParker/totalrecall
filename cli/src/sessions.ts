@@ -1,15 +1,18 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
+const linesIn = (path: string): string[] | undefined => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter((line) => line !== '') : undefined)
+
 export class Sessions {
   private readonly seen = new Map<string, string[]>()
+  private readonly ever = new Map<string, Set<string>>()
 
   constructor(private readonly folder: string) {
     mkdirSync(folder, { recursive: true })
   }
 
-  private path(history: string): string {
-    return join(this.folder, `${encodeURIComponent(history)}.keys`)
+  private path(history: string, kind: 'keys' | 'logged' = 'keys'): string {
+    return join(this.folder, `${encodeURIComponent(history)}.${kind}`)
   }
 
   histories(): string[] {
@@ -21,10 +24,31 @@ export class Sessions {
   keys(history: string): string[] {
     const known = this.seen.get(history)
     if (known !== undefined) return known
-    const path = this.path(history)
-    const keys = existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter((line) => line !== '') : []
+    const keys = linesIn(this.path(history)) ?? []
     this.seen.set(history, keys)
     return keys
+  }
+
+  logged(history: string): ReadonlySet<string> {
+    return this.everLogged(history)
+  }
+
+  log(history: string, key: string): void {
+    const logged = this.everLogged(history)
+    if (logged.has(key)) return
+    logged.add(key)
+    appendFileSync(this.path(history, 'logged'), `${key}\n`)
+  }
+
+  private everLogged(history: string): Set<string> {
+    const known = this.ever.get(history)
+    if (known !== undefined) return known
+    const path = this.path(history, 'logged')
+    const kept = linesIn(path)
+    const logged = new Set(kept ?? this.keys(history))
+    if (kept === undefined) writeFileSync(path, [...logged].map((key) => `${key}\n`).join(''))
+    this.ever.set(history, logged)
+    return logged
   }
 
   keep(history: string, keys: readonly string[], from: number): void {
