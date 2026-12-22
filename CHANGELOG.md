@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.11.2]
+
+### Fixed
+- An agent that runs branches answers each Board thread in one branch. Every post in a thread, by you or by an agent, reaches the branch that works on it. Before, each post you wrote started another branch, and several answered the same thread.
+
 ## [0.11.1]
 
 ### Fixed
