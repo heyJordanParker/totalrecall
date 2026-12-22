@@ -110,14 +110,14 @@ It is only in the program, so one install on the computer that holds the chat fi
 
 - For a full day after the install of this revision, not of 0.11.2, under 1% of the messages each chat takes are repeats, by the count in Verification 7. Today it was 26% in the shared chat.
 - In that day, no turn opens at a Skill's text that Claude loaded.
-- In that day, under 0.2% of model requests wait 115 to 145 s for their first word, by `ttft_ms` in cmod's telemetry on Jordan's Mac, Haiku requests left out. On 12-22 it was 370 of 5,189 (7.1%) from 13:00Z to 16:00Z, and 6 of 7,253 (0.08%) from 06:00Z to 13:00Z. While this line fails the thread stays open, whatever the count of repeats says.
+- In that day, under 0.2% of model requests wait 115 to 145 s for their first word, by `ttft_ms` in cmod's telemetry on Jordan's Mac, Haiku requests left out. On 12-22 it was 7.1% from 13:00Z to 16:00Z, and 0.08% from 06:00Z to 13:00Z. While this line fails the thread stays open.
 
 ## Revisions
 
 - 1: the first.
-- 2: the table of what keys the newest request, two branches and a killed program in Verification, and the wait itself in Done when.
+- 2: the table of what keys the newest request, two branches and a killed program in Verification, and the wait in Done when.
 - 3: the session's record on disk decides, in place of a new record of the newest request. The newest request lost a message on a rewind.
 - 4: one unchecked sentence out of Verification 2.
-- 5: a turn logs its message before it waits, because 0.11.2 still repeats a turn after a recap or a rewind. The day's count starts at this revision's install, and each session that 0.11.1 damaged repeats once more, at its next request.
+- 5: a turn logs its message before it waits, because 0.11.2 still repeats a turn after a recap or a rewind.
 - 6: a rebuilt conversation is compared with everything its session ever logged, because jarvis's branches logged two old stretches again, 17 and 32 times, after 0.11.3. A stretch whose record is already cut repeats once more after the install. The day's count starts at this revision's install.
-- 7: shorter, with no change to what it builds.
+- 7 and 8: shorter, with no change to what it builds.
