@@ -12,7 +12,9 @@ export type FoldUsage = { readonly input_tokens?: number; readonly cache_read_in
 
 export type FoldAnswer = ({ readonly isAnswered: true; readonly text: string } | { readonly isAnswered: false; readonly reason: string; readonly status?: number | null }) & { readonly usage?: FoldUsage }
 
-export type Pulled = { readonly fold: Fold & { readonly id: number } } | { readonly waitMs: number }
+export type HandedFold = Fold & { readonly id: number }
+
+export type Pulled = { readonly folds: readonly HandedFold[] } | { readonly fold: HandedFold } | { readonly waitMs: number }
 
 export type Device = { readonly id: string; readonly name: string }
 

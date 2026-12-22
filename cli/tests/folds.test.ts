@@ -1,4 +1,9 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Chat } from '../src/chat.ts'
+import { AT_ONCE, Compactor } from '../src/compactor.ts'
 import { ANSWER_MS, Folds, HOLD_MS } from '../src/folds.ts'
 import { Tally } from '../src/tally.ts'
 import type { Fold } from '../../src/protocol.ts'
@@ -76,7 +81,7 @@ test('a waiting pull whose session went away takes no fold, so the next pull get
   at(0)
   const folds = new Folds(new Tally(), 60_000, 0)
   const gone = new AbortController()
-  const pulled = folds.pull('s1', [], gone.signal)
+  const pulled = folds.pull('s1', [], { signal: gone.signal })
   gone.abort()
   void folds.complete(FOLD)
   expect(await pulled).toEqual({ waitMs: 0 })
@@ -127,4 +132,48 @@ test('a program that starts again gives its folds new ids, so a line of the one 
   void after.complete(FOLD)
   const fresh = await after.pull('s1', [])
   expect('fold' in old && 'fold' in fresh && old.fold.id !== fresh.fold.id).toBe(true)
+})
+
+test('a session that takes all gets every fold that waits in one pull', async () => {
+  at(0)
+  const folds = new Folds(new Tally(), 10, 0)
+  for (let k = 0; k < 5; k += 1) void folds.complete(FOLD)
+  expect(await folds.pull('s1', [], { takesAll: true })).toEqual({ folds: [0, 1, 2, 3, 4].map((id) => ({ ...FOLD, id })) })
+  expect(await folds.pull('s1', [0, 1, 2, 3, 4], { takesAll: true })).toEqual({ waitMs: 0 })
+})
+
+test('folds handed out together and lost on their way go out again together, ahead of the folds behind them', async () => {
+  at(0)
+  const folds = new Folds(new Tally(), 10, 0)
+  for (let k = 0; k < 3; k += 1) void folds.complete(FOLD)
+  await folds.pull('s1', [], { takesAll: true })
+  void folds.complete(FOLD)
+  expect(await folds.pull('s1', [], { takesAll: true })).toEqual({ folds: [0, 1, 2, 3].map((id) => ({ ...FOLD, id })) })
+})
+
+test('with 70 messages to summarize and two sessions pulling, at most 64 folds are out at once, and all 70 get their line', async () => {
+  at(0)
+  const folds = new Folds(new Tally(), 5, 0)
+  const chat = new Chat(mkdtempSync(join(tmpdir(), 'totalrecall-')))
+  const compactor = new Compactor(chat, folds.complete)
+  chat.listen(compactor)
+  for (let k = 0; k < 70; k += 1) chat.log('user', `${k} `.repeat(400))
+  const out = new Set<number>()
+  let most = 0
+  let ms = 0
+  for (let round = 0; round < 60 && chat.unbuiltCount(0) > 0; round += 1) {
+    for (const session of ['s1', 's2']) {
+      at((ms += HOLD_MS))
+      const pulled = await folds.pull(session, [], { takesAll: true })
+      if ('folds' in pulled) for (const { id } of pulled.folds) out.add(id)
+      most = Math.max(most, out.size)
+    }
+    for (const id of [...out]) {
+      out.delete(id)
+      folds.answer(id, { isAnswered: true, text: 'user: a line' })
+    }
+    await Bun.sleep(0)
+  }
+  expect(most).toBe(AT_ONCE)
+  expect(chat.unbuiltCount(0)).toBe(0)
 })

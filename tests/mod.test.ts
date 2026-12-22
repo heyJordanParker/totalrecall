@@ -411,6 +411,17 @@ test('a line that does not reach the program goes again with no second model cal
   expect(calls).toBe(1)
 })
 
+test('every fold of one pull is asked of the model at once, and the next pull names them all', async () => {
+  const fold = { system: [{ text: 'You fold a chat.' }], content: [{ type: 'text', text: 'x' }], maxTokens: 32_000, effort: 'high', thinking: true }
+  const { tested, working } = setup({ folds: [{ folds: [1, 2, 3, 4, 5].map((id) => ({ ...fold, id })) }] })
+  let calls = 0
+  tested.fakes.model.complete = (() => (calls++, new Promise(() => {}))) as never
+  await tested.add({ type: Prompt, text: 'hello' })
+  await tested.settle()
+  expect(calls).toBe(5)
+  expect(working).toEqual([[], [1, 2, 3, 4, 5]])
+})
+
 test('a session another session holds the folds for asks again only when the program says, and logs nothing', async () => {
   const { tested, pulls } = setup()
   const timers: number[] = []
