@@ -141,16 +141,17 @@ export class Filter {
     if (session === undefined || !Array.isArray(request.messages) || request.messages.length === 0) return {}
     const agent = headers['x-claude-code-agent-id']
     if (agent !== undefined && agent !== 'main') return {}
+    const isCompacting = path === MESSAGES && isCompaction(request.messages)
+    if (!isCompacting && request.tools?.some((tool) => 'input_schema' in tool) !== true) return {}
     const history = session
     this.speakers.set(session, speaker)
     if (speaker.copyOf !== undefined && this.sessions.keys(session).length === 0) this.sessions.keep(session, this.sessions.keys(speaker.copyOf), 0)
     if (path === MESSAGES) this.requested.set(history, { computer: device.slice(0, device.indexOf(':')), at: Date.now(), ...(this.requested.has(history) ? { previous: this.requested.get(history)!.at } : {}) })
-    if (path === MESSAGES && isCompaction(request.messages)) {
+    if (isCompacting) {
       const items = this.itemsIn(device, request.messages).flat()
       await this.logFrom(history, items, this.matched(history, items))
       return {}
     }
-    if (!Array.isArray(request.tools) || request.tools.length === 0) return {}
     if (path === COUNT_TOKENS) {
       return this.passing.has(history) ? {} : { body: this.rewrite(request, this.turns.get(history)?.view ?? this.chat.rendered(), device, speaker.agent, this.turnBranches.get(history) ?? '', this.turnOpened.get(history)?.notes ?? []) }
     }

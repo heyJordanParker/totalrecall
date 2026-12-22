@@ -4,6 +4,10 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 
 ## [0.12.4]
 
+### Fixed
+- A web search no longer enters the chat as your words, and no longer makes the session log its turn again. Each search also sent the whole chat with it, about 145,000 tokens in a full one, and now sends only its query.
+- A branch no longer logs its session's conversation again when it starts. Some branches did, and waited up to two minutes for new summaries of it before Claude's first word.
+
 ### Removed
 - totalrecall no longer works in a session that has been open since before version 0.9.3. Reload its plugins with `/reload-plugins`, or restart it.
 

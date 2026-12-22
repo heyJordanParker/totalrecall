@@ -6,7 +6,7 @@ import { Branches, STALE_MS } from '../src/branches.ts'
 import { Chat } from '../src/chat.ts'
 import { Compactor } from '../src/compactor.ts'
 import { Filter, OWN_TOOLS, type Tool } from '../src/filter.ts'
-import { zoom } from '../src/routes.ts'
+import { filterOn, zoom } from '../src/routes.ts'
 import type { Block } from '../src/pool.ts'
 import { Senders } from '../src/senders.ts'
 import { Sessions } from '../src/sessions.ts'
@@ -231,4 +231,20 @@ test('two branches that start before their main session’s compaction, with a r
   const restarted = setup(folder)
   await sender(restarted.filter)('b', [...old, said('work for b')], 'b is done', 'main')
   expect(textsOf(restarted.chat).slice(before)).toEqual([expect.stringContaining('Branch "work for a"'), 'work for a', 'a is done', expect.stringContaining('Branch "work for b"'), 'work for b', 'b is done'])
+})
+
+test('a branch whose first request arrives with its source’s settings, and its next with its own, logs only its own words, and lands once', async () => {
+  const { chat, filter } = setup()
+  const on = filterOn({ get: () => ({ filter }) } as never)
+  const send = async (id: string, session: string, messages: unknown[], reply: Block, settings: { session: string; copyOf?: string }): Promise<void> => {
+    await on.request({ request: { id, path: '/v1/messages', headers: headers(session), body: body(messages) } }, { device: DEVICE, history: 'everything', branched: true, ...settings })
+    answer(filter, id, reply)
+    await Bun.sleep(1)
+  }
+  await send('r1', 'main', [said('look around'), ...only('t1')], { type: 'text', text: 'I looked.' }, { session: 'main' })
+  const before = chat.total
+  const opening = [said('look around'), ...only('t1'), replied('I looked.'), said('work for b')]
+  await send('r2', 'b', opening, { type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'echo t2' } }, { session: 'main' })
+  await send('r3', 'b', [...opening, ...only('t2')], { type: 'text', text: 'b is done' }, { session: 'b', copyOf: 'main' })
+  expect(textsOf(chat).slice(before)).toEqual([expect.stringContaining('Branch "work for b"'), 'work for b', expect.stringContaining('echo t2'), 'out t2', 'b is done'])
 })

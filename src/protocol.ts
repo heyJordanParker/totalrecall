@@ -20,7 +20,7 @@ export type Device = { readonly id: string; readonly name: string }
 
 export type Held = { readonly holds: boolean; readonly home: Device | null }
 
-export type FilterMetadata = { readonly strip: true } | { readonly device: string; readonly history: string; readonly agent?: string; readonly branched?: true; readonly copyOf?: string }
+export type FilterMetadata = { readonly strip: true } | { readonly session: string; readonly device: string; readonly history: string; readonly agent?: string; readonly branched?: true; readonly copyOf?: string }
 
 export type FilteredRequest = { readonly id: string; readonly path: string; readonly headers: Readonly<Record<string, string>>; readonly body: unknown }
 export type RequestAnswer = { readonly headers?: Readonly<Record<string, string | null>>; readonly body?: unknown }

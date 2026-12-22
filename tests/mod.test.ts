@@ -1099,7 +1099,7 @@ test('/totalrecall turns recall on again in the session /clear starts, and Claud
   await tested.type('/totalrecall')
   await tested.startSession({ source: 'clear', id: 'cleared' })
   expect(await tested.type('/totalrecall global branched')).toEqual({ text: expect.stringContaining('Total recall is on') })
-  expect(filters.at(-1)).toMatchObject({ method: 'addFilter', input: { metadata: { history: expect.any(String) } } })
+  expect(filters.at(-1)).toMatchObject({ method: 'addFilter', input: { metadata: { session: 'cleared', history: expect.any(String) } } })
   expect(await tested.callTool('zoom', { id: 0, n: 1 })).toEqual({ result: [{ type: 'text', text: '0+1|user: hello' }] })
 })
 
@@ -1123,7 +1123,7 @@ test('a branch knows itself from cmod’s record, as a fork of a session of its 
   const { tested, filters } = setup({ branchOf: 'source', status: 'ready', processStartedAt: '2025-12-30T23:55:00.000Z', metadata: { totalrecall: { memory: 'user', history: 'branched' } } })
   await tested.start()
   await tested.settle()
-  expect(metadataOf(filters)['copyOf']).toBe('source')
+  expect(metadataOf(filters)).toMatchObject({ session: 'test-session', copyOf: 'source' })
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
   await tested.endTurn()
   await tested.settle()

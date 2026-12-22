@@ -1028,3 +1028,17 @@ test('two equal prompts that arrive together are both logged', async () => {
   await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body([OPENING, claude('hi there'), user('go on'), user('go on')]) })
   expect(Array.from({ length: chat.total }, (_, id) => chat.message(id).text).filter((text) => text === 'go on')).toHaveLength(2)
 })
+
+test('a web search in the middle of a turn goes on as it is and logs nothing, and the turn’s next request logs only what is new', async () => {
+  const { filter, chat } = setup()
+  const ask = (id: string, messages: unknown[], tools: unknown[] = TOOLS) => filter.request(DEVICE, { id, path: '/v1/messages', headers: HEADERS, body: { ...body(messages), tools } })
+  await ask('r1', [OPENING])
+  await ask('r2', [OPENING, ...step('t1')])
+  const before = chat.total
+  expect(await ask('r3', [user('Perform a web search for the query: bun test')], [{ type: 'web_search_20250305', name: 'web_search', max_uses: 8 }])).toEqual({})
+  reply(filter, 'r3', 'Bun has a test runner.')
+  await briefly()
+  expect(chat.total).toBe(before)
+  await ask('r4', [OPENING, ...step('t1'), ...step('t2')])
+  expect(Array.from({ length: chat.total - before }, (_, id) => chat.message(before + id).text)).toEqual([expect.stringContaining('"command":"t2"'), 'out t2'])
+})

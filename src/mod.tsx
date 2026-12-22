@@ -228,6 +228,7 @@ export const totalrecall = defineMod({
       if (memory === undefined) return null
       const [history, [from, copyOf]] = await Promise.all([historyOf(memory, team), asked])
       return {
+        session: String(sessions.current.id),
         device: from,
         history,
         ...(memory === 'global' || team !== undefined ? { agent: speaker() } : {}),

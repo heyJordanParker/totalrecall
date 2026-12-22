@@ -81,9 +81,9 @@ test('a computer that knows the chat lives on another never starts a second one'
 
 test('each request goes to the history its session’s filter names, spoken as the agent it names', async () => {
   const histories = new Histories(root(), model, NO_CMOD)
-  const request = { id: 'r1', path: '/v1/messages', headers: { 'x-claude-code-session-id': 's1' }, body: { system: [], tools: [{ name: 'Bash' }, { name: 'mcp__totalrecall__zoom' }], messages: [{ role: 'user', content: 'plan the funnel' }] } }
+  const request = { id: 'r1', path: '/v1/messages', headers: { 'x-claude-code-session-id': 's1' }, body: { system: [], tools: [{ name: 'Bash', input_schema: {} }, { name: 'mcp__totalrecall__zoom' }], messages: [{ role: 'user', content: 'plan the funnel' }] } }
   const filter = filterOn(histories)
-  await filter.request({ request }, { device: 'mac:/shop', history: 'project/shop/~/shop', agent: 'architect' })
+  await filter.request({ request }, { session: 's1', device: 'mac:/shop', history: 'project/shop/~/shop', agent: 'architect' })
   expect(histories.get('project/shop/~/shop').chat.rendered()).toEqual(['0+1|user: [architect] plan the funnel'])
   expect(histories.get().chat.total).toBe(0)
   expect((await filter.request({ request }, { strip: true })).body).toMatchObject({ tools: [{ name: 'Bash' }] })

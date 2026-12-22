@@ -88,7 +88,8 @@ export const homing = (home: Home, start: () => void, path: string, input: Recor
 export const filterOn = (histories: Histories) => ({
   request: async ({ request }: { readonly request: FilteredRequest }, metadata: FilterMetadata): Promise<RequestAnswer> => {
     if ('strip' in metadata) return histories.get().filter.strip(request)
-    const { device, history, agent, branched, copyOf } = metadata
+    const { session, device, history, agent, branched } = metadata
+    const copyOf = metadata.copyOf ?? (request.headers['x-claude-code-session-id'] === session ? undefined : session)
     const speaker: Speaker = { ...(agent === undefined ? {} : { agent }), ...(copyOf === undefined ? {} : { copyOf }), isBranched: branched === true }
     return histories.get(history).filter.request(device, request, speaker)
   },
