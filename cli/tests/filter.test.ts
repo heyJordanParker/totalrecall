@@ -870,13 +870,13 @@ const step = (id: string) => [{ role: 'assistant', content: [{ type: 'tool_use',
 const EARLIER = [OPENING, claude('x'.repeat(600))]
 const WAITING = [...EARLIER, user('read the notes')]
 
-const waitingTurn = async () => {
+const waitingTurn = async (words = WAITING.at(-1)!) => {
   let land = (_: FoldAnswer): void => {}
   const set = setup([new Promise((resolve) => (land = resolve))])
   const ask = (id: string, messages: unknown[]) => set.filter.request(DEVICE, { id, path: '/v1/messages', headers: HEADERS, body: body(messages) })
   await ask('r1', [OPENING])
   reply(set.filter, 'r1', 'x'.repeat(600))
-  const waited = ask('r2', WAITING)
+  const waited = ask('r2', [...EARLIER, words])
   await briefly()
   const times = (...texts: string[]): number[] => texts.map((text) => Array.from({ length: set.chat.total }, (_, id) => set.chat.message(id).text).filter((each) => each === text).length)
   return { ask, times, summarize: () => (land(said('claude: a summary')), waited) }
@@ -918,6 +918,23 @@ test('the later requests of a turn whose first one gave up its wait read the sum
   expect(openingOf(await ask('r4', [...WAITING, ...step('t1'), ...step('t2')]))).toContain('a summary')
 })
 
+test('while a turn’s first request waits, its later requests read every earlier message, with the missing summary marked and none of the turn’s own', async () => {
+  const { ask, summarize } = await waitingTurn()
+  const opening = openingOf(await ask('r3', [...WAITING, ...step('t1')]))
+  expect(opening).toContain('0+1|user: say hi\\n1+1|(not summarized yet: zoom it)\\n</chat>')
+  await summarize()
+})
+
+test('a request of an earlier turn that ends its wait late leaves the newer turn’s view as it is', async () => {
+  const { ask, summarize } = await waitingTurn()
+  const next = [...WAITING, claude('they say hello'), user('go on')]
+  const opening = ask('r3', next)
+  await briefly()
+  await summarize()
+  await opening
+  expect(openingOf(await ask('r4', [...next, ...step('t1')]))).toContain('claude: they say hello')
+})
+
 test('a Skill the person types after an earlier turn opens a turn of its own', async () => {
   const { filter } = setup()
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) })
@@ -928,7 +945,41 @@ test('a Skill the person types after an earlier turn opens a turn of its own', a
   expect(openingOf(answer)).toContain('0+1|user: say hi')
 })
 
-test('a program killed while a request waits for a summary logs that request with the session’s next one, once', async () => {
+const RECAP = user('The user stepped away and is coming back. Recap in under 40 words')
+test('a recap that gave up its wait never makes the turn after it log twice', async () => {
+  const { ask, times, summarize } = await waitingTurn(RECAP)
+  const next = [...EARLIER, user('go on')]
+  const opening = ask('r3', next)
+  await briefly()
+  await ask('r4', [...next, ...step('t1')])
+  await summarize()
+  await opening
+  await ask('r5', [...next, ...step('t1'), ...step('t2')])
+  expect(times('go on', 'out t1', 'out t2', String(RECAP.content[0]!.text))).toEqual([1, 1, 1, 1])
+})
+test('a turn that works on after a rewind past a request that gave up its wait logs each message once', async () => {
+  const { ask, times, summarize } = await waitingTurn()
+  const next = [...EARLIER, user('something else')]
+  const opening = ask('r3', next)
+  await briefly()
+  await ask('r4', [...next, ...step('t1')])
+  await summarize()
+  await opening
+  await ask('r5', [...next, ...step('t1'), ...step('t2')])
+  expect(times('read the notes', 'something else', 'out t1', 'out t2')).toEqual([1, 1, 1, 1])
+})
+test('a recap that got its answer in time costs the next turn no repeat', async () => {
+  const { filter, chat } = setup()
+  const ask = (id: string, messages: unknown[]) => filter.request(DEVICE, { id, path: '/v1/messages', headers: HEADERS, body: body(messages) })
+  const turn = [OPENING, ...step('t1'), claude('done')]
+  await ask('r1', [OPENING]); await ask('r2', [OPENING, ...step('t1')]); reply(filter, 'r2', 'done')
+  await ask('r3', [...turn, RECAP]); reply(filter, 'r3', 'a recap')
+  await ask('r4', [...turn, user('go on')])
+  const texts = Array.from({ length: chat.total }, (_, id) => chat.message(id).text)
+  expect(new Set(texts).size).toBe(texts.length)
+})
+
+test('a program killed while a request waits for a summary holds that request’s message once, before and after the session’s next one', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'totalrecall-'))
   folders.push(folder)
   const start = (model: Model) => {
@@ -945,8 +996,9 @@ test('a program killed while a request waits for a summary logs that request wit
   void killed.filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body(second) })
   await briefly()
   const again = start(async () => said('claude: a summary'))
+  const textsNow = (): string[] => Array.from({ length: again.chat.total }, (_, id) => again.chat.message(id).text)
+  expect(textsNow()).toEqual(['say hi', 'x'.repeat(600), 'read the notes'])
   const third = [...second, { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'cat notes' } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'the notes' }] }]
   await again.filter.request(DEVICE, { id: 'r3', path: '/v1/messages', headers: HEADERS, body: body(third) })
-  const texts = Array.from({ length: again.chat.total }, (_, id) => again.chat.message(id).text)
-  for (const text of ['say hi', 'read the notes', 'the notes']) expect([text, texts.filter((t) => t === text).length]).toEqual([text, 1])
+  for (const text of ['say hi', 'read the notes', 'the notes']) expect([text, textsNow().filter((each) => each === text).length]).toEqual([text, 1])
 })
