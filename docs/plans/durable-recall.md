@@ -8,7 +8,7 @@ Jordan force quit cmod at about #time:2026-12-22T11:36Z and his sessions came ba
 settings. In jarvis's session he then ran `/totalrecall` by hand. At least 8 sessions logged a failed
 recall change that hour.
 
-The setting was saved each time. Applying it is what failed, for five reasons in `src/mod.tsx`:
+The setting was saved each time. Applying it is what failed, for these reasons in `src/mod.tsx`:
 
 - **The footer starts empty.** A session that had recall shows none until its first try ends, though
   oneclaude still holds its filter. Claude has no `zoom` or `date`, and `/compact` skips the chat's view.
@@ -17,6 +17,7 @@ The setting was saved each time. Applying it is what failed, for five reasons in
 - **A try that already waited 30 s waits again,** up to 30 s more, before the next one.
 - **A try that got no answer counts as refused.** oneclaude may still take it, so the footer can show a
   recall the session no longer has.
+- **A filter lost later is never noticed.** Nothing tells the mod when the pool no longer runs it.
 - **`/totalrecall` runs beside a retry.** Its own failure is never tried again.
 
 Source: Jordan, 12-22, quoted in #th_lbfr2qplimr6.
@@ -34,45 +35,59 @@ No line changes. These two hold again after a stall:
 
 ```diff title="src/Precedent.md"
  The mod copies UniiChat: https://github.com/VictorTaelin/uniichat.
-+- Deviation: one loop compares the recall a session should have with the one oneclaude holds, and tries
-+  until they match, as a Kubernetes controller does with `spec` and `status` <- cmod and oneclaude can stall
++- Deviation: one loop compares the recall a session should have with the one the pool runs, on each change
++  of either, and acts until they match, as a Kubernetes controller does <- cmod and oneclaude can stall
 ```
+
+In our projects, anyhost's placement does the same: `anyhost/Precedent.md` copies Kubernetes' desired state,
+and `reconcileNow` in its `cli/src/serve.ts` runs one pass at a time. A search of our repositories for
+"reconcil" and "desired state" found no other. The code is not shared, because anyhost compares claims
+between computers.
 
 ### API changes
 
-None. `totalrecall/Recall`'s `state()` answers `null` while it is unknown what oneclaude holds.
+None. `totalrecall/Recall`'s `state()` answers `null` unless the pool runs the session's filter.
 
 ### Depends on
 
-- cmod, for the session's entry, its agent's settings, and the mod's session state.
-- oneclaude, which keeps the filter with the session, through its own restart and a resume.
-  - Its `addFilter` answers as added when the pool does not answer, and when an equal filter is still being
-    sent. #th_bjsuxxwiy7e6 asks it to tell those apart. This release waits for that, because without it a
-    confirmed filter may not be running.
+- cmod, for the session's entry and its agent's settings.
+- oneclaude, for the filter, and for two things it does not offer yet, asked in #th_bjsuxxwiy7e6:
+  - a read of which of a session's filters the pool has now
+  - an event when that changes, a pool that restarts or drops the filter included
 - `cli/`, the program the filter reaches.
+
+This release waits for both. Without them the footer can only repeat an old answer.
 
 ## Overlaps
 
 - **The recall a session should have** is in cmod: the session's `totalrecall` entry over its agent's file.
-  The mod works it out at each try and stores no copy.
-- **The recall a session has** is oneclaude's filter. The mod's `held` is a copy, written only from
-  oneclaude's answer.
+  The mod works it out at each pass and stores no copy.
+- **The recall a session has** is oneclaude's. The mod reads it and stores no copy, so its own `applied`,
+  `isBranched`, `history`, `isOn`, and `memory.recall` go.
 - **The footer** is cmod-claude-code's. It draws `state()` and decides nothing.
-- **A session that wakes with an empty entry** has lost its setting in cmod, #th_w74mtmexi23p. The Plan in
-  #th_d6ejx74gt74p fixes that. This Plan needs no part of it, and can ship first.
 
 ## UX changes
 
 ```diff title="src/UX.md"
  ## Run `/totalrecall`
 -Sees: a reply that says whether recall is on, and which history the session uses
-+Sees: a reply that says whether recall is on, and which history the session uses. When oneclaude has not
-+  answered after 10 s, a reply that the choice is saved and applies as soon as it does
++Sees: a reply that says whether recall is on, and which history the session uses. When the pool does not
++  have the change after 10 s, a reply that the choice is saved and applies as soon as it does
 ```
 
-```diff title="The footer, after a restart during a stall"
--  no recall, until the first try ends
-+  the recall oneclaude last confirmed, from the start
+```diff title="/totalrecall with no words, while a change has not applied yet"
+-  flips the recall the session has: a session set to project, still without it, is set to project again
++  flips the recall the session is set to: that session is set to off
+```
+
+```diff title="The footer"
+-  shows the last recall that was confirmed, also after the pool lost it
++  shows recall only while the pool runs it, and no recall while oneclaude has not said
+```
+
+```diff title="zoom, date, and /compact in a session set to have recall"
+-  missing, or on the wrong history, until the first change applies
++  work from the start, on the history the session is set to
 ```
 
 10 s is Nielsen's limit for keeping a person's attention on a reply.
@@ -81,59 +96,64 @@ None. `totalrecall/Recall`'s `state()` answers `null` while it is unknown what o
 
 ### Each fact, its store, its one writer
 
-| Fact | Store | Writer | Changes on |
-| --- | --- | --- | --- |
-| the session's own choice | cmod, the session's `totalrecall` entry | `/totalrecall`; a branch's parent, at its start | the command, a branch's start |
-| the agent's setting | the agent's file | its owner | an edit |
-| `held`: the scope and filter oneclaude confirmed, `off`, or `unknown` | the mod's session state, in the transcript | the loop | the table below |
-| the loop: `idle`, `trying`, or `waiting` | memory. `setup` starts it again | the loop | the table below |
-| the footer's recall, the history `zoom` reads, whether `/compact` uses the view | nowhere. Read from `held` | none | `held` |
+| Fact | Store | Writer | After a kill of cmod | After a wipe of the Mac |
+| --- | --- | --- | --- | --- |
+| the session's own choice | cmod, the session's `totalrecall` entry | `/totalrecall`, or a branch's parent at its start | stays | comes back with cmod's record, #th_d6ejx74gt74p |
+| the agent's setting | the agent's file, in git | its owner | stays | comes back with the repository |
+| the filter the session asked for | oneclaude's session state | oneclaude, on `addFilter` and `removeFilter` | stays | the loop adds it again |
+| the filter the pool runs, which the footer shows | the pool | oneclaude | stays, as the pool is no part of cmod | the loop adds it again |
+| the loop: `idle`, `trying`, `waiting` | memory | the loop | `setup` starts it | `setup` starts it |
 
-`held` replaces `applied`, `isBranched`, `history`, `isOn`, and `memory.recall`, which hold parts of it today.
+Only the first two have to survive, because the loop makes the rest from them. The first depends on
+#th_d6ejx74gt74p: today a session can wake with an empty entry, #th_w74mtmexi23p. This Plan can ship before
+it, and the wipe check runs once both have shipped.
 
 ### Every event in each state of the loop
 
-A trigger is `setup`, SessionStart, a changed entry, a changed agent file, or `/totalrecall`.
+Each pass reads both sides. When they match it ends in `idle`. When they differ it adds or removes the filter.
 
 | Event | `idle` | `trying` | `waiting` |
 | --- | --- | --- | --- |
-| a trigger | `trying` | stays, and one more try follows | `trying`, timer stopped |
-| oneclaude confirms that the pool has it | cannot happen | `held` is what was sent, then `idle` | cannot happen |
-| oneclaude or cmod refuses | cannot happen | `held` unchanged, then `waiting` 1, 2, 4, 8, 16, then 30 s | cannot happen |
-| oneclaude does not answer in 30 s | cannot happen | see below, then `trying` at once | cannot happen |
-| cmod does not answer in 30 s | cannot happen | `held` unchanged, then `trying` at once | cannot happen |
-| the timer ends | cannot happen | cannot happen | `trying` |
-| the session or mod stops | `setup` starts over from `held` | the same | the same |
+| the wanted recall may have changed: `setup`, SessionStart, entry, agent file, `/totalrecall` | `trying` | one more pass follows | `trying`, timer stopped |
+| oneclaude says the pool's filters changed | `trying` | one more pass follows | `trying`, timer stopped |
+| the pool has the filter | | `idle` | |
+| a refusal | | `waiting` 1, 2, 4, 8, 16, then 30 s | |
+| no answer in cmod's 30 s | | `trying` at once, as it waited already | |
+| the timer ends | | | `trying` |
+| the session or mod stops | gone, `setup` starts it | the same | the same |
 
-- **No answer from oneclaude:** `held` stays when the filter sent equals it, because either outcome is the
-  same. Otherwise it is `unknown`, and the footer shows nothing until a try is confirmed.
-- **A pool that does not answer** counts as no answer from oneclaude.
-- **Only one try runs at a time,** so a late answer to an old try cannot follow a newer one. oneclaude
-  applies a session's changes in the order it gets them.
-- **A try asks for everything it lacks at once,** and keeps what answered for the next try. It waits at
+An empty cell cannot happen: only a pass gets an answer, and only `waiting` has a timer.
+
+- **The footer follows the pool, not the loop.** Each change oneclaude reports redraws it, in every state.
+- **Only one pass runs at a time,** and oneclaude applies a session's changes in the order it gets them.
+- **A pass asks for everything it lacks at once,** and keeps what answered for the next pass. It waits at
   most 30 s before oneclaude, not 90.
-- **`/totalrecall` is a trigger like the others.** With no words it turns off what the session should have,
-  not what it has, so running it during a stall does not flip the wrong way.
-- **The first start on this version** finds no `held`, and waits for its first try, as every start does today.
 
 ### What stays as it is
 
-While recall is not applied, turns go on with the session's own context. While oneclaude holds the filter
-and totalrecall's program is down, the footer shows recall, and turns also go on with the session's own
-context. The filter's `failOpen` does that, so no prompt waits on a dead program.
+While the pool lacks the filter, turns go on with the session's own context. While the pool has it and
+totalrecall's program is down, turns also do, by the filter's `failOpen`. No prompt waits on a dead program.
 
 ## Verification
 
-1. `bun test tests/mod.test.ts`: one test for each pair of the second table that can happen, and one for
-   each bullet below it.
-2. A test session with `recall: project`, restarted while `cmod serve` is under SIGSTOP on a test instance:
-   the footer shows `recall project` from the start. After SIGCONT, `zoom` answers from that history.
-3. The same session, set from `project` to `local` during the stop: the footer shows no recall, then
-   `recall local` after SIGCONT, with nobody typing anything.
-4. Live, with every session Jordan has open, in the same run as check 5 of #th_d6ejx74gt74p, so his
-   sessions stop once and not twice. It runs only at a time he agrees to.
+1. `bun test tests/mod.test.ts`: one test for each filled cell of the second table.
+2. **The failure Jordan hit:** in the same file, a fake oneclaude takes `addFilter` and never answers. The
+   footer shows no recall past the 30 s, and shows it when the fake answers, with nothing typed.
+3. **oneclaude stalled, live:** a test instance with its own pool, the pool under SIGSTOP. A session with
+   `recall: project` starts: no recall in the footer. After SIGCONT it shows `recall project`.
+4. **cmod stalled, live:** the same with that instance's `cmod serve` under SIGSTOP.
+5. **Recall lost while idle, live:** restart that pool with its saved sessions removed. The footer drops
+   recall, then shows it again. In checks 3 to 5, each time the footer shows recall, the program's log has
+   the session's next request, so the footer is compared with what ran.
+6. **Every session Jordan has open:** kill cmod, in the same run as check 5 of #th_d6ejx74gt74p, so his
+   sessions stop once and not twice, at a time he agrees to.
+7. **The wipe:** check 3 of #th_d6ejx74gt74p, comparing each session's recall too.
 
 ## Done when
 
-- After check 4, every session's footer shows the recall it showed before, and nobody ran `/totalrecall`.
-- `cmod log totalrecall` shows no session whose last recall entry is a failed change.
+- A session that starts while oneclaude or cmod is stalled has its recall once they answer, with nobody
+  setting it again: checks 3 and 4.
+- The footer never shows a recall that is not applied: checks 2 to 5 find no request that skipped the
+  program while the footer showed recall.
+- After check 6, every session's footer shows the recall it showed before, and nobody ran `/totalrecall`.
+- After check 7, the same sessions show the same recall on the wiped computer.
