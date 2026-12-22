@@ -51,12 +51,13 @@ None. `totalrecall/Recall`'s `state()` answers `null` unless the pool runs the s
 ### Depends on
 
 - cmod, for the session's entry and its agent's settings.
-- oneclaude, for the filter, and for two things it does not offer yet, asked in #th_bjsuxxwiy7e6:
-  - a read of which of a session's filters the pool has now
-  - an event when that changes, a pool that restarts or drops the filter included
+- oneclaude 0.15.0, for the filter and for `oneclaude/Filters`, planned in #th_vm3yva5zq2be:
+  - `state()` answers the filters the pool has for this session now
+  - `Change` comes each time that answer changes
+  - `addFilter` saves the filter at the call, so the filter reaches the pool when a stall ends
 - `cli/`, the program the filter reaches.
 
-This release waits for both. Without them the footer can only repeat an old answer.
+This release waits for 0.15.0. Without it the footer can only repeat an old answer.
 
 ## Overlaps
 
@@ -115,8 +116,9 @@ Each pass reads both sides. When they match it ends in `idle`. When they differ 
 | Event | `idle` | `trying` | `waiting` |
 | --- | --- | --- | --- |
 | the wanted recall may have changed: `setup`, SessionStart, entry, agent file, `/totalrecall` | `trying` | one more pass follows | `trying`, timer stopped |
-| oneclaude says the pool's filters changed | `trying` | one more pass follows | `trying`, timer stopped |
+| oneclaude's `Change` | `trying` | one more pass follows | `trying`, timer stopped |
 | the pool has the filter | | `idle` | |
+| oneclaude saved the change, and the pool does not have it yet | | `idle`, and `Change` starts the next pass | |
 | a refusal | | `waiting` 1, 2, 4, 8, 16, then 30 s | |
 | no answer in cmod's 30 s | | `trying` at once, as it waited already | |
 | the timer ends | | | `trying` |
