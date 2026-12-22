@@ -494,6 +494,27 @@ test('a turn gets its view only after every earlier message is summarized, howev
   expect(opening[0]!['text']).toBe('<chat>\n0+1|user: asked for a long thing\n1+1|claude: ok\n</chat>')
 })
 
+test('a request that gave up waiting for a summary logs nothing once the summary comes, so no message is logged twice', async () => {
+  let land = (_: FoldAnswer): void => {}
+  const { filter, chat } = setup([new Promise((resolve) => (land = resolve))])
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) })
+  reply(filter, 'r1', 'x'.repeat(600))
+  const second = [OPENING, { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(600) }] }, { role: 'user', content: [{ type: 'text', text: 'read the notes' }] }]
+  const waiting = filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body(second) })
+  await briefly()
+  const third = [...second, { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'cat notes' } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'the notes' }] }]
+  await filter.request(DEVICE, { id: 'r3', path: '/v1/messages', headers: HEADERS, body: body(third) })
+  const before = chat.total
+  land(said('claude: a summary'))
+  await waiting
+  const fourth = [...third, { role: 'assistant', content: [{ type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'ls' } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't2', content: 'notes.md' }] }]
+  await filter.request(DEVICE, { id: 'r4', path: '/v1/messages', headers: HEADERS, body: body(fourth) })
+  const logged = Array.from({ length: chat.total }, (_, id) => chat.message(id).text)
+  expect(chat.total).toBe(before + 2)
+  expect(logged.filter((text) => text === 'read the notes')).toHaveLength(1)
+  expect(logged.filter((text) => text === 'the notes')).toHaveLength(1)
+})
+
 test('a summary the pool is too busy for is tried again by itself, so the next turn never waits it out', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'totalrecall-'))
   folders.push(folder)
@@ -762,6 +783,16 @@ test('a local command is never the person’s words, with or without a caveat be
   expect(chat.total).toBe(1)
 })
 
+test('a Skill Claude loads in the middle of a turn goes on with that turn, so what the turn did before it stays whole', async () => {
+  const { filter } = setup()
+  const loading = [OPENING, { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'cat notes' } }, { type: 'tool_use', id: 't2', name: 'Skill', input: { skill: 'board' } }] }]
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) })
+  const results = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'the notes' }, { type: 'tool_result', tool_use_id: 't2', content: 'Launching skill: board' }] }
+  const skill = { role: 'user', content: [{ type: 'text', text: 'Base directory for this skill: /skills/board\n\n# Board' }] }
+  const answer = await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body([...loading, results, skill]) })
+  expect(JSON.stringify((answer.body as { messages: object[] }).messages.slice(1))).toContain('"content":"the notes"')
+})
+
 test('a skill the person runs logs as the command they typed, and Claude still reads the skill', async () => {
   const { filter, chat } = setup()
   const command = { type: 'text', text: '<command-message>orchestrate</command-message>\n<command-name>/orchestrate</command-name>\n<command-args>Start one agent.</command-args>' }
@@ -831,4 +862,91 @@ test('a reply that arrives while the next request is still being logged is logge
   const answering = next()
   await Promise.all([filter.response(REPLIED.response), answering])
   expect(kinds(chat)).toEqual(['user', 'tool', 'echo'])
+})
+
+const user = (text: string) => ({ role: 'user', content: [{ type: 'text', text }] })
+const claude = (text: string) => ({ role: 'assistant', content: [{ type: 'text', text }] })
+const step = (id: string) => [{ role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: id } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `out ${id}` }] }]
+const EARLIER = [OPENING, claude('x'.repeat(600))]
+const WAITING = [...EARLIER, user('read the notes')]
+
+const waitingTurn = async () => {
+  let land = (_: FoldAnswer): void => {}
+  const set = setup([new Promise((resolve) => (land = resolve))])
+  const ask = (id: string, messages: unknown[]) => set.filter.request(DEVICE, { id, path: '/v1/messages', headers: HEADERS, body: body(messages) })
+  await ask('r1', [OPENING])
+  reply(set.filter, 'r1', 'x'.repeat(600))
+  const waited = ask('r2', WAITING)
+  await briefly()
+  const times = (...texts: string[]): number[] => texts.map((text) => Array.from({ length: set.chat.total }, (_, id) => set.chat.message(id).text).filter((each) => each === text).length)
+  return { ask, times, summarize: () => (land(said('claude: a summary')), waited) }
+}
+const openingOf = (answer: { body?: unknown }): string => JSON.stringify((answer.body as { messages: object[] }).messages[0])
+
+test('a request Claude Code sends again while the first still waits is logged once, and reads the summary', async () => {
+  const { ask, times, summarize } = await waitingTurn()
+  const again = ask('r3', WAITING)
+  await briefly()
+  await summarize()
+  expect(openingOf(await again)).toContain('a summary')
+  await ask('r4', [...WAITING, ...step('t1')])
+  expect(times('read the notes', 'out t1')).toEqual([1, 1])
+})
+
+test('a compaction that comes while a request that gave up still waits leaves each message logged once', async () => {
+  const { ask, times, summarize } = await waitingTurn()
+  const done = [...WAITING, claude('they say hello')]
+  await ask('r3', [...done, user('Your task is to create a detailed summary of the conversation so far, paying close attention.')])
+  await summarize()
+  await ask('r4', [...done, user('go on')])
+  expect(times('read the notes', 'they say hello', 'go on')).toEqual([1, 1, 1])
+})
+
+test('a rewind past a request that gave up its wait loses no message', async () => {
+  const { ask, times, summarize } = await waitingTurn()
+  const rewound = ask('r3', [...EARLIER, user('something else')])
+  await briefly()
+  await summarize()
+  await rewound
+  expect(times('read the notes', 'something else')).toEqual([1, 1])
+})
+
+test('the later requests of a turn whose first one gave up its wait read the summaries once they come', async () => {
+  const { ask, summarize } = await waitingTurn()
+  await ask('r3', [...WAITING, ...step('t1')])
+  await summarize()
+  expect(openingOf(await ask('r4', [...WAITING, ...step('t1'), ...step('t2')]))).toContain('a summary')
+})
+
+test('a Skill the person types after an earlier turn opens a turn of its own', async () => {
+  const { filter } = setup()
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) })
+  reply(filter, 'r1', 'hi there')
+  const typed = { role: 'user', content: [{ type: 'text', text: '<command-message>board</command-message>\n<command-name>/board</command-name>' }, { type: 'text', text: 'Base directory for this skill: /skills/board\n\n# Board' }] }
+  const answer = await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body([OPENING, claude('hi there'), typed]) })
+  expect((answer.body as { messages: object[] }).messages).toHaveLength(1)
+  expect(openingOf(answer)).toContain('0+1|user: say hi')
+})
+
+test('a program killed while a request waits for a summary logs that request with the session’s next one, once', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'totalrecall-'))
+  folders.push(folder)
+  const start = (model: Model) => {
+    const chat = new Chat(folder)
+    const compactor = new Compactor(chat, model, briefly)
+    chat.listen(compactor)
+    return { chat, filter: new Filter(chat, compactor, new Sessions(join(folder, 'sessions')), NO_CMOD) }
+  }
+  const killed = start(() => new Promise(() => {}))
+  await killed.filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) })
+  reply(killed.filter, 'r1', 'x'.repeat(600))
+  await briefly()
+  const second = [OPENING, { role: 'assistant', content: [{ type: 'text', text: 'x'.repeat(600) }] }, { role: 'user', content: [{ type: 'text', text: 'read the notes' }] }]
+  void killed.filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body(second) })
+  await briefly()
+  const again = start(async () => said('claude: a summary'))
+  const third = [...second, { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'cat notes' } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'the notes' }] }]
+  await again.filter.request(DEVICE, { id: 'r3', path: '/v1/messages', headers: HEADERS, body: body(third) })
+  const texts = Array.from({ length: again.chat.total }, (_, id) => again.chat.message(id).text)
+  for (const text of ['say hi', 'read the notes', 'the notes']) expect([text, texts.filter((t) => t === text).length]).toEqual([text, 1])
 })
