@@ -7,7 +7,7 @@ import { totalrecall } from '../src/mod.js'
 
 const VIEW = '<chat>\n0+1|user: hello\n</chat>'
 
-type Agent = { name: string; metadata: Record<string, unknown> }
+type Agent = { name: string; settings: Record<string, string> }
 
 const POOL_HOST = { id: 'pool-host-id', name: 'pool-host' }
 
@@ -73,7 +73,7 @@ const setup = (options: { folds?: object[]; lostPulls?: boolean[]; lostLines?: n
   const ran: string[] = []
   const oneclaude: { refusal?: string; refused: number } = { refused: 0 }
   const agents = options.agents ?? []
-  const files = Object.fromEntries(agents.map((agent) => [`/test/home/.claude/agents/${agent.name}.md`, `---\nname: ${agent.name}\ndescription: ${agent.name}\nmetadata:\n  totalrecall: ${JSON.stringify(agent.metadata)}\n---\nYou are the ${agent.name}.\n`]))
+  const files = Object.fromEntries(agents.map((agent) => [`/test/home/.agents/agents/${agent.name}.md`, `---\nname: ${agent.name}\ndescription: ${agent.name}\n${Object.entries(agent.settings).map(([key, value]) => `${key}: ${value}\n`).join('')}---\nYou are the ${agent.name}.\n`]))
   const tested = testMod(totalrecall, {
     files,
     ...(options.state === undefined ? {} : { state: options.state }),
@@ -177,7 +177,7 @@ test('turning it off mid-session keeps the filter only to take its tools out', a
 })
 
 test('a session that runs an agent whose file sets a memory starts on that agent’s history', async () => {
-  const { tested, filters, asked } = setup({ agents: [{ name: 'architect', metadata: { memory: 'user' } }] })
+  const { tested, filters, asked } = setup({ agents: [{ name: 'architect', settings: { recall: 'user' } }] })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await tested.settle()
   expect(metadataOf(filters)['history']).toBe('user/architect')
@@ -187,7 +187,7 @@ test('a session that runs an agent whose file sets a memory starts on that agent
 })
 
 test('a project memory is one per agent and project, the same on every computer that keeps the project under its home', async () => {
-  const { tested, filters } = setup({ agents: [{ name: 'architect', metadata: { memory: 'project' } }] })
+  const { tested, filters } = setup({ agents: [{ name: 'architect', settings: { recall: 'project' } }] })
   await tested.moveTo('/Users/me/Developer/shop')
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await tested.settle()
@@ -195,7 +195,7 @@ test('a project memory is one per agent and project, the same on every computer 
 })
 
 test('a local memory is one per agent and folder on this computer', async () => {
-  const { tested, filters } = setup({ agents: [{ name: 'triage', metadata: { memory: 'local' } }] })
+  const { tested, filters } = setup({ agents: [{ name: 'triage', settings: { recall: 'local' } }] })
   await tested.moveTo('/Users/me/Developer/shop')
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'triage' })
   await tested.settle()
@@ -203,7 +203,7 @@ test('a local memory is one per agent and folder on this computer', async () => 
 })
 
 test('agents of one team share its history, and each message names the agent that wrote it', async () => {
-  const { tested, filters } = setup({ agents: [{ name: 'orchestrator', metadata: { memory: 'project', team: 'shop' } }] })
+  const { tested, filters } = setup({ agents: [{ name: 'orchestrator', settings: { recall: 'project', team: 'shop' } }] })
   await tested.moveTo('/home/me/shop')
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'orchestrator' })
   await tested.settle()
@@ -212,7 +212,7 @@ test('agents of one team share its history, and each message names the agent tha
 })
 
 test('a global session names its agent to the filter, as a team does', async () => {
-  const { tested, filters } = setup({ agents: [{ name: 'reviewer', metadata: { memory: 'global' } }] })
+  const { tested, filters } = setup({ agents: [{ name: 'reviewer', settings: { recall: 'global' } }] })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'reviewer' })
   await tested.settle()
   expect(metadataOf(filters)['history']).toBe('everything')
@@ -226,7 +226,7 @@ test('a global session with no agent names itself claude to the filter', async (
 })
 
 test('a cto session whose recall entry names reviewer runs as reviewer, on reviewer’s memory', async () => {
-  const { tested, filters } = setup({ agents: [{ name: 'cto', metadata: {} }, { name: 'reviewer', metadata: { memory: 'global' } }] })
+  const { tested, filters } = setup({ agents: [{ name: 'cto', settings: {} }, { name: 'reviewer', settings: { recall: 'global' } }] })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'cto' })
   await tested.settle()
   await sessions.current.update({ metadata: { agent: 'reviewer' } })
@@ -236,7 +236,7 @@ test('a cto session whose recall entry names reviewer runs as reviewer, on revie
 })
 
 test('a session’s recall entry names the agent its own history belongs to', async () => {
-  const { tested, filters } = setup({ agents: [{ name: 'cto', metadata: {} }] })
+  const { tested, filters } = setup({ agents: [{ name: 'cto', settings: {} }] })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'cto' })
   await tested.settle()
   await sessions.current.update({ metadata: { memory: 'user', agent: 'reviewer' } })
@@ -246,7 +246,7 @@ test('a session’s recall entry names the agent its own history belongs to', as
 })
 
 test('the session’s own value wins over its agent’s, and /totalrecall off turns an agent’s recall off', async () => {
-  const { tested, filters } = setup({ agents: [{ name: 'architect', metadata: { memory: 'user' } }] })
+  const { tested, filters } = setup({ agents: [{ name: 'architect', settings: { recall: 'user' } }] })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await tested.settle()
   expect(await tested.type('/totalrecall global')).toMatchObject({ text: 'Total recall is on. This session\'s history is everything.' })
@@ -321,14 +321,14 @@ test('/totalrecall refuses a memory it does not know', async () => {
 })
 
 test('a session that runs an agent with no memory starts with total recall off', async () => {
-  const { tested, filters } = setup({ agents: [{ name: 'architect', metadata: { memory: 'user' } }] })
+  const { tested, filters } = setup({ agents: [{ name: 'architect', settings: { recall: 'user' } }] })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'Explore' })
   await tested.settle()
   expect(filters.every(({ method }) => method === 'removeFilter')).toBe(true)
 })
 
 test('the session’s recall entry holds only the person’s settings, which recall running from an agent file never writes', async () => {
-  const { tested } = setup({ agents: [{ name: 'architect', metadata: { memory: 'user' } }] })
+  const { tested } = setup({ agents: [{ name: 'architect', settings: { recall: 'user' } }] })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await tested.settle()
   expect(sessions.current.metadata['totalrecall']).toBeUndefined()
@@ -530,7 +530,7 @@ const starts = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>): n
   tested.calls.filter(({ call, args }) => call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:start').length
 
 const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[]; owners?: Record<string, string>; state?: { session: TotalrecallState['session'] } } = {}) => {
-  const set = setup({ ...given, ...(given.owners === undefined ? {} : { providers: boardOf(given.owners) }), status: 'ready', agents: [{ name: 'architect', metadata: { memory: 'user', history: 'branched' } }] })
+  const set = setup({ ...given, ...(given.owners === undefined ? {} : { providers: boardOf(given.owners) }), status: 'ready', agents: [{ name: 'architect', settings: { recall: 'user', history: 'branched' } }] })
   await claudeCodeOf(set.tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await set.tested.settle()
   return set
@@ -538,29 +538,32 @@ const branched = async (given: { sessions?: object[]; mail?: object[]; messages?
 
 test('mail right after an agent file change routes on the agent’s recall it had, and the next mail on the changed one, so no mail waits for the agent files to be read', async () => {
   const ticks: (() => unknown)[] = []
-  const set = setup({ status: 'ready', agents: [{ name: 'architect', metadata: { memory: 'user', history: 'branched' } }] })
+  const set = setup({ status: 'ready', agents: [{ name: 'architect', settings: { recall: 'user', history: 'branched' } }] })
   set.tested.fakes.clock.every = ((_ms: number, tick: () => unknown) => {
     ticks.push(tick)
     return { cancel: () => undefined }
   }) as never
   await claudeCodeOf(set.tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await set.tested.settle()
-  const list = agents.list
+  const get = agents.get
   let read = (): void => undefined
   const reading = new Promise<void>((done) => (read = done))
-  agents.list = async () => {
-    await reading
-    return list()
+  const answers: Promise<unknown>[] = []
+  agents.get = (name, project) => {
+    const answer = reading.then(() => get(name, project))
+    answers.push(answer)
+    return answer
   }
   try {
-    await fs.write('/test/home/.claude/agents/architect.md', '---\nname: architect\ndescription: architect\nmetadata:\n  totalrecall: {"memory":"user","history":"linear"}\n---\nYou are the architect.\n')
+    await fs.write('/test/home/.agents/agents/architect.md', '---\nname: architect\ndescription: architect\nrecall: user\nhistory: linear\n---\nYou are the architect.\n')
     for (const tick of ticks) await tick()
     await set.tested.settle()
     expect(await set.tested.raise.beforeMail(MAIL as never)).toMatchObject({ session: expect.any(String) })
     read()
+    await Promise.all(answers)
     await set.tested.settle()
   } finally {
-    agents.list = list
+    agents.get = get
   }
   expect(await set.tested.raise.beforeMail({ ...MAIL, id: 8, from: 'shop', fromTitle: 'shop' } as never)).toBeUndefined()
 })

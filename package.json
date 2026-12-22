@@ -7,9 +7,31 @@
   },
   "cmod": {
     "program": "totalrecall",
-    "install": "./setup/install.sh"
+    "install": "./setup/install.sh",
+    "agentSettings": {
+      "recall": {
+        "type": "string",
+        "enum": [
+          "global",
+          "user",
+          "project",
+          "local",
+          "off"
+        ]
+      },
+      "team": {
+        "type": "string"
+      },
+      "history": {
+        "type": "string",
+        "enum": [
+          "linear",
+          "branched"
+        ]
+      }
+    }
   },
   "dependencies": {
-    "@cmodjs/core": "^27.10.2"
+    "@cmodjs/core": "^33.1.0"
   }
 }
