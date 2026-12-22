@@ -2,22 +2,45 @@
 
 ## Problem
 
-Jordan and every agent with recall wait two minutes on a turn while the chat has messages without a summary, and most of today's extra messages are repeats. On 12-22, 4,960 of the shared chat's 19,132 messages were repeats, and 3,551 of the project manager's 11,600. Each repeat costs a summary, and an agent that reads the chat finds the same work several times.
+Jarvis and every agent with a branch write some work into their chat a second time. From #time:2026-12-22T19:16Z to #time:2026-12-22T22:00Z, on 0.12.3, the shared chat took 4,229 messages over 150 bytes, and 187 of them were already in it, in 16 stretches.
+
+What it costs today:
+
+- **A branch starts late.** A branch that logs its source's conversation again waits for summaries of it. Two did: one waited 124 s for its first word, the other 39 s.
+- **A web search reads the whole chat.** Each search sent about 145,000 tokens, half of them written to the cache anew, to answer one query. Two of them waited 34 s.
+- **The chat shows words the person never said.** Each search stands in it as the person's message, "Perform a web search for the query: …". There were 9 on 12-22.
+- Each repeat costs a summary, and an agent that reads the chat finds the same work twice.
 
 Source: Jarvis in #th_6hznttmqtqcv-39drpj.
 
-What happens today, read in `cli/src/filter.ts` and reproduced in a test:
+### Where the 16 stretches come from
 
-- A turn's first request waits until every earlier message has a summary. After 120 s oneclaude sends it on without the chat, and the turn goes on.
-- The program still waits. When the summaries come, it logs that first request as if it were the newest. That cuts the session's record back to the start of the turn, so the next request logs the whole turn again.
-- 0.11.2 stops that when the record already holds the late request's messages. It still cuts the record when the session went on without them: a recap that gave up its wait, or a rewind past a request that gave up. The turn that came after is then logged twice.
-- After 0.11.3, jarvis's branches still log old messages again: 293 of the 3,230 messages the shared chat took from 17:00Z to 18:47Z on 12-22, all of them jarvis's. The record is compared as a prefix, from its first message to the first difference. Claude Code rebuilds the conversation of a branch or a resumed session, and that conversation can differ early:
-  - When Claude called several tools at once, the rebuilt conversation keeps one of the calls. The record of jarvis's session has seven more calls and results before the second message that its branches carry. So each branch logs that stretch again, 17 times so far.
-  - A branch can start from a point before the session's last compaction, and the compaction cut the record there. So each branch logs that stretch again, 32 times so far.
-- After 0.12.3 a turn that is under way still logs its own messages again. Its conversation can be rebuilt between two of its requests, without one of two parallel calls. `Filter.ingest` logs everything from the turn's start on without asking what the session logged before. A test on e412e45 logs 6 messages where 2 are new. From #time:2026-12-22T19:16Z to #time:2026-12-22T22:00Z the shared chat took 187 messages again, in 16 stretches, out of 4,229 over 150 bytes. How many of those 16 this case explains is not known yet.
-- A Skill that Claude loads arrives as a message of the person, so the filter opens a new turn there. That turn waits again, and what the real turn did before it shrinks to summary lines.
+I read each stretch beside the messages around it, and every one is explained:
 
-## The program, `cli/`
+| Cause | Stretches | Messages |
+| --- | --- | --- |
+| A web search is taken for the session's own conversation | 6 | 111 |
+| A branch's first request arrives with its source's settings | 7 | 65 |
+| No fault: two branches each did the same work, such as the same `zoom` call | 3 | 11 |
+
+**The web search.** Claude Code's WebSearch tool sends a request of its own, with the session's id and no agent id. Its one message is the query, and its one tool is Anthropic's `web_search_20250305`. I captured one from Claude Code 2.1.356. `Filter.answer` takes it for the session's conversation, so `Filter.ingest` replaces the session's record with that one message. The next real request then matches nothing, and its turn is logged again. Each of the four searches in this time did this.
+
+**The source's settings.** oneclaude keeps each session's filters in the session's state, and a branch starts with a copy of that state. Until totalrecall has set the branch's own filter, its requests carry the source's: the same chat and agent, and no `copyOf`. The program then takes the branch for a session it never saw, with an empty record, and logs the conversation from its start. This happened to 2 of the branches of this time, `470df8d4` and `1e782aac`. They are the only two of jarvis's branches whose messages the program recorded under their own id, and these are the two stretches' sessions.
+
+### How this was reproduced
+
+Claude Code writes each main request it sends into the session's transcript: the `api-request` lines list the hash of every message, and each message is in the same file. I rebuilt every request of jarvis and of the four sessions behind the 13 stretches, and each message matched its recorded hash. So the replay sends what Claude Code sent, not a guess. Only the searches are not in the transcripts. They take the captured shape, at the times the chat logged them.
+
+| Session | Repeats on 0.12.3 | Repeats with this design |
+| --- | --- | --- |
+| `470df8d4`, a branch with its source's settings | 23 | 0 |
+| `1e782aac`, a branch with its source's settings | 42 | 0 |
+| `71464e04`, three searches | 66 | 1 |
+| `709e013a`, one search | 27 | 0 |
+
+The one left is no repeat. Two pages the session fetched both answered with the same 404 text.
+
+## The mod, `src/`, and the program, `cli/`
 
 ### Capabilities
 
@@ -25,15 +48,20 @@ No change. "A person can work on without the session's context ever filling up" 
 
 ### Precedent
 
-No change. UniiChat logs each message once, and its turn begins at the person's message.
+No change. UniiChat logs each message once, and only the person's conversation enters its chat.
 
 ### API changes
 
-None.
+The settings that totalrecall's mod gives its own program name the session they were made for:
+
+```diff lang="ts" title="src/protocol.ts"
+-export type FilterMetadata = { readonly strip: true } | { readonly device: string; readonly history: string; ...
++export type FilterMetadata = { readonly strip: true } | { readonly session: string; readonly device: string; readonly history: string; ...
+```
 
 ### Depends on
 
-None.
+No change.
 
 ## Overlaps
 
@@ -45,85 +73,58 @@ None.
 
 ## Architecture
 
-1. **One Precedent?** Yes, UniiChat, for the chat and its turns.
+1. **One Precedent?** Yes, UniiChat, for the chat.
 2. **Does it still hold?** Yes. Both faults departed from it.
-3. **From first principles:** the work needs the messages, each stored once, and where the turn began. The session's record knows the first, and the request knows the second.
-4. **Does today's Architecture support it?** Yes. `Filter.ingest` alone logs, and `turnStart` alone finds the turn.
+3. **From first principles:** the program needs to know whether a request is the session's conversation, and whose copy the session is. The request's tools say the first. The settings know the second once they name their session.
+4. **Does today's Architecture support it?** Yes. The settings already carry who speaks and in which chat. That they never said for which session is the gap both late branches fell through.
 
-A turn's first request will log its message when it arrives, and only then wait for the summaries of the messages before it. Today it waits first. So no request logs late, whatever the session does during the wait:
+A conversation has tools that Claude Code runs, and each has an `input_schema`. A search's request has only Anthropic's own tool, which has none. So a request with no tool of the first kind goes on as it is, and the program keeps nothing of it. This replaces the check for no tools at all, and it comes before the program records anything:
 
-```ts title="cli/src/filter.ts, Filter.ingest"
-const turn: OpenTurn = { from: known?.from ?? this.chat.total }
-this.turns.set(history, turn)
-await this.logFrom(history, all, turnFrom)
-await this.compactor.whenSummarized(turn.from)
-const view = this.chat.rendered(turn.from)
-if (this.turns.get(history) !== turn) return view
-turn.view = view
+```diff lang="ts" title="cli/src/filter.ts, Filter.answer"
+ const history = session
++if (!isCompaction(request.messages) && request.tools?.some((tool) => 'input_schema' in tool) !== true) return {}
+ this.speakers.set(session, speaker)
+ ...
+-if (!Array.isArray(request.tools) || request.tools.length === 0) return {}
 ```
 
-- `Chat.rendered` will take the message where the turn began, and show the chat up to there. So a turn never reads its own message in the view.
-- A late request of an older turn will no longer replace the newer turn's view.
-- While the turn waits, its later requests will read the chat up to their turn, with `not summarized yet` on the lines that are missing. Today they read the view of the turn before. Once the summaries come, the rest of the turn reads them.
+A request whose session is not the one its settings name comes from a copy of that session:
 
-A message before the turn will be logged only when its session never logged it. This holds when the request differs from the record, as a branch's or a resumed session's does:
-
-```ts title="cli/src/filter.ts, Filter.logFrom"
-const isRebuilt = from < this.sessions.keys(history).length
-const logged = this.sessions.logged(this.source(history))
-fresh.forEach((item, index) => {
-  if (!isRebuilt || from + index >= turnAt || !logged.has(item.key)) this.log(history, item)
-})
+```diff lang="ts" title="cli/src/routes.ts, filterOn"
+-const { device, history, agent, branched, copyOf } = metadata
++const { session, device, history, agent, branched } = metadata
++const asking = request.headers['x-claude-code-session-id']
++const copyOf = metadata.copyOf ?? (asking === session ? undefined : session)
 ```
 
-- `Filter.source` is the main session of a branch, and the session itself for any other. So what one branch logged, the next one finds.
-- A request that only adds to its record logs everything it adds, as today. Two equal prompts that arrive together are both logged.
-- At a turn's first request, the turn's own messages, from `turnAt` on, are always logged, as today. So a prompt with the words of an earlier one is logged.
-- **What it can lose:** in a rebuilt conversation, words before the turn that equal words the session logged earlier, and that it never logged at this place. A tool call, a tool result, and a mail each have a key of their own, so none of them can be lost.
-- A later request of a turn will pass no `turnAt`, so the set decides for the turn's own messages too. Only a turn's first request keeps it, because only there can a person's new prompt equal an old one:
+`wantedChat` in `src/mod.tsx` adds `session: String(sessions.current.id)`. A branch's saved filter then differs from the one it should have, so the mod sets its own, as today.
 
-```diff lang="ts" title="cli/src/filter.ts, Filter.ingest"
- if (!isFirstRequest) {
--  await this.logFrom(history, all, same, before.length)
-+  await this.logFrom(history, all, same)
-```
+**The other session that starts with a source's settings** is the one `/clear` starts, for its first moments. It counts as a copy of the session before it until the mod sets its own filter. Its first request holds no message before the person's, and the person's message is always logged, so nothing is lost.
 
-- `logFrom` keeps the line 0.11.2 added, which logs nothing when the record already holds every message of the request.
+**What can be lost** stays as in 0.12.3: in a rebuilt conversation, words before the turn that equal words the session logged earlier, and that it never logged at this place. The words of the running turn are always logged, the ones the person types in the middle of it too. Revisions 11 and 12 would have changed that, and this one leaves it out.
 
-| State | Key | Its one writer | What a restart of the program leaves |
-| --- | --- | --- | --- |
-| `Sessions`, the keys of the messages already logged, in order. No change. | the session id in the request. A branch is a Claude Code session with an id of its own, so two branches never share a record. | `Filter`, as it logs | All of it, one file per session. A request that waited when the program was killed is already in it, so nothing logs its message again. |
-| `Sessions`, the set of every key a session ever logged, in `<session id>.logged`. New. | the id of the main session for a branch, else the session's own id | `Filter.log`, for each message. Its first use fills it from the keys above. | All of it. Each line is appended right after its message is logged, so a kill between the two can log that one message once more. |
-| `turns`, where the open turn began, and its view. It replaces `turnViews`, which holds only the view. | the same session id | `Filter.ingest`, at a turn's first request | Nothing, as with `turnViews` today. The session's next request starts it again from the chat. |
-
-`turnStart` in `cli/src/history.ts` will pass over a message that holds only a loaded Skill's text. A Skill the person typed still opens a turn, because its command is in the same message.
-
-The repeats already in the chat stay, because its log is never rewritten, as in UniiChat.
+No stored format changes. A filter saved before the update names no session, and counts as made for the session that asks, as today.
 
 ## Verification
 
-1. `bun test tests/filter.test.ts` in `cli/`: a request that gave up its wait logs nothing when the summary comes, and the next request adds only its own two messages. A Skill loaded in the middle of a turn leaves the tool result before it whole.
-2. `bun test tests/branches.test.ts` in `cli/`: two branches of one session wait at once, one gives up its wait, and every message of both is logged once.
-3. `bun test tests/filter.test.ts` in `cli/`: the program is killed while a request waits, and the chat holds that request's message once, before and after the session's next request.
-4. `bun test tests/filter.test.ts` in `cli/`, after a request gave up its wait: a compaction logs nothing twice, a rewind past that request loses no message, and the later requests of its turn read the summaries once they come.
-5. `bun test tests/filter.test.ts` in `cli/`, the three tests named `LATE`: a recap gives up its wait and the person goes on, and a rewind passes a request that gave up and then does work. Each message is logged once.
-6. `bun test tests/filter.test.ts` in `cli/`, four tests. The first three fail on 0.12.1:
-   - A branch whose conversation lost one of two parallel calls logs only what is new.
-   - A resumed session whose conversation lost one of them does the same.
-   - Two branches that start before a compaction, with a restart of the program between them, log only their own words.
-   - Two equal prompts that arrive together are both logged. This one passes on both.
-7. `bun test tests/filter.test.ts` in `cli/`: a turn whose conversation is rebuilt between two of its requests, without one of two parallel calls, logs only what is new. It fails on e412e45 with 6 messages for 2.
-8. Before the release, on a copy of the shared chat and its session records: the conversations of the sessions behind the 16 stretches, as Claude Code rebuilds them, are sent to the program. On 0.12.3 the stretches come again. On the new code none does.
+All of it runs before the release.
+
+1. `bun test tests/filter.test.ts` in `cli/`: a web search in the middle of a turn logs nothing, gets its request back unchanged, and the turn's next request logs only what is new. It fails on 0.12.3.
+2. `bun test tests/branches.test.ts` in `cli/`: a branch's first request arrives with its source's settings and its second with its own. Together they log only the branch's own words, and the branch lands once. It fails on 0.12.3.
+3. `bun test tests/mod.test.ts`: the filter the mod sets names the session it runs in.
+4. The replay above, with the commit to be released: 158 repeats on 0.12.3, and 1 on that commit, the 404 text.
 
 ## Done when
 
-- The tests of Verification 1 to 7 pass.
-- Verification 8 gives 16 stretches on 0.12.3 and 0 on the code of the release. A stretch that 0.12.3 does not repeat in that run has its cause found first.
-- No turn opens at a Skill's text that Claude loaded, by the test in Verification 1.
+- The tests of Verification 1 to 3 pass.
+- Verification 4 gives those two numbers.
 
-The two-minute waits are proven in #th_6hznttmqtqcv, not here.
+## Rabbit holes
+
+- **A turn whose conversation is rebuilt between two of its requests.** Revisions 11 and 12 fixed this. A test shows it can happen, and none of the 16 stretches came from it. It is not built.
 
 ## Revisions
 
-- 1 to 5: released in 0.11.2 and 0.11.3. 6 to 10: released in 0.12.3.
-- 11 and 12: a turn that is under way logs no message again, and every check runs before the release (#th_2k3r5e42hgiz-3iy7pj).
+- 1 to 5: released in 0.11.2 and 0.11.3. 6 to 10: released in 0.12.3, where every message of a session is logged once by its key.
+- 11 and 12: not accepted. They fixed a case that explains none of the stretches.
+- 13: both causes of the 13 faulty stretches, found in the chat and replayed from the requests Claude Code recorded.
