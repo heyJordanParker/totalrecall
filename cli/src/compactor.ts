@@ -165,8 +165,8 @@ export class Compactor implements ChatEvents {
         if (attempt > 0) console.error(`totalrecall: the compaction of ${name(line)} went through after ${attempt + 1} tries`)
         return answer
       }
-      if (answer.reason === 'refused' || (answer.reason === 'api-error' && typeof answer.status === 'number' && LASTING_STATUSES.has(answer.status))) {
-        console.error(`totalrecall: the model refused the compaction of ${name(line)} for good: ${answer.reason}${typeof answer.status === 'number' ? ` ${answer.status}` : ''}`)
+      if (answer.reason === 'api-error' && typeof answer.status === 'number' && LASTING_STATUSES.has(answer.status)) {
+        console.error(`totalrecall: the model refused the compaction of ${name(line)} for good: ${answer.reason} ${answer.status}`)
         return undefined
       }
       if (attempt === 0) console.error(`totalrecall: the compaction of ${name(line)} waits to try again: ${answer.reason}${typeof answer.status === 'number' ? ` ${answer.status}` : ''}`)

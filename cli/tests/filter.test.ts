@@ -699,12 +699,12 @@ test('a session the import brought in logs only what follows when recall turns o
   expect((answer.body as { messages: { content: Block[] }[] }).messages[0]!.content.at(-1)!['text']).toBe('next')
 })
 
-test('a fold the session could not ask the model for at all gets its source cut to 512 bytes', async () => {
-  const { filter, chat, calls } = setup([{ isAnswered: false, reason: 'refused' }])
+test('a summary whose session ended before the model answered is asked for again, and its line is the summary', async () => {
+  const { filter, chat, calls } = setup([{ isAnswered: false, reason: 'refused' }, 'user: many q'])
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([{ role: 'user', content: [{ type: 'text', text: 'q'.repeat(1_000) }] }]) })
   await Bun.sleep(50)
-  expect(calls.length).toBe(1)
-  expect(chat.text({ l: 0, i: 0 })).toBe(`user: ${'q'.repeat(506)}`)
+  expect(calls.length).toBe(2)
+  expect(chat.text({ l: 0, i: 0 })).toBe('user: many q')
 })
 
 test('a message the model refuses for good gets its source cut to 512 bytes, and a busy model is waited out', async () => {
