@@ -47,15 +47,6 @@ const serve = async (data: string, cache: string): Promise<void> => {
     for (const line of tally.report()) console.error(line)
   }, REPORT_MS).unref()
   const connected = connect()
-  let far: Promise<Awaited<ReturnType<typeof chat>>> | undefined
-  const forward = async (path: string, input: object): Promise<Response> => {
-    far ??= connected.then(chat)
-    const answer = await far.then((post) => post(path, input)).catch((error: unknown) => {
-      far = undefined
-      throw error
-    })
-    return Response.json(answer)
-  }
   let histories: Histories | undefined
   const hold = (): void => {
     const held = new Histories(data, folds.complete, new Senders(cmodJson), tally)
@@ -76,7 +67,7 @@ const serve = async (data: string, cache: string): Promise<void> => {
       if (input === undefined) return notJson(request)
       const homed = homing(home, hold, pathname, input)
       if (homed !== undefined) return homed
-      if (histories === undefined) return forward(pathname, input)
+      if (histories === undefined) return new Response('This computer holds no chat.', { status: 404 })
       return imports(histories, pathname, input) ?? recall(histories, pathname, input) ?? (await folding(folds, pathname, input, request.signal)) ?? new Response('No such route.', { status: 404 })
     },
     error(failure) {
