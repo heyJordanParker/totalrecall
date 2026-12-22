@@ -275,7 +275,7 @@ export const totalrecall = defineMod({
         addTools()
         return wanted
       })
-      const [hasLooked, wanted] = await Promise.all([look().then(() => true, () => false), choice])
+      const [hasLooked, wanted] = await Promise.all([look().then(() => true, () => false), choice, hearBoard()])
       const before = shownIn(chat())
       const metadata: FilterMetadata | undefined = wanted ?? (saved !== undefined || hasTools ? { strip: true } : undefined)
       if (hasLooked && (metadata === undefined || isFor(saved, metadata))) return
@@ -294,7 +294,6 @@ export const totalrecall = defineMod({
     let failures = 0
     let problem: string | undefined
     const reconcile = (trigger: string): void => {
-      void hearBoard().catch(() => undefined)
       rest?.stop()
       rest = undefined
       if (isTrying) {
@@ -445,8 +444,8 @@ export const totalrecall = defineMod({
     let hearsBoard = false
     const hearBoard = async (): Promise<void> => {
       if (!(await routesBranches()) || hearsBoard) return
-      hearsBoard = true
       board.beforeCall({ method: HEARD }, decideCall)
+      hearsBoard = true
     }
     const decideCall = async (call: BoardCall): Promise<BoardCallAnswer | undefined> => {
       if (!(await routesBranches())) return undefined
@@ -554,7 +553,6 @@ export const totalrecall = defineMod({
       mod.after(ms, lookForEnd)
     }
     void sessions.get(sessions.current.id).then(({ process }) => {
-      void hasOwnTurnOpen(process).then((isOpen) => isOpen || release(isMain)).catch((error: unknown) => mod.log(`the threads this session worked on stay its own until its next turn ends: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' }))
       const left = Math.min(REDIRECT_WAITS_MS, (process === undefined ? Date.now() : Date.parse(process.startedAt)) + REDIRECT_WAITS_MS - Date.now())
       if (left > 0) lookAgain(left)
       else lookForEnd()

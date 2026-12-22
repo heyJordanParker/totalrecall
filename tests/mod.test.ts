@@ -835,14 +835,13 @@ test('the branched session gives up its threads when its turn ends, so the next 
   expect(await tested.raise.beforeMail(posted(8, 'php-1', 'Rev 2 closes the gap.'))).toEqual({ session: expect.any(String) })
 })
 
-test('a branched session that restarts gives up the threads of the turn it lost, and no branch loses its own', async () => {
+test('a branched session that restarts while it holds a thread sends the next post there to a new branch, which takes the thread', async () => {
   const { tested } = await branched({ providers: [BOARD], state: { session: { conversations: { 'php-1': 'test-session', 'php-2': 'one' } } } })
-  expect(tested.state.session.conversations).toEqual({ 'php-2': 'one' })
-})
-
-test('a branched session whose plugins reload in its turn keeps the threads it works on', async () => {
-  const { tested } = await branched({ providers: [BOARD], processStartedAt: '2025-12-30T00:00:00.000Z', messages: [{ type: Prompt, text: 'Review php-1' }], state: { session: { conversations: { 'php-1': 'test-session' } } } })
-  expect(tested.state.session.conversations).toEqual({ 'php-1': 'test-session' })
+  const { session: branch } = (await tested.raise.beforeMail(posted(8, 'php-1', 'Rev 2 closes the gap.'))) as { session: string }
+  await tested.settle()
+  expect(starts(tested)).toBe(1)
+  expect(tested.state.session.conversations).toEqual({ 'php-1': branch, 'php-2': 'one' })
+  expect(branch).not.toBe('test-session')
 })
 
 test('one of two branches that write in a free thread at once gets it, and the other’s verdict there is refused', async () => {
