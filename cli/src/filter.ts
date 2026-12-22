@@ -98,11 +98,12 @@ const joined = (messages: ApiMessage[]): ApiMessage[] => {
   return out
 }
 
+type OpenTurn = { readonly from: number; view?: string[] }
 type Note = { readonly text: string; answers?: number }
 
 export class Filter {
   private readonly pending = new Map<string, Pending>()
-  private readonly turnViews = new Map<string, string[]>()
+  private readonly turns = new Map<string, OpenTurn>()
   private readonly joining = new Map<string, Span>()
   private readonly passing = new Set<string>()
   private readonly speakers = new Map<string, Speaker>()
@@ -151,7 +152,7 @@ export class Filter {
     }
     if (!Array.isArray(request.tools) || request.tools.length === 0) return {}
     if (path === COUNT_TOKENS) {
-      return this.passing.has(history) ? {} : { body: this.rewrite(request, this.turnViews.get(history) ?? this.chat.rendered(), device, speaker.agent, this.turnBranches.get(history) ?? '', this.turnOpened.get(history)?.notes ?? []) }
+      return this.passing.has(history) ? {} : { body: this.rewrite(request, this.turns.get(history)?.view ?? this.chat.rendered(), device, speaker.agent, this.turnBranches.get(history) ?? '', this.turnOpened.get(history)?.notes ?? []) }
     }
     if (path !== MESSAGES) return {}
     const view = await this.ingest(history, device, request.messages)
@@ -254,13 +255,14 @@ export class Filter {
     if (!isFirstRequest) {
       await this.logFrom(history, all, same)
       if (this.passing.has(history)) return undefined
-      if (!this.turnViews.has(history)) this.turnViews.set(history, this.chat.rendered())
-      return this.turnViews.get(history)!
+      const turn = this.turns.get(history) ?? { from: this.chat.total }
+      this.turns.set(history, turn)
+      return (turn.view ??= this.chat.rendered(turn.from))
     }
-    const known = this.turnViews.get(history)
-    if (same > before.length && known !== undefined) {
+    const known = same > before.length ? this.turns.get(history) : undefined
+    if (known?.view !== undefined) {
       await this.logFrom(history, all, same)
-      return this.passing.has(history) ? undefined : known
+      return this.passing.has(history) ? undefined : known.view
     }
     const logged = Math.min(same, before.length)
     if (logged < before.length && this.wasImported(history)) {
@@ -274,19 +276,22 @@ export class Filter {
     const turnFrom = Math.max(same, before.length)
     if (joining !== undefined && !this.compactor.isSummarized(joining.from, joining.to)) {
       this.passing.add(history)
-      this.turnViews.delete(history)
+      this.turns.delete(history)
       await this.logFrom(history, all, turnFrom)
       return undefined
     }
     this.joining.delete(history)
     this.passing.delete(history)
     this.branches?.land(history)
-    await this.compactor.whenSummarized(this.chat.total)
-    const view = this.chat.rendered()
-    this.turnViews.set(history, view)
+    const turn: OpenTurn = { from: known?.from ?? this.chat.total }
+    this.turns.set(history, turn)
+    await this.logFrom(history, all, turnFrom)
+    await this.compactor.whenSummarized(turn.from)
+    const view = this.chat.rendered(turn.from)
+    if (this.turns.get(history) !== turn) return view
+    turn.view = view
     this.turnBranches.set(history, this.branches?.shown(history) ?? '')
     this.turnOpened.set(history, { seen: new Set(this.branches?.opened(history).map(({ session }) => session)), notes: [] })
-    await this.logFrom(history, all, turnFrom)
     return view
   }
 

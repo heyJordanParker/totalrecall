@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path'
 import { pages } from '../../src/clip.ts'
 import { Log } from './log.ts'
-import { CHAT, children, COMPACTION, end, fit, flat, lineOf, parent, reach, render, slot, viewEnd, type Line, type Lines, type ViewState } from './view.ts'
+import { CHAT, children, COMPACTION, end, first, fit, flat, lineOf, parent, reach, render, slot, viewEnd, type Line, type Lines, type ViewState } from './view.ts'
 
 export type Kind = 'user' | 'claude' | 'tool' | 'echo' | 'work' | 'note'
 export type Image = { readonly media_type: string; readonly data: string }
@@ -150,8 +150,9 @@ export class Chat implements Lines {
     return this.unbuilt[side].length
   }
 
-  rendered(): string[] {
-    return this.view.lines.filter((line) => this.lineSide(line) === 0 || this.isBuilt(line)).map((line) => render(line, this))
+  rendered(upto = this.count): string[] {
+    const before = (line: Line): readonly Line[] => (end(line) <= upto ? [line] : first(line) >= upto ? [] : children(line).flatMap(before))
+    return this.view.lines.flatMap(before).filter((line) => this.lineSide(line) === 0 || this.isBuilt(line)).map((line) => render(line, this))
   }
 
   source(line: Line): string {
