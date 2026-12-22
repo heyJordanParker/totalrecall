@@ -8634,7 +8634,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-iGOFik/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-BGPmGd/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8652,13 +8652,37 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-iGOFik/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-BGPmGd/release/src/holder.ts
+class TwoChats extends Error {
+}
+var holderOf = async (devices, reach) => {
+  const copies = await Promise.all(devices.map(async (device) => ({ device, held: await reach(device, "/holds", {}).catch(() => {
+    return;
+  }) })));
+  const holders = copies.filter(({ held }) => held?.holds === true).map(({ device }) => device);
+  if (holders.length > 1)
+    throw new TwoChats(`${holders.map(({ name }) => name).join(" and ")} each hold a chat, so recall stays off until only one does.`);
+  const [holder] = holders;
+  if (holder !== undefined) {
+    await Promise.allSettled(copies.filter(({ device, held }) => held !== undefined && device.id !== holder.id && held.home?.id !== holder.id).map(({ device }) => reach(device, "/home", { device: holder })));
+    return holder;
+  }
+  const silent = copies.find(({ held }) => held?.home != null)?.held?.home ?? copies.find(({ held }) => held === undefined)?.device;
+  if (silent != null)
+    throw new Error(`The chat on ${silent.name} does not answer.`);
+  const [first] = [...devices].sort((a, b) => a.id.localeCompare(b.id));
+  if (first === undefined)
+    throw new Error("No computer runs total recall’s program yet.");
+  await reach(first, "/start", {});
+  return first;
+};
+
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-BGPmGd/release/src/state.ts
 var initialState = { session: { applied: null, isBranched: false, conversations: {} }, memory: { recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-iGOFik/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-BGPmGd/release/src/mod.tsx
 var NAME = "totalrecall";
-var PORT = 8320;
-var FILTER = `http://127.0.0.1:${PORT}`;
+var FILTER = "totalrecall/Filter";
 var COMPACT_AT = 0.8;
 var REDIRECT_WAITS_MS = 600000;
 var SETTLE_SECONDS = 120;
@@ -8698,15 +8722,33 @@ var totalrecall = defineMod({
   state: initialState,
   async setup(mod) {
     const server = mod.use(program({ command: ["totalrecall", "serve"], isService: true }));
-    const ask = async (path, input) => {
-      const [host] = await server.devices();
-      if (host === undefined)
-        throw new Error(`${NAME}: no computer serves the chat. Its program serves it on the computer that runs the pool.`);
-      const { url, socketPath } = await server.ready({ device: host.id });
-      const response = await http.fetch(`${url}${path}`, { method: "POST", body: JSON.stringify(input), ...socketPath === undefined ? {} : { socketPath } });
+    const reach = async (device2, path, input) => {
+      const unanswered = (error) => {
+        throw new Error(`The chat on ${device2.name} does not answer. ${error instanceof Error ? error.message : String(error)}`);
+      };
+      const { url, socketPath } = await server.ready({ device: device2.id }).catch(unanswered);
+      const response = await http.fetch(`${url}${path}`, { method: "POST", body: JSON.stringify(input), ...socketPath === undefined ? {} : { socketPath } }).catch(unanswered);
       if (!response.ok)
-        throw new Error(`${NAME}: the program on ${host.name} answered ${path} with ${response.status}: ${response.text}`);
+        throw new Error(`The chat on ${device2.name} answered ${path} with ${response.status}: ${response.text}`);
       return JSON.parse(response.text);
+    };
+    let holder;
+    const findHolder = () => {
+      const found = server.devices().then((devices) => holderOf(devices, reach));
+      holder = found;
+      found.catch(() => {
+        if (holder === found)
+          holder = undefined;
+      });
+      return found;
+    };
+    const ask = async (path, input) => {
+      const found = holder ?? findHolder();
+      return reach(await found, path, input).catch((error) => {
+        if (holder === found)
+          holder = undefined;
+        throw error;
+      });
     };
     const working = new Set;
     const land = async (id, answer, tries = 0) => ask("/line", { id, answer }).then(() => void working.delete(id), (error) => {
@@ -8828,11 +8870,12 @@ var totalrecall = defineMod({
         const agent = await agentRecall();
         const { memory, team, isBranched: branched } = await memoryOf();
         next = memory ?? "off";
-        const call = memory !== undefined ? "addFilter /on" : hasTools ? "addFilter /strip" : "removeFilter";
+        const call = memory !== undefined ? "addFilter" : hasTools ? "addFilter strip" : "removeFilter";
         record = `Trigger: ${trigger}. Session entry: ${JSON.stringify(entry ?? null)}. Agent ${own().agent ?? sessions.current.agentType ?? "none"}: ${JSON.stringify(agent)}. Filter call: ${call}.`;
+        const filter = (metadata) => mod.dependencies.oneclaude.addFilter({ name: NAME, interface: FILTER, metadata, responses: !("strip" in metadata), timeoutSeconds: SETTLE_SECONDS, failOpen: true });
         if (memory === undefined) {
           if (hasTools)
-            await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/strip`, timeoutSeconds: SETTLE_SECONDS, failOpen: true });
+            await filter({ strip: true });
           else if (previous !== "off")
             await mod.dependencies.oneclaude.removeFilter({ name: NAME });
           return { memory, isBranched: branched, history };
@@ -8840,14 +8883,17 @@ var totalrecall = defineMod({
         const nextHistory = await historyOf(memory, team);
         addTools();
         const copyOf = await branchParent();
-        const query = new URLSearchParams({
+        await (holder ?? findHolder()).catch((error) => {
+          if (error instanceof TwoChats)
+            throw error;
+        });
+        await filter({
           device: await deviceOf(),
           history: nextHistory,
           ...memory === "global" || team !== undefined ? { agent: speaker() } : {},
-          ...branched ? { branched: "1" } : {},
+          ...branched ? { branched: true } : {},
           ...copyOf === undefined ? {} : { copyOf }
         });
-        await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/on?${query}`, responses: true, timeoutSeconds: SETTLE_SECONDS, failOpen: true });
         return { memory, isBranched: branched, history: nextHistory };
       };
       const applied = await change().catch((error) => {
@@ -9139,7 +9185,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-iGOFik/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-BGPmGd/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

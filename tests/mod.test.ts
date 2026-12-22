@@ -29,7 +29,7 @@ const records = (fields: Record<string, Record<string, unknown>>): void => {
 }
 const asBranchOf = (source: string): void => records({ 'test-session': { forkedFrom: SessionId.parse(source), agent: AGENT }, [source]: { agent: AGENT } })
 
-const setup = (options: { folds?: object[]; lostLines?: number; setUpAt?: string; onDevice?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string } = {}) => {
+const setup = (options: { folds?: object[]; lostLines?: number; setUpAt?: string; onDevice?: { id: string; name: string }; alsoOn?: { id: string; name: string };  isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string } = {}) => {
   if (options.branchOf !== undefined) asBranchOf(options.branchOf)
   setSystemTime(new Date(options.setUpAt ?? '2025-12-31T00:00:00.000Z'))
   const filters: { method: string; input: object }[] = []
@@ -51,6 +51,7 @@ const setup = (options: { folds?: object[]; lostLines?: number; setUpAt?: string
     ...(options.onDevice === undefined ? {} : { device: options.onDevice }),
     fetch: ({ path, body }: { path: string; body?: string }) => {
       const input = JSON.parse(body ?? '{}') as Record<string, unknown>
+      if (path === '/holds') return { status: 200, text: JSON.stringify({ holds: true, home: null }) }
       if (path === '/fold') {
         pulls.push(String(input['session']))
         working.push(input['working'])
@@ -77,7 +78,7 @@ const setup = (options: { folds?: object[]; lostLines?: number; setUpAt?: string
     ...(options.status === undefined ? (options.sessions === undefined ? {} : { sessions: options.sessions as never }) : { sessions: [{ id: 'test-session', isRunning: true, process: { pid: 4242, startedAt: options.processStartedAt ?? '2026-12-11T09:00:00.000Z', status: options.status, hasBackgroundWork: options.hasBackgroundWork ?? false }, ...(options.metadata === undefined ? {} : { metadata: options.metadata }), ...(options.messages === undefined ? {} : { messages: options.messages }) }, ...(options.sessions ?? [])] as never }),
     ...(options.mail === undefined ? {} : { mail: options.mail as never }),
     ...(options.providers === undefined ? {} : { providers: options.providers as never }),
-    ...(options.isServing === false ? {} : { programs: [copy] as never }),
+    ...(options.isServing === false ? {} : { programs: (options.alsoOn === undefined ? [copy] : [copy, { ...copy, device: options.alsoOn }]) as never }),
     dependencies: {
       oneclaude: {
         addFilter: async (input: object) => {
@@ -134,15 +135,14 @@ test('zoom with a subagent’s name reads that subagent’s own session through 
   ])
 })
 
-const urlOf = (filters: { method: string; input: object }[]): URL => new URL((filters.at(-1)!.input as { url: string }).url)
+const metadataOf = (filters: { method: string; input: object }[]): Record<string, unknown> => (filters.at(-1)!.input as { metadata: Record<string, unknown> }).metadata
 
 test('/totalrecall puts the session through the filter on the global history, and gives Claude zoom and date', async () => {
   const { tested, filters, asked } = setup()
   expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is on. This session\'s history is everything.' })
-  const added = filters.at(-1)!.input as { url: string }
-  expect(filters.at(-1)).toEqual({ method: 'addFilter', input: { name: 'totalrecall', url: added.url, responses: true, timeoutSeconds: 120, failOpen: true } })
-  expect(urlOf(filters).searchParams.get('device')).toStartWith('mac-studio:/')
-  expect(urlOf(filters).searchParams.get('history')).toBe('everything')
+  expect(filters.at(-1)).toEqual({ method: 'addFilter', input: { name: 'totalrecall', interface: 'totalrecall/Filter', metadata: metadataOf(filters), responses: true, timeoutSeconds: 120, failOpen: true } })
+  expect(metadataOf(filters)['device']).toStartWith('mac-studio:/')
+  expect(metadataOf(filters)['history']).toBe('everything')
   expect(await tested.callTool('zoom', { id: 0, n: 1 })).toEqual({ result: [{ type: 'text', text: '0+1|user: hello' }] })
   expect(await tested.callTool('date', { id: 0 })).toEqual({ result: 'Friday' })
   expect(asked).toEqual([
@@ -151,27 +151,35 @@ test('/totalrecall puts the session through the filter on the global history, an
   ])
 })
 
-test('a session whose chat another computer serves reaches that computer’s program through cmod, and still registers the filter on loopback', async () => {
+test('a session whose chat another computer serves reaches that computer’s program through cmod', async () => {
   const { tested, filters, asked } = setup({ onDevice: POOL_HOST })
   await tested.type('/totalrecall')
   expect(await tested.callTool('zoom', { id: 0, n: 1 })).toEqual({ result: [{ type: 'text', text: '0+1|user: hello' }] })
   expect(asked.map(({ device }) => device)).toEqual(['pool-host'])
-  expect(urlOf(filters).origin).toBe('http://127.0.0.1:8320')
+})
+
+test('two computers that each hold a chat leave the session with no filter, and the Log names both', async () => {
+  const { tested, filters } = setup({ onDevice: POOL_HOST, alsoOn: { id: 'old-host-id', name: 'old-host' } })
+  await tested.start()
+  await sessions.current.update({ metadata: { memory: 'global' } })
+  await tested.settle()
+  expect(filters.some(({ method }) => method === 'addFilter')).toBe(false)
+  expect(tested.shown.debug.filter((line) => line.includes('pool-host and old-host each hold a chat') && line.includes('recall stays'))).not.toEqual([])
 })
 
 test('turning it off mid-session keeps the filter only to take its tools out', async () => {
   const { tested, filters } = setup()
   await tested.type('/totalrecall')
   expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is off in this session.' })
-  expect(filters.at(-1)).toEqual({ method: 'addFilter', input: { name: 'totalrecall', url: 'http://127.0.0.1:8320/strip', timeoutSeconds: 120, failOpen: true } })
+  expect(filters.at(-1)).toEqual({ method: 'addFilter', input: { name: 'totalrecall', interface: 'totalrecall/Filter', metadata: { strip: true }, responses: false, timeoutSeconds: 120, failOpen: true } })
 })
 
 test('a session that runs an agent whose file sets a memory starts on that agent’s history', async () => {
   const { tested, filters, asked } = setup({ agents: [{ name: 'architect', metadata: { memory: 'user' } }] })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await tested.settle()
-  expect(urlOf(filters).searchParams.get('history')).toBe('user/architect')
-  expect(urlOf(filters).searchParams.get('agent')).toBeNull()
+  expect(metadataOf(filters)['history']).toBe('user/architect')
+  expect(metadataOf(filters)['agent']).toBeUndefined()
   await tested.callTool('date', { id: 0 })
   expect(asked.at(-1)!.args).toEqual(['user/architect', 0])
 })
@@ -181,7 +189,7 @@ test('a project memory is one per agent and project, the same on every computer 
   await tested.moveTo('/Users/me/Developer/shop')
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await tested.settle()
-  expect(urlOf(filters).searchParams.get('history')).toBe('project/architect/~/Developer/shop')
+  expect(metadataOf(filters)['history']).toBe('project/architect/~/Developer/shop')
 })
 
 test('a local memory is one per agent and folder on this computer', async () => {
@@ -189,7 +197,7 @@ test('a local memory is one per agent and folder on this computer', async () => 
   await tested.moveTo('/Users/me/Developer/shop')
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'triage' })
   await tested.settle()
-  expect(urlOf(filters).searchParams.get('history')).toBe('local/triage/mac-studio:/Users/me/Developer/shop')
+  expect(metadataOf(filters)['history']).toBe('local/triage/mac-studio:/Users/me/Developer/shop')
 })
 
 test('agents of one team share its history, and each message names the agent that wrote it', async () => {
@@ -197,22 +205,22 @@ test('agents of one team share its history, and each message names the agent tha
   await tested.moveTo('/home/me/shop')
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'orchestrator' })
   await tested.settle()
-  expect(urlOf(filters).searchParams.get('history')).toBe('project/shop/~/shop')
-  expect(urlOf(filters).searchParams.get('agent')).toBe('orchestrator')
+  expect(metadataOf(filters)['history']).toBe('project/shop/~/shop')
+  expect(metadataOf(filters)['agent']).toBe('orchestrator')
 })
 
 test('a global session names its agent to the filter, as a team does', async () => {
   const { tested, filters } = setup({ agents: [{ name: 'reviewer', metadata: { memory: 'global' } }] })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'reviewer' })
   await tested.settle()
-  expect(urlOf(filters).searchParams.get('history')).toBe('everything')
-  expect(urlOf(filters).searchParams.get('agent')).toBe('reviewer')
+  expect(metadataOf(filters)['history']).toBe('everything')
+  expect(metadataOf(filters)['agent']).toBe('reviewer')
 })
 
 test('a global session with no agent names itself claude to the filter', async () => {
   const { tested, filters } = setup()
   await tested.type('/totalrecall')
-  expect(urlOf(filters).searchParams.get('agent')).toBe('claude')
+  expect(metadataOf(filters)['agent']).toBe('claude')
 })
 
 test('a cto session whose recall entry names reviewer runs as reviewer, on reviewer’s memory', async () => {
@@ -221,8 +229,8 @@ test('a cto session whose recall entry names reviewer runs as reviewer, on revie
   await tested.settle()
   await sessions.current.update({ metadata: { agent: 'reviewer' } })
   await tested.settle()
-  expect(urlOf(filters).searchParams.get('history')).toBe('everything')
-  expect(urlOf(filters).searchParams.get('agent')).toBe('reviewer')
+  expect(metadataOf(filters)['history']).toBe('everything')
+  expect(metadataOf(filters)['agent']).toBe('reviewer')
 })
 
 test('a session’s recall entry names the agent its own history belongs to', async () => {
@@ -231,8 +239,8 @@ test('a session’s recall entry names the agent its own history belongs to', as
   await tested.settle()
   await sessions.current.update({ metadata: { memory: 'user', agent: 'reviewer' } })
   await tested.settle()
-  expect(urlOf(filters).searchParams.get('history')).toBe('user/reviewer')
-  expect(urlOf(filters).searchParams.get('agent')).toBeNull()
+  expect(metadataOf(filters)['history']).toBe('user/reviewer')
+  expect(metadataOf(filters)['agent']).toBeUndefined()
 })
 
 test('the session’s own value wins over its agent’s, and /totalrecall off turns an agent’s recall off', async () => {
@@ -241,7 +249,7 @@ test('the session’s own value wins over its agent’s, and /totalrecall off tu
   await tested.settle()
   expect(await tested.type('/totalrecall global')).toMatchObject({ text: 'Total recall is on. This session\'s history is everything.' })
   expect(await tested.type('/totalrecall off')).toMatchObject({ text: 'Total recall is off in this session.' })
-  expect(filters.at(-1)!.input).toMatchObject({ url: 'http://127.0.0.1:8320/strip' })
+  expect(filters.at(-1)!.input).toMatchObject({ metadata: { strip: true } })
   expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is on. This session\'s history is user/architect.' })
 })
 
@@ -258,7 +266,7 @@ test('a metadata change from outside the session turns recall on without /totalr
   expect(filters.some(({ method }) => method === 'addFilter')).toBe(false)
   await sessions.current.update({ metadata: { memory: 'global' } })
   await tested.settle()
-  expect(urlOf(filters).searchParams.get('history')).toBe('everything')
+  expect(metadataOf(filters)['history']).toBe('everything')
 })
 
 test('after a reload whose first recall change fails, the badge shows the recall the session still runs', async () => {
@@ -276,9 +284,9 @@ test('a recall change oneclaude refuses leaves the badge on the recall oneclaude
   oneclaude.refusal = 'oneclaude did not answer in time, so Claude Code went on without it.'
   await sessions.current.update({ metadata: { memory: 'off' } })
   await tested.settle()
-  expect(urlOf(filters).pathname).toBe('/on')
+  expect(metadataOf(filters)['history']).toBe('everything')
   expect(tested.state.memory.recall).toEqual({ memory: 'global', isBranched: false })
-  expect(tested.shown.debug).toContain('totalrecall: recall stays global, as the change to off failed: oneclaude: oneclaude did not answer in time, so Claude Code went on without it. Trigger: metadata change. Session entry: {"memory":"off"}. Agent none: {}. Filter call: addFilter /strip.')
+  expect(tested.shown.debug).toContain('totalrecall: recall stays global, as the change to off failed: oneclaude: oneclaude did not answer in time, so Claude Code went on without it. Trigger: metadata change. Session entry: {"memory":"off"}. Agent none: {}. Filter call: addFilter strip.')
 })
 
 test('a recall change made while oneclaude installs lands once oneclaude is ready', async () => {
@@ -300,7 +308,7 @@ test('a recall change made while oneclaude installs lands once oneclaude is read
   delete oneclaude.refusal
   await second()
   await second()
-  expect(urlOf(filters).pathname).toBe('/strip')
+  expect(metadataOf(filters)).toEqual({ strip: true })
   expect(tested.state.memory.recall).toBeNull()
   expect(tested.shown.debug.filter((line) => line.includes('recall stays'))).toEqual([])
 })
@@ -779,7 +787,11 @@ test('a child ends after its own prompt even when that prompt opened before its 
 
 const withBranchTimer = (tested: ReturnType<typeof setup>['tested']) => {
   const timers: { ms: number; fire: () => unknown }[] = []
-  tested.fakes.clock.after = (ms: number, fire: () => unknown) => (timers.push({ ms, fire }), { cancel: () => undefined })
+  tested.fakes.clock.after = ((ms: number, fire: () => unknown) => {
+    const timer = ms < 1000 ? setTimeout(fire, ms) : undefined
+    if (timer === undefined) timers.push({ ms, fire })
+    return { cancel: () => clearTimeout(timer) }
+  }) as never
   return async () => {
     await tested.settle()
     for (const timer of timers.filter(({ ms }) => ms === 600_000)) await timer.fire()
@@ -907,7 +919,7 @@ test('/totalrecall turns recall on again in the session /clear starts, and Claud
   await tested.type('/totalrecall')
   await tested.startSession({ source: 'clear', id: 'cleared' })
   expect(await tested.type('/totalrecall global branched')).toEqual({ text: expect.stringContaining('Total recall is on') })
-  expect(filters.at(-1)).toMatchObject({ method: 'addFilter', input: { url: expect.stringContaining('/on') } })
+  expect(filters.at(-1)).toMatchObject({ method: 'addFilter', input: { metadata: { history: expect.any(String) } } })
   expect(await tested.callTool('zoom', { id: 0, n: 1 })).toEqual({ result: [{ type: 'text', text: '0+1|user: hello' }] })
 })
 
@@ -931,7 +943,7 @@ test('a branch knows itself from cmod’s record, as a fork of a session of its 
   const { tested, filters } = setup({ branchOf: 'source', status: 'ready', processStartedAt: '2025-12-30T23:55:00.000Z', metadata: { totalrecall: { memory: 'user', history: 'branched' } } })
   await tested.start()
   await tested.settle()
-  expect(urlOf(filters).searchParams.get('copyOf')).toBe('source')
+  expect(metadataOf(filters)['copyOf']).toBe('source')
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
   await tested.endTurn()
   await tested.settle()
@@ -944,7 +956,7 @@ test('a fork with an agent of its own is no branch: it routes its mail and outli
   records({ 'test-session': { forkedFrom: SessionId.parse('source'), agent: AGENT }, source: { agent: 'ag_someone_else' } })
   await tested.start()
   await tested.settle()
-  expect(urlOf(filters).searchParams.get('copyOf')).toBeNull()
+  expect(metadataOf(filters)['copyOf']).toBeUndefined()
   expect(await tested.raise.beforeMail(MAIL as never)).toMatchObject({ session: expect.any(String) })
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
   await tested.endTurn()
@@ -955,7 +967,11 @@ test('a fork with an agent of its own is no branch: it routes its mail and outli
 test('a recall change that fails at start is tried again until it lands, so the session never runs a turn without recall', async () => {
   const { tested, filters, oneclaude } = setup({ status: 'ready', metadata: { totalrecall: { memory: 'user' } } })
   const timers: { ms: number; fire: () => unknown }[] = []
-  tested.fakes.clock.after = (ms: number, fire: () => unknown) => (timers.push({ ms, fire }), { cancel: () => undefined })
+  tested.fakes.clock.after = ((ms: number, fire: () => unknown) => {
+    const timer = ms < 1000 ? setTimeout(fire, ms) : undefined
+    if (timer === undefined) timers.push({ ms, fire })
+    return { cancel: () => clearTimeout(timer) }
+  }) as never
   oneclaude.refusal = 'oneclaude did not answer in time, so Claude Code went on without it.'
   await tested.start()
   await tested.settle()
@@ -963,7 +979,7 @@ test('a recall change that fails at start is tried again until it lands, so the 
   delete oneclaude.refusal
   for (const timer of timers.filter(({ ms }) => ms <= 1000)) await timer.fire()
   await tested.settle()
-  expect(urlOf(filters).searchParams.get('history')).toBe('user/claude')
+  expect(metadataOf(filters)['history']).toBe('user/claude')
   expect(tested.state.memory.recall).toEqual({ memory: 'user', isBranched: false })
 })
 
