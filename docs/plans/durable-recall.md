@@ -161,8 +161,8 @@ session's own context.
    - A session with `recall: project` starts, and its footer shows no recall. After SIGCONT it shows `recall project`.
    - A session that showed `recall project` before the stall shows it throughout.
 4. **cmod stalled, live:** the same with that instance's `cmod serve` under SIGSTOP.
-5. **Every session Jordan has open:** kill cmod and type in none of them, in the same run as check 5 of #th_d6ejx74gt74p, so his
-   sessions stop once and not twice, at a time he agrees to.
+5. **A force quit with as many sessions as Jordan runs:** the check starts them all in the test instance of checks 3 and 4,
+   kills that instance's cmod, and types in none of them. It never touches a session it did not start.
 6. **The wipe:** check 3 of #th_d6ejx74gt74p, comparing each session's recall too.
 
 In checks 3 and 4, the program's log has to hold a request for each time the footer shows recall.
@@ -172,5 +172,5 @@ In checks 3 and 4, the program's log has to hold a request for each time the foo
 - A session that starts during a stall has its recall once it ends, with nothing typed: checks 3 and 4.
 - The footer never shows a recall the pool did not take: checks 2 to 4.
 - `/totalrecall` typed at an empty footer never turns recall off: checks 1 and 2.
-- After check 5, every session's footer shows the recall it showed before, idle ones too, with nothing typed.
+- After check 5, every test session's footer shows the recall it showed before, idle ones too, with nothing typed.
 - After check 6, the same sessions show the same recall on the wiped computer.
