@@ -802,12 +802,12 @@ test('the branched session gives up its threads when its turn ends, so the next 
 })
 
 test('a branched session that restarts gives up the threads of the turn it lost, and no branch loses its own', async () => {
-  const { tested } = await branched({ providers: [BOARD], state: { session: { conversations: { 'php-1': 'test-session', 'php-2': 'one' } } } })
+  const { tested } = await branched({ providers: [BOARD], state: { session: { applied: null, isBranched: false, conversations: { 'php-1': 'test-session', 'php-2': 'one' } } } })
   expect(tested.state.session.conversations).toEqual({ 'php-2': 'one' })
 })
 
 test('a branched session whose plugins reload in its turn keeps the threads it works on', async () => {
-  const { tested } = await branched({ providers: [BOARD], processStartedAt: '2025-12-30T00:00:00.000Z', messages: [{ type: Prompt, text: 'Review php-1' }], state: { session: { conversations: { 'php-1': 'test-session' } } } })
+  const { tested } = await branched({ providers: [BOARD], processStartedAt: '2025-12-30T00:00:00.000Z', messages: [{ type: Prompt, text: 'Review php-1' }], state: { session: { applied: null, isBranched: false, conversations: { 'php-1': 'test-session' } } } })
   expect(tested.state.session.conversations).toEqual({ 'php-1': 'test-session' })
 })
 
@@ -821,7 +821,7 @@ test('one of two branches that write in a free thread at once gets it, and the o
 test('a branch’s inbox lists the threads it works on, from every page, and the branched session’s the ones no branch works on', async () => {
   const pages: Record<string, object> = { first: { items: [{ id: 'php-1' }, { id: 'free' }], older: '2' }, '2': { items: [{ id: 'php-2' }, { id: 'php-3' }], older: null } }
   const inboxItems = async (_session: string, query?: { before?: string }) => pages[query?.before ?? 'first']
-  const { tested } = await branched({ providers: [{ ...BOARD, methods: { ...BOARD.methods, inboxItems } }], state: { session: { conversations: { 'php-1': 'one', 'php-2': 'one', 'php-3': 'two' } } } })
+  const { tested } = await branched({ providers: [{ ...BOARD, methods: { ...BOARD.methods, inboxItems } }], state: { session: { applied: null, isBranched: false, conversations: { 'php-1': 'one', 'php-2': 'one', 'php-3': 'two' } } } })
   const listed = async (session: string) => ((await asked(tested, session, 'inbox.items', { unread: true })) as { result: { items: { id: string }[] } }).result.items.map(({ id }) => id)
   expect({ one: await listed('one'), two: await listed('two'), main: await listed('test-session') }).toEqual({ one: ['php-1', 'php-2'], two: ['php-3'], main: ['free'] })
 })
