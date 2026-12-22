@@ -12,7 +12,6 @@ import { Folds } from './folds.ts'
 import { filterOn, folding, homing, imports, recall } from './routes.ts'
 import { Tally } from './tally.ts'
 import { cmodJson, Senders } from './senders.ts'
-import { filterByUrl } from './before-0.9.ts'
 import { Home } from './home.ts'
 import plugin from '../../.claude-plugin/plugin.json' with { type: 'json' }
 
@@ -61,9 +60,7 @@ const serve = async (data: string, cache: string): Promise<void> => {
   const hold = (): void => {
     const held = new Histories(data, folds.complete, new Senders(cmodJson), tally)
     histories = held
-    const filter = filterOn(held)
-    void connected.then(() => provide('totalrecall/Filter', filter))
-    filterByUrl(filter)
+    void connected.then(() => provide('totalrecall/Filter', filterOn(held)))
     console.error(`totalrecall holds the chat in ${data}.`)
   }
   if (home.held().holds) hold()

@@ -28,18 +28,17 @@ export class Folds {
       for (const wake of this.pulls.splice(0)) wake()
     })
 
-  async pull(session: string, working?: readonly number[], options: { readonly takesAll?: boolean; readonly signal?: AbortSignal } = {}): Promise<Pulled> {
-    const { takesAll = false, signal } = options
+  async pull(session: string, working?: readonly number[], signal?: AbortSignal): Promise<Pulled> {
     const now = Date.now()
     if (this.holder !== undefined && this.holder.session !== session && now - this.holder.at < HOLD_MS) return { waitMs: HOLD_MS }
     this.holder = { session, at: now }
     this.reclaim((each) => now - each.handedAt >= ANSWER_MS || working?.includes(each.id) === false)
-    const [first, ...rest] = this.waiting.splice(0, takesAll ? this.fitting() : 1).map((next) => {
+    const folds = this.waiting.splice(0, this.fitting()).map((next) => {
       next.handedAt = now
       this.handed.set(next.id, next)
       return { ...next.fold, id: next.id }
     })
-    if (first !== undefined) return takesAll ? { folds: [first, ...rest] } : { fold: first }
+    if (folds.length > 0) return { folds }
     const isWoken = await new Promise<boolean>((resolve) => {
       const stop = (): void => {
         clearTimeout(timer)
@@ -57,7 +56,7 @@ export class Folds {
       this.pulls.push(wake)
     })
     this.holder = { session, at: Date.now() }
-    return isWoken && signal?.aborted !== true ? this.pull(session, undefined, options) : { waitMs: 0 }
+    return isWoken && signal?.aborted !== true ? this.pull(session, undefined, signal) : { waitMs: 0 }
   }
 
   answer(id: number, answer: FoldAnswer): void {

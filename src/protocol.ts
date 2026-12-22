@@ -14,7 +14,7 @@ export type FoldAnswer = ({ readonly isAnswered: true; readonly text: string } |
 
 export type HandedFold = Fold & { readonly id: number }
 
-export type Pulled = { readonly folds: readonly HandedFold[] } | { readonly fold: HandedFold } | { readonly waitMs: number }
+export type Pulled = { readonly folds: readonly HandedFold[] } | { readonly waitMs: number }
 
 export type Device = { readonly id: string; readonly name: string }
 

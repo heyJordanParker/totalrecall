@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.4]
+
+### Removed
+- totalrecall no longer works in a session that has been open since before version 0.9.3. Reload its plugins with `/reload-plugins`, or restart it.
+
 ## [0.12.3]
 
 ### Fixed

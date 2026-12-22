@@ -397,7 +397,7 @@ test('a session that never turned it on stays out of the filter', async () => {
 
 test('a session asks the model each fold its program hands out, and posts the model’s line back', async () => {
   const fold = { id: 7, system: [{ text: 'You fold a chat.', cache: true }], content: [{ type: 'text', text: '<chat>\n</chat>', cache_control: { type: 'ephemeral' } }], maxTokens: 32_000, effort: 'high', thinking: true }
-  const { tested, pulls, lines } = setup({ folds: [{ fold }] })
+  const { tested, pulls, lines } = setup({ folds: [{ folds: [fold] }] })
   const asked: unknown[] = []
   tested.fakes.model.complete = (async (request: unknown) => (asked.push(request), { isAnswered: true, text: 'user: a line', usage: {} })) as never
   await tested.add({ type: Prompt, text: 'hello' })
@@ -409,7 +409,7 @@ test('a session asks the model each fold its program hands out, and posts the mo
 
 test('a fold the model fails is posted back as its failure, so the program decides whether to try again', async () => {
   const fold = { id: 3, system: [{ text: 'You fold a chat.' }], content: [{ type: 'text', text: 'x' }], maxTokens: 32_000, effort: 'high', thinking: true }
-  const { tested, lines } = setup({ folds: [{ fold }] })
+  const { tested, lines } = setup({ folds: [{ folds: [fold] }] })
   tested.fakes.model.complete = (async () => ({ isAnswered: false, reason: 'api-error', status: 529, error: 'overloaded', usage: {} })) as never
   await tested.add({ type: Prompt, text: 'hello' })
   await tested.settle()
@@ -418,7 +418,7 @@ test('a fold the model fails is posted back as its failure, so the program decid
 
 test('a line that does not reach the program goes again with no second model call, and each pull says the session still works on it', async () => {
   const fold = { id: 9, system: [{ text: 'You fold a chat.' }], content: [{ type: 'text', text: 'x' }], maxTokens: 32_000, effort: 'high', thinking: true }
-  const { tested, lines, working } = setup({ folds: [{ fold }, { waitMs: 20_000 }], lostLines: 2 })
+  const { tested, lines, working } = setup({ folds: [{ folds: [fold] }, { waitMs: 20_000 }], lostLines: 2 })
   const timers: { ms: number; fire: () => unknown }[] = []
   tested.fakes.clock.after = ((ms: number, fire: () => unknown) => {
     const timer = ms < 1000 ? setTimeout(fire, ms) : undefined

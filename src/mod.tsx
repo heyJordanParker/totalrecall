@@ -115,7 +115,7 @@ export const totalrecall = defineMod({
     let failedPulls = 0
     const pullFolds = async (): Promise<void> => {
       for (;;) {
-        const pulled = await ask<Pulled>('/fold', { session: String(sessions.current.id), working: [...working], takes: 'all' }).then(
+        const pulled = await ask<Pulled>('/fold', { session: String(sessions.current.id), working: [...working] }).then(
           (next) => ((failedPulls = 0), next),
           (error: unknown) => {
             if (failedPulls === 0) mod.log(`summaries wait for the program, which did not hand one out: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })
@@ -123,7 +123,6 @@ export const totalrecall = defineMod({
           },
         )
         if ('folds' in pulled) for (const each of pulled.folds) void fold(each)
-        else if ('fold' in pulled) void fold(pulled.fold)
         else if (pulled.waitMs > 0) {
           mod.after(pulled.waitMs, () => void pullFolds())
           return

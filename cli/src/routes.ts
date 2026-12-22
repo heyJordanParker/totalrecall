@@ -62,7 +62,7 @@ export const imports = (histories: Histories, path: string, input: Record<string
 }
 
 export const folding = async (folds: Folds, path: string, input: Record<string, unknown>, signal?: AbortSignal): Promise<Response | undefined> => {
-  if (path === '/fold') return Response.json(await folds.pull(String(input['session']), input['working'] as number[] | undefined, { takesAll: input['takes'] === 'all', ...(signal === undefined ? {} : { signal }) }))
+  if (path === '/fold') return Response.json(await folds.pull(String(input['session']), input['working'] as number[] | undefined, signal))
   if (path === '/line') {
     folds.answer(Number(input['id']), input['answer'] as FoldAnswer)
     return Response.json({})
