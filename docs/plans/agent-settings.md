@@ -61,7 +61,11 @@ UniiChat, as `src/Precedent.md` says, has no agents. The keys follow cmod's agen
 - `src/mod.tsx` passes the fold's system to `model.complete` with no cast, as core 32 types it as Claude Code takes it. `src/CLAUDE.md` drops its line on the cast.
 - `.claude-plugin/plugin.json` asks for cmod 32.0.0 or later.
 - A session's own `totalrecall` entry keeps its shape, so a session set with `/totalrecall` keeps its recall.
-- The mod reads no old form. A file gets the new keys beside the old ones first, which 0.9.3 ignores, so its agent has recall on either version. The old lines go once the agent's sessions run 0.10.0. The changelog shows the change to everyone else.
+- The mod reads no old form, so each agent file moves in two steps:
+  1. Before the release, the file's owner adds the new keys beside the old block. 0.9.3 ignores them, so nothing changes yet. A template that writes agent files moves too.
+  2. Once the agent's sessions run 0.10.0, the owner deletes the old block.
+- The release waits for step 1. A scan reads the front matter of every agent file on every computer that runs totalrecall, and counts the files with only the old block. `cmod publish` runs only after it counts 0 on each. The Board thread holds the files, their owners, and the scan.
+- For everyone else, the 0.10.0 changelog opens with the change to make, and the Updated toast shows it.
 
 ## Verification
 
@@ -71,10 +75,11 @@ UniiChat, as `src/Precedent.md` says, has no agents. The keys follow cmod's agen
 - Mail to that session: a branch of the same agent answers it from the session's history.
 - An agent file with both forms: the footer shows the recall on 0.9.3 started by hand, and on this version started by cmod.
 
-Undo: publish 0.9.3's code as 0.10.1. Files that still hold the old form keep working on it.
+Undo: publish 0.9.3's code as 0.10.1. Every file still holds the old block then, so nothing else changes back.
 
 ## Done when
 
-- After the release, a session cmod starts on an agent file with the new keys shows its recall in the footer, on each computer.
+- The scan counts 0 files with only the old block on each computer, before the release.
+- After the release, a session cmod starts as each moved agent shows in its footer the recall its file names.
 - The agent has no agent memory of Claude Code's own: no `.claude/agent-memory` folder appears.
 - `grep -c "as never" src/mod.tsx` prints 0.
