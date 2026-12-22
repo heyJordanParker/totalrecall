@@ -32,7 +32,7 @@ None.
 
 ### Depends on
 
-Nothing new.
+None.
 
 ## Overlaps
 
@@ -109,7 +109,7 @@ It is only in the program, so one install on the computer that holds the chat fi
 ## Done when
 
 - For a full day after the install of this revision, not of 0.11.2, under 1% of the messages each chat takes are repeats, by the count in Verification 7. Today it was 26% in the shared chat.
-- In that day, no turn opens at a Skill's text that Claude loaded.
+- That day, no turn opens at a Skill's text that Claude loaded.
 - In that day, under 0.2% of model requests wait 115 to 145 s for their first word, by `ttft_ms` in cmod's telemetry on Jordan's Mac, Haiku requests left out. On 12-22 it was 7.1% from 13:00Z to 16:00Z, and 0.08% from 06:00Z to 13:00Z. While this line fails the thread stays open.
 
 ## Revisions
@@ -120,4 +120,4 @@ It is only in the program, so one install on the computer that holds the chat fi
 - 4: a cut in Verification 2.
 - 5: a turn logs its message before it waits, because 0.11.2 still repeats a turn after a recap or a rewind.
 - 6: a rebuilt conversation is compared with everything its session ever logged, because jarvis's branches logged two old stretches again, 17 and 32 times, after 0.11.3. A stretch whose record is already cut repeats once more after the install. The day's count starts at this revision's install.
-- 7 to 9: shorter, the same build.
+- 7 to 10: shorter, the same build.
