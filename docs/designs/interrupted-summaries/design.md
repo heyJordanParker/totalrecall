@@ -4,7 +4,7 @@
 
 The computer's sessions write the chat's summaries, one session at a time. When that session ends or reloads its plugins, every summary it was writing is lost for good. The chat keeps the first 512 bytes of the message in the summary's place, so an agent that reads the line may miss what is under it.
 
-On 12-22 at 15:47Z Jarvis's session went away with 72 summaries in its hands, and 34 of their lines are now cut text. The other 38 are not cut on record. Three more summaries were lost the same day, one at a time.
+On 12-22 at 15:47Z Jarvis's session went away with 72 summaries in its hands, and 34 of their lines are now cut text. The other 38 had an earlier draft over 512 bytes, and that draft became the line. Three more summaries were lost the same day, one at a time.
 
 Source: the program's log on dev-nbg-1, in #th_ido466ezdrb7. In the same minute, cmod's Log on the Mac names the cause: `$.model.complete: the session moved, ended or failed meanwhile`.
 
@@ -76,3 +76,4 @@ The 34 cut lines stay. Each holds the start of its message, `zoom` opens the who
 
 - 1: the mod reports a lost call as `aborted`.
 - 2: the program asks again after a lost call. One install fixes every open session, and the mod does not change.
+- 3: what became of the other 38 lines.
