@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.1]
+
+### Fixed
+- A session that ends or reloads while it writes summaries loses none of them. Another session writes them. Before, the chat kept the first 512 bytes of each message in its summary's place.
+
 ## [0.12.0]
 
 ### Changed
