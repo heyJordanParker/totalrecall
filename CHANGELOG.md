@@ -2,6 +2,15 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.9.0]
+
+### Changed
+- total recall reaches its chat only through cmod, so it opens no address on your network and works wherever cmod links your computers. `totalrecall import` works as before. It needs oneclaude 0.14.0.
+- While the computer that holds the chat is off, zoom and date say so by its name, and no other computer starts a second chat.
+
+### Fixed
+- A reply that reaches total recall after Claude's next request is kept once, not twice.
+
 ## [0.8.11]
 
 ### Fixed

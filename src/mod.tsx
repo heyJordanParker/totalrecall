@@ -3,12 +3,12 @@ import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
 import { page } from './clip.js'
-import type { Block, Fold, FoldAnswer, Pulled, Zoom } from './protocol.js'
+import { holderOf, TwoChats, type Reach } from './holder.js'
+import type { Block, Device, FilterMetadata, Fold, FoldAnswer, Pulled, Zoom } from './protocol.js'
 import { initialState } from './state.js'
 
 const NAME = 'totalrecall'
-const PORT = 8320
-const FILTER = `http://127.0.0.1:${PORT}`
+const FILTER = 'totalrecall/Filter'
 const COMPACT_AT = 0.8
 const REDIRECT_WAITS_MS = 600_000
 const SETTLE_SECONDS = 120
@@ -52,13 +52,30 @@ export const totalrecall = defineMod({
 
   async setup(mod) {
     const server = mod.use(program({ command: ['totalrecall', 'serve'], isService: true }))
+    const reach: Reach = async (device, path, input) => {
+      const unanswered = (error: unknown): never => {
+        throw new Error(`The chat on ${device.name} does not answer. ${error instanceof Error ? error.message : String(error)}`)
+      }
+      const { url, socketPath } = await server.ready({ device: device.id }).catch(unanswered)
+      const response = await http.fetch(`${url}${path}`, { method: 'POST', body: JSON.stringify(input), ...(socketPath === undefined ? {} : { socketPath }) }).catch(unanswered)
+      if (!response.ok) throw new Error(`The chat on ${device.name} answered ${path} with ${response.status}: ${response.text}`)
+      return JSON.parse(response.text)
+    }
+    let holder: Promise<Device> | undefined
+    const findHolder = (): Promise<Device> => {
+      const found = server.devices().then((devices) => holderOf(devices, reach))
+      holder = found
+      found.catch(() => {
+        if (holder === found) holder = undefined
+      })
+      return found
+    }
     const ask = async <Answer,>(path: string, input: object): Promise<Answer> => {
-      const [host] = await server.devices()
-      if (host === undefined) throw new Error(`${NAME}: no computer serves the chat. Its program serves it on the computer that runs the pool.`)
-      const { url, socketPath } = await server.ready({ device: host.id })
-      const response = await http.fetch(`${url}${path}`, { method: 'POST', body: JSON.stringify(input), ...(socketPath === undefined ? {} : { socketPath }) })
-      if (!response.ok) throw new Error(`${NAME}: the program on ${host.name} answered ${path} with ${response.status}: ${response.text}`)
-      return JSON.parse(response.text) as Answer
+      const found = holder ?? findHolder()
+      return reach<Answer>(await found, path, input).catch((error: unknown) => {
+        if (holder === found) holder = undefined
+        throw error
+      })
     }
 
     const working = new Set<number>()
@@ -195,24 +212,27 @@ export const totalrecall = defineMod({
         const agent = await agentRecall()
         const { memory, team, isBranched: branched } = await memoryOf()
         next = memory ?? 'off'
-        const call = memory !== undefined ? 'addFilter /on' : hasTools ? 'addFilter /strip' : 'removeFilter'
+        const call = memory !== undefined ? 'addFilter' : hasTools ? 'addFilter strip' : 'removeFilter'
         record = `Trigger: ${trigger}. Session entry: ${JSON.stringify(entry ?? null)}. Agent ${own().agent ?? sessions.current.agentType ?? 'none'}: ${JSON.stringify(agent)}. Filter call: ${call}.`
+        const filter = (metadata: FilterMetadata): Promise<void> => mod.dependencies.oneclaude.addFilter({ name: NAME, interface: FILTER, metadata, responses: !('strip' in metadata), timeoutSeconds: SETTLE_SECONDS, failOpen: true })
         if (memory === undefined) {
-          if (hasTools) await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/strip`, timeoutSeconds: SETTLE_SECONDS, failOpen: true })
+          if (hasTools) await filter({ strip: true })
           else if (previous !== 'off') await mod.dependencies.oneclaude.removeFilter({ name: NAME })
           return { memory, isBranched: branched, history }
         }
         const nextHistory = await historyOf(memory, team)
         addTools()
         const copyOf = await branchParent()
-        const query = new URLSearchParams({
+        await (holder ?? findHolder()).catch((error: unknown) => {
+          if (error instanceof TwoChats) throw error
+        })
+        await filter({
           device: await deviceOf(),
           history: nextHistory,
           ...(memory === 'global' || team !== undefined ? { agent: speaker() } : {}),
-          ...(branched ? { branched: '1' } : {}),
+          ...(branched ? { branched: true } : {}),
           ...(copyOf === undefined ? {} : { copyOf }),
         })
-        await mod.dependencies.oneclaude.addFilter({ name: NAME, url: `${FILTER}/on?${query}`, responses: true, timeoutSeconds: SETTLE_SECONDS, failOpen: true })
         return { memory, isBranched: branched, history: nextHistory }
       }
       const applied = await change().catch((error: unknown) => {

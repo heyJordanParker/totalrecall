@@ -14,8 +14,25 @@ export type FoldAnswer = ({ readonly isAnswered: true; readonly text: string } |
 
 export type Pulled = { readonly fold: Fold & { readonly id: number } } | { readonly waitMs: number }
 
+export type Device = { readonly id: string; readonly name: string }
+
+export type Held = { readonly holds: boolean; readonly home: Device | null }
+
+export type FilterMetadata = { readonly strip: true } | { readonly device: string; readonly history: string; readonly agent?: string; readonly branched?: true; readonly copyOf?: string }
+
+export type FilteredRequest = { readonly id: string; readonly path: string; readonly headers: Readonly<Record<string, string>>; readonly body: unknown }
+export type RequestAnswer = { readonly headers?: Readonly<Record<string, string | null>>; readonly body?: unknown }
+export type FilteredResponse = { readonly id: string; readonly body: unknown; readonly endOfStream: boolean }
+
 declare module 'claude-code' {
   interface CmodInterfaces {
+    'totalrecall/Filter': {
+      methods: {
+        request(input: { readonly request: FilteredRequest }, metadata: FilterMetadata): RequestAnswer
+        response(input: { readonly response: FilteredResponse }, metadata: FilterMetadata): void
+      }
+      events: Record<never, never>
+    }
     'totalrecall/Recall': {
       methods: { state(): Recall | null }
       events: { Change: Record<never, never> }

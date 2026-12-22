@@ -1,12 +1,18 @@
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { provide } from '@cmodjs/core/mod.js'
+import { connect, type Connection } from '@cmodjs/core/rpc.js'
+import { holderOf, type Reach } from '../../src/holder.ts'
+import type { Device } from '../../src/protocol.ts'
 import { AT_ONCE } from './compactor.ts'
 import { Histories } from './histories.ts'
 import { runImport } from './import.ts'
 import { Folds } from './folds.ts'
-import { folding, imports, onFilter, recall } from './routes.ts'
+import { filterOn, folding, homing, imports, recall } from './routes.ts'
 import { Tally } from './tally.ts'
 import { cmodJson, Senders } from './senders.ts'
-import { PORT, poolAddresses, poolUrl } from './service.ts'
+import { filterByUrl } from './before-0.9.ts'
+import { Home } from './home.ts'
 import plugin from '../../.claude-plugin/plugin.json' with { type: 'json' }
 
 const VERSION = plugin.version
@@ -19,80 +25,88 @@ const notJson = (request: Request): Response => {
   return new Response('The body must be JSON.', { status: 400 })
 }
 
-const POOL_CHECK_MS = 60_000
 const REPORT_MS = 3_600_000
 
-const isPoolHere = (): Promise<boolean> =>
-  poolAddresses().then(
-    ({ isHere }) => isHere,
-    (error: unknown) => {
-      console.error(`totalrecall: could not find the pool at ${poolUrl()}: ${error instanceof Error ? error.message : String(error)}`)
-      return false
-    },
-  )
+const chat = async (connection: Connection): Promise<(path: string, body: object) => Promise<unknown>> => {
+  const named = [plugin.name, plugin.name]
+  const reach: Reach = async (device, path, input) => {
+    const { url, socketPath } = (await connection.call('cmod/Programs', 'forward', [...named, device.id])) as { url: string; socketPath?: string }
+    const response = await fetch(`${url}${path}`, { method: 'POST', body: JSON.stringify(input), ...(socketPath === undefined ? {} : { unix: socketPath }) })
+    if (!response.ok) throw new Error(`total recall on ${device.name} answered ${path} with ${response.status}: ${await response.text()}`)
+    return response.json()
+  }
+  const holder = await holderOf((await connection.call('cmod/Programs', 'devices', named)) as readonly Device[], reach)
+  return (path, body) => reach(holder, path, body)
+}
 
-const serve = async (folder: string): Promise<void> => {
-  while (!(await isPoolHere())) await Bun.sleep(POOL_CHECK_MS)
-  mkdirSync(folder, { recursive: true })
+const serve = async (data: string, cache: string): Promise<void> => {
+  const home = new Home(data)
   const tally = new Tally()
   const folds = new Folds(tally)
   setInterval(() => {
     for (const line of tally.report()) console.error(line)
   }, REPORT_MS).unref()
-  const histories = new Histories(folder, folds.complete, new Senders(cmodJson), tally)
-  const error = (failure: Error): Response => {
-    console.error(`totalrecall: ${failure.message}`)
-    return new Response(failure.message, { status: 500 })
+  const connected = connect()
+  let far: Promise<Awaited<ReturnType<typeof chat>>> | undefined
+  const forward = async (path: string, input: object): Promise<Response> => {
+    far ??= connected.then(chat)
+    const answer = await far.then((post) => post(path, input)).catch((error: unknown) => {
+      far = undefined
+      throw error
+    })
+    return Response.json(answer)
   }
+  let histories: Histories | undefined
+  const hold = (): void => {
+    const held = new Histories(data, folds.complete, new Senders(cmodJson), tally)
+    histories = held
+    const filter = filterOn(held)
+    void connected.then(() => provide('totalrecall/Filter', filter))
+    filterByUrl(filter)
+    console.error(`totalrecall holds the chat in ${data}.`)
+  }
+  if (home.held().holds) hold()
+  mkdirSync(cache, { recursive: true })
+  const socket = join(cache, 'totalrecall.sock')
+  rmSync(socket, { force: true })
   Bun.serve({
-    hostname: '127.0.0.1',
-    port: PORT,
+    unix: socket,
     async fetch(request, server) {
       server.timeout(request, 0)
-      const url = new URL(request.url)
+      const { pathname } = new URL(request.url)
       const input = await bodyOf(request)
       if (input === undefined) return notJson(request)
-      return imports(histories, url.pathname, input) ?? recall(histories, url.pathname, input) ?? (await folding(folds, url.pathname, input, request.signal)) ?? (await onFilter(histories.get(url.searchParams.get('history') ?? undefined), url, input))
+      const homed = homing(home, hold, pathname, input)
+      if (homed !== undefined) return homed
+      if (histories === undefined) return forward(pathname, input)
+      return imports(histories, pathname, input) ?? recall(histories, pathname, input) ?? (await folding(folds, pathname, input, request.signal)) ?? new Response('No such route.', { status: 404 })
     },
-    error,
+    error(failure) {
+      console.error(`totalrecall: ${failure.message}`)
+      return new Response(failure.message, { status: 500 })
+    },
   })
-  const { addresses } = await poolAddresses()
-  for (const address of addresses.filter((each) => !isLoopback(each))) {
-    Bun.serve({
-      hostname: address,
-      port: PORT,
-      async fetch(request) {
-        const input = await bodyOf(request)
-        if (input === undefined) return notJson(request)
-        return imports(histories, new URL(request.url).pathname, input) ?? new Response('Only imported and import answer here.', { status: 404 })
-      },
-      error,
-    })
-  }
-  console.log(`127.0.0.1:${PORT}`)
-  console.error(`totalrecall serves the chat in ${folder} on port ${PORT}, beside the pool at ${poolUrl()}.`)
-}
-
-const isLoopback = (address: string): boolean => address === '::1' || address.startsWith('127.')
-
-const program = (path: string, body: object): Promise<unknown> => {
-  const host = new URL(poolUrl()).hostname
-  const url = `http://${host}:${PORT}${path}`
-  return fetch(url, { method: 'POST', body: JSON.stringify(body) }).then(async (response) => {
-    if (!response.ok) throw new Error(`${url} answered ${response.status}: ${await response.text()}`)
-    return response.json()
-  })
+  console.log(`unix:${socket}`)
 }
 
 const [command, argument] = process.argv.slice(2)
+const { CMOD_DATA: data, CMOD_CACHE: cache, CMOD_SESSION: session } = process.env
 if (command === '--version') console.log(VERSION)
-else if (command === 'serve' && argument === undefined && process.env['CMOD_DATA'] !== undefined) await serve(process.env['CMOD_DATA'])
+else if (command === 'serve' && argument === undefined && data !== undefined && cache !== undefined) {
+  const own = session === undefined ? undefined : join(cache, session.slice(0, 8))
+  await serve(own ?? data, own ?? cache)
+}
 else if (command === 'import') {
-  await runImport(process.argv.slice(3), program, (line) => console.log(line), AT_ONCE).catch((error: unknown) => {
-    console.error(`totalrecall import: ${error instanceof Error ? error.message : String(error)}`)
-    process.exit(1)
-  })
+  process.env['CMOD_MOD'] = plugin.name
+  await connect()
+    .then(chat)
+    .then((post) => runImport(process.argv.slice(3), post, (line) => console.log(line), AT_ONCE))
+    .catch((error: unknown) => {
+      console.error(`totalrecall import: ${error instanceof Error ? error.message : String(error)}`)
+      process.exit(1)
+    })
+  process.exit(0)
 } else {
-  console.error('Usage: totalrecall serve, which cmod runs with CMOD_DATA | totalrecall import [since <YYYY-MM-DD>] [tools] [<export>…] [go]')
+  console.error('Usage: totalrecall serve, which cmod runs with CMOD_DATA and CMOD_CACHE | totalrecall import [since <YYYY-MM-DD>] [tools] [<export>…] [go]')
   process.exit(2)
 }

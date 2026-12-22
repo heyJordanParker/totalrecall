@@ -8,7 +8,7 @@ import { CACHE, chatBlocks, mark, markedEnd, unmarked, type CacheMark, type Plac
 import type { Senders } from './senders.ts'
 import type { Sessions } from './sessions.ts'
 import type { Tally } from './tally.ts'
-import type { FoldUsage } from '../../src/protocol.ts'
+import type { FilteredRequest, FilteredResponse, FoldUsage, RequestAnswer } from '../../src/protocol.ts'
 
 export const PLUGIN = 'totalrecall'
 export const OWN_TOOLS = { zoom: `mcp__${PLUGIN}__zoom`, date: `mcp__${PLUGIN}__date` } as const
@@ -16,17 +16,13 @@ const MESSAGES = '/v1/messages'
 const COUNT_TOKENS = '/v1/messages/count_tokens'
 const STATE_BLOCKS = new Set(['tool_addition', 'tool_removal'])
 
-export type FilteredRequest = { id: string; path: string; headers: Record<string, string>; body: unknown }
-export type FilteredResponse = { id: string; body: unknown; endOfStream: boolean }
 export type Speaker = { readonly agent?: string; readonly isBranched?: boolean; readonly copyOf?: string }
 const CACHE_KEY = 'x-oneclaude-cache-key'
 
-export type RequestAnswer = { headers?: Record<string, string | null>; body?: unknown }
-export type ResponseAnswer = { body?: unknown; clearBody?: true }
-
 export type Tool = { name: string; cache_control?: unknown; [field: string]: unknown }
 type Body = { system?: string | Block[]; tools?: Tool[]; messages?: ApiMessage[]; metadata?: unknown; [field: string]: unknown }
-type Pending = { readonly history: string; readonly device: string; readonly reply: Accumulator; usage?: FoldUsage | undefined }
+type Pending = { readonly history: string; readonly device: string; readonly reply: Accumulator; readonly at: number; usage?: FoldUsage | undefined }
+type ReplyEvent = StreamEvent & { content?: Block[]; usage?: FoldUsage; message?: { usage?: FoldUsage } }
 type Span = { readonly from: number; readonly to: number }
 
 const isOwn = (tool: unknown): boolean => tool === OWN_TOOLS.zoom || tool === OWN_TOOLS.date
@@ -111,6 +107,7 @@ export class Filter {
   private readonly passing = new Set<string>()
   private readonly speakers = new Map<string, Speaker>()
   private readonly requested = new Map<string, { readonly computer: string; readonly at: number; readonly previous?: number }>()
+  private readonly answering = new Map<string, Promise<unknown>>()
   private readonly turnBranches = new Map<string, string>()
   private readonly turnOpened = new Map<string, { readonly seen: Set<string>; readonly notes: Note[] }>()
 
@@ -127,8 +124,13 @@ export class Filter {
   async request(device: string, filtered: FilteredRequest, speaker: Speaker = {}): Promise<RequestAnswer> {
     const session = filtered.headers['x-claude-code-session-id']
     const agent = filtered.headers['x-claude-code-agent-id']
-    const answer = await this.answer(device, filtered, speaker)
-    if (session === undefined || (agent !== undefined && agent !== 'main') || !(speaker.isBranched === true || speaker.copyOf !== undefined)) return answer
+    const isMain = session !== undefined && (agent === undefined || agent === 'main')
+    const answering = this.answer(device, filtered, speaker)
+    if (isMain && filtered.path === MESSAGES) this.answering.set(session, answering)
+    const answer = await answering.finally(() => {
+      if (isMain && this.answering.get(session) === answering) this.answering.delete(session)
+    })
+    if (!isMain || !(speaker.isBranched === true || speaker.copyOf !== undefined)) return answer
     return { ...answer, headers: { ...answer.headers, [CACHE_KEY]: `totalrecall-${speaker.copyOf ?? session}` } }
   }
 
@@ -153,27 +155,27 @@ export class Filter {
     }
     if (path !== MESSAGES) return {}
     const view = await this.ingest(history, device, request.messages)
-    this.pending.set(id, { history, device, reply: new Accumulator() })
+    this.pending.set(id, { history, device, reply: new Accumulator(), at: this.sessions.keys(history).length })
     return view === undefined ? {} : { body: this.rewrite(request, view, device, speaker.agent, this.turnBranches.get(history) ?? '', this.opened(history)) }
   }
 
-  response({ id, body, endOfStream }: FilteredResponse): ResponseAnswer {
+  async response({ id, body, endOfStream }: FilteredResponse): Promise<void> {
     const pending = this.pending.get(id)
-    if (pending === undefined) return {}
-    const event = body as StreamEvent & { content?: Block[]; usage?: FoldUsage; message?: { usage?: FoldUsage } }
-    if (event.type === 'message_start') pending.usage = event.message?.usage
-    if (event.type === 'message') pending.usage = event.usage
-    if (event.type === 'message' && Array.isArray(event.content)) {
-      for (const block of event.content) pending.reply.add({ type: 'content_block_start', index: pending.reply.content.length, content_block: block })
-    } else {
-      pending.reply.add(event)
+    if (pending === undefined) return
+    for (const event of (Array.isArray(body) ? body : [body]) as ReplyEvent[]) {
+      if (event.type === 'message_start') pending.usage = event.message?.usage
+      if (event.type === 'message') pending.usage = event.usage
+      if (event.type === 'message' && Array.isArray(event.content)) {
+        for (const block of event.content) pending.reply.add({ type: 'content_block_start', index: pending.reply.content.length, content_block: block })
+      } else {
+        pending.reply.add(event)
+      }
     }
-    if (endOfStream) {
-      this.pending.delete(id)
-      this.tally?.add('turns', pending.usage)
-      this.logReply(pending)
-    }
-    return {}
+    if (!endOfStream) return
+    this.pending.delete(id)
+    this.tally?.add('turns', pending.usage)
+    for (let next = this.answering.get(pending.history); next !== undefined; next = this.answering.get(pending.history)) await next.catch(() => undefined)
+    this.logReply(pending)
   }
 
   strip({ body }: FilteredRequest): RequestAnswer {
@@ -234,9 +236,10 @@ export class Filter {
 
   private logReply(pending: Pending): void {
     const items = itemsOf({ role: 'assistant', content: pending.reply.content }, pending.device, () => undefined, this.chat)
-    if (items.length === 0) return
+    const kept = this.sessions.keys(pending.history)
+    if (items.every((item, index) => kept[pending.at + index] === item.key)) return
     for (const item of items) this.log(pending.history, item)
-    this.sessions.keep(pending.history, items.map((item) => item.key), this.sessions.keys(pending.history).length)
+    this.sessions.keep(pending.history, items.map((item) => item.key), kept.length)
     if (!pending.reply.content.some((block) => block.type === 'tool_use')) this.branches?.land(pending.history)
   }
 

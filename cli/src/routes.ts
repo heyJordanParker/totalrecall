@@ -1,12 +1,13 @@
 import { shownKind, spoken, type Chat } from './chat.ts'
 import { page } from '../../src/clip.ts'
-import type { FilteredRequest, FilteredResponse, Speaker } from './filter.ts'
+import type { Speaker } from './filter.ts'
+import type { Home } from './home.ts'
 import type { Histories, History } from './histories.ts'
 import { imageBlock } from './history.ts'
 import type { Imported } from './import.ts'
 import type { Block } from './pool.ts'
 import { chatBlocks } from './render.ts'
-import type { FoldAnswer, Zoom } from '../../src/protocol.ts'
+import type { Device, FilteredRequest, FilteredResponse, FilterMetadata, FoldAnswer, RequestAnswer, Zoom } from '../../src/protocol.ts'
 import type { Folds } from './folds.ts'
 import { children, render } from './view.ts'
 
@@ -69,16 +70,29 @@ export const folding = async (folds: Folds, path: string, input: Record<string, 
   return undefined
 }
 
-const speakerOf = (url: URL): Speaker => {
-  const agent = url.searchParams.get('agent')
-  const copyOf = url.searchParams.get('copyOf')
-  return { ...(agent === null ? {} : { agent }), ...(copyOf === null ? {} : { copyOf }), isBranched: url.searchParams.get('branched') === '1' }
+export const homing = (home: Home, start: () => void, path: string, input: Record<string, unknown>): Response | undefined => {
+  if (path === '/holds') return Response.json(home.held())
+  if (path === '/home') {
+    home.keep(input['device'] as Device)
+    return Response.json({})
+  }
+  if (path === '/start') {
+    const { holds, home: other } = home.held()
+    if (other !== null) return new Response(`The chat is on ${other.name}, so none starts here.`, { status: 409 })
+    if (!holds) start()
+    return Response.json({})
+  }
+  return undefined
 }
 
-export const onFilter = async (history: History, url: URL, input: Record<string, unknown>): Promise<Response> => {
-  if (url.pathname === '/strip' && 'request' in input) return Response.json(history.filter.strip(input['request'] as FilteredRequest))
-  if (url.pathname !== '/on') return new Response('No such route.', { status: 404 })
-  if ('request' in input) return Response.json(await history.filter.request(url.searchParams.get('device') ?? '', input['request'] as FilteredRequest, speakerOf(url)))
-  if ('response' in input) return Response.json(history.filter.response(input['response'] as FilteredResponse))
-  return Response.json({})
-}
+export const filterOn = (histories: Histories) => ({
+  request: async ({ request }: { readonly request: FilteredRequest }, metadata: FilterMetadata): Promise<RequestAnswer> => {
+    if ('strip' in metadata) return histories.get().filter.strip(request)
+    const { device, history, agent, branched, copyOf } = metadata
+    const speaker: Speaker = { ...(agent === undefined ? {} : { agent }), ...(copyOf === undefined ? {} : { copyOf }), isBranched: branched === true }
+    return histories.get(history).filter.request(device, request, speaker)
+  },
+  response: async ({ response }: { readonly response: FilteredResponse }, metadata: FilterMetadata): Promise<void> => {
+    if (!('strip' in metadata)) await histories.get(metadata.history).filter.response(response)
+  },
+})

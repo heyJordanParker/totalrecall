@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { folderOf, Histories } from '../src/histories.ts'
 import type { Model } from '../src/folds.ts'
-import { recall } from '../src/routes.ts'
+import { Home } from '../src/home.ts'
+import { filterOn, homing, recall } from '../src/routes.ts'
 import { Senders } from '../src/senders.ts'
 
 const NO_CMOD = new Senders(async (args) => {
@@ -54,4 +55,37 @@ test('the program answers zoom, date, agent, and view on its own address, from t
   expect(await asked('/view', { history: 'user/architect', session: 'test-session' })).toContain('0+1|user: only the architect reads this')
   expect(await asked('/view', { history: 'everything', session: 'test-session' })).not.toContain('architect')
   expect(recall(histories, '/on', {})).toBeUndefined()
+})
+
+const SERVER = { id: 'b-server', name: 'server' }
+
+test('a computer with no chat starts one only when asked, and says it holds it from then on', async () => {
+  const folder = join(root(), 'data')
+  const home = new Home(folder)
+  const start = () => void new Histories(folder, model, NO_CMOD)
+  expect(await homing(home, start, '/holds', {})!.json()).toEqual({ holds: false, home: null })
+  expect(homing(home, start, '/start', {})!.status).toBe(200)
+  expect(await homing(home, start, '/holds', {})!.json()).toEqual({ holds: true, home: null })
+})
+
+test('a computer that knows the chat lives on another never starts a second one', async () => {
+  const folder = join(root(), 'data')
+  const start = () => {
+    throw new Error('a second chat')
+  }
+  homing(new Home(folder), start, '/home', { device: SERVER })
+  const again = new Home(folder)
+  expect(await homing(again, start, '/holds', {})!.json()).toEqual({ holds: false, home: SERVER })
+  expect(homing(again, start, '/start', {})!.status).toBe(409)
+})
+
+test('each request goes to the history its session’s filter names, spoken as the agent it names', async () => {
+  const histories = new Histories(root(), model, NO_CMOD)
+  const request = { id: 'r1', path: '/v1/messages', headers: { 'x-claude-code-session-id': 's1' }, body: { system: [], tools: [{ name: 'Bash' }, { name: 'mcp__totalrecall__zoom' }], messages: [{ role: 'user', content: 'plan the funnel' }] } }
+  const filter = filterOn(histories)
+  await filter.request({ request }, { device: 'mac:/shop', history: 'project/shop/~/shop', agent: 'architect' })
+  expect(histories.get('project/shop/~/shop').chat.rendered()).toEqual(['0+1|user: [architect] plan the funnel'])
+  expect(histories.get().chat.total).toBe(0)
+  expect((await filter.request({ request }, { strip: true })).body).toMatchObject({ tools: [{ name: 'Bash' }] })
+  expect(histories.get().chat.total).toBe(0)
 })

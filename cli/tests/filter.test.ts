@@ -237,7 +237,7 @@ test('Claude calls zoom by Claude Code’s own name, so a reply passes through t
   const { filter, chat } = setup()
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) })
   const start = { type: 'content_block_start', index: 0, content_block: { type: 'tool_use', id: 't9', name: OWN_TOOLS.zoom, input: {} } }
-  expect(filter.response({ id: 'r1', body: start, endOfStream: false })).toEqual({})
+  filter.response({ id: 'r1', body: start, endOfStream: false })
   filter.response({ id: 'r1', body: { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"id":0,"n":1}' } }, endOfStream: false })
   filter.response({ id: 'r1', body: { type: 'content_block_stop', index: 0 }, endOfStream: false })
   filter.response({ id: 'r1', body: { type: 'message_stop' }, endOfStream: true })
@@ -787,4 +787,48 @@ test('a branched session and its forked children name their parent to oneclaude,
   const subagent = await filter.request(DEVICE, { id: 'r3', path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-agent-id': 'a1' }, body: body([OPENING]) }, { isBranched: true })
   const linear = await filter.request(DEVICE, { id: 'r4', path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-session-id': 'other' }, body: body([OPENING, SESSION_START]) })
   expect([parent, child, subagent, linear].map((answer) => answer.headers?.['x-oneclaude-cache-key'])).toEqual(['totalrecall-s1', 'totalrecall-s1', undefined, undefined])
+})
+
+const CALL = { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }
+const RESULT = { type: 'tool_result', tool_use_id: 't1', content: 'a.txt' }
+const REPLIED = { response: { id: 'r1', endOfStream: true, body: [
+  { type: 'message_start', message: { id: 'm', role: 'assistant', content: [] } },
+  { type: 'content_block_start', index: 0, content_block: { ...CALL, input: {} } },
+  { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: '{"command":"ls"}' } },
+  { type: 'content_block_stop', index: 0 },
+  { type: 'message_stop' },
+] } }
+
+const askTwice = (filter: Filter) => ({
+  first: () => filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) }),
+  next: () => filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body([OPENING, { role: 'assistant', content: [CALL] }, { role: 'user', content: [RESULT] }]) }),
+})
+const kinds = (chat: Chat): string[] => Array.from({ length: chat.total }, (_, id) => chat.message(id).kind)
+
+test('a reply that arrives whole, as a list of its events, is logged as Claude’s', async () => {
+  const { filter, chat } = setup()
+  const { first, next } = askTwice(filter)
+  await first()
+  await filter.response(REPLIED.response)
+  expect(kinds(chat)).toEqual(['user', 'tool'])
+  await next()
+  expect(kinds(chat)).toEqual(['user', 'tool', 'echo'])
+})
+
+test('a reply that arrives after the next request, which already carries it, is logged once', async () => {
+  const { filter, chat } = setup()
+  const { first, next } = askTwice(filter)
+  await first()
+  await next()
+  await filter.response(REPLIED.response)
+  expect(kinds(chat)).toEqual(['user', 'tool', 'echo'])
+})
+
+test('a reply that arrives while the next request is still being logged is logged once', async () => {
+  const { filter, chat } = setup()
+  const { first, next } = askTwice(filter)
+  await first()
+  const answering = next()
+  await Promise.all([filter.response(REPLIED.response), answering])
+  expect(kinds(chat)).toEqual(['user', 'tool', 'echo'])
 })
