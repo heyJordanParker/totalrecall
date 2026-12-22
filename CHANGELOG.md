@@ -5,6 +5,7 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 ## [0.11.2]
 
 ### Fixed
+- An agent that runs branches answers each Board thread in one branch. Every post in a thread, by you or by an agent, reaches the branch that works on it. Before, each post you wrote started another branch, and several answered the same thread.
 - A session keeps its recall when cmod or oneclaude stalls or is force quit. It comes back by itself, also in sessions you don't type in. Before, it could stay off until you ran `/totalrecall` again.
 - The footer shows the recall the session really has, also right after a restart.
 - `/totalrecall` answers after 1 second when oneclaude stalls, and says that your choice is saved. Typed while the footer is still empty, it no longer turns off a recall you set.

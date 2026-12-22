@@ -384,12 +384,13 @@ export const totalrecall = defineMod({
     const askedHere = async (mail: Mail, answered: readonly Mail[]): Promise<boolean> => {
       if (typeof mail.replyTo === 'number') return answered.some(isOwn)
       const message = eventIn(mail.text)?.message
+      if (message?.thread !== undefined && message.thread in mod.state.session.conversations) return false
       const replied = [message?.thread, message?.re, message?.replyTo].flatMap((id) => (typeof id === 'string' ? [repliedAt.get(id)] : [])).filter((at) => at !== undefined).sort().at(-1)
       if (await isOpenSince(replied)) return true
       return typeof mail.from === 'string' && isOpenSince(wroteAt.get(mail.from))
     }
 
-    type BoardEvent = { payload?: { by?: { profile?: string } }; message?: { text?: unknown; thread?: string; re?: string; replyTo?: string | null } }
+    type BoardEvent = { message?: { text?: unknown; thread?: string; re?: string; replyTo?: string | null } }
     const eventIn = (text: string): BoardEvent | undefined => {
       const event = /^<board-event>([\s\S]*)<\/board-event>\s*$/.exec(text.trim())?.[1]
       return event === undefined ? undefined : (JSON.parse(event) as BoardEvent)
@@ -439,11 +440,9 @@ export const totalrecall = defineMod({
     }
 
     const conversationOf = async (mail: Mail): Promise<string | undefined> => {
-      const event = eventIn(mail.text)
-      const thread = event?.message?.thread
-      const owner = thread === undefined ? undefined : await board.thread(thread).then(({ message }) => message.labels['owner']).catch(() => undefined)
-      const author = owner ?? event?.payload?.by?.profile ?? (typeof mail.from === 'string' ? mail.from : undefined)
-      return author === undefined ? undefined : agentOf(author)
+      const thread = eventIn(mail.text)?.message?.thread
+      if (thread !== undefined) return thread
+      return typeof mail.from === 'string' ? agentOf(mail.from) : undefined
     }
 
     const contextStart = async (): Promise<string | undefined> => {
