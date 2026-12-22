@@ -117,7 +117,7 @@ It is only in the program, so one install on the computer that holds the chat fi
 - 1: the first.
 - 2: the table of what keys the newest request, two branches and a killed program in Verification, and the wait in Done when.
 - 3: the session's record on disk decides, in place of a new record of the newest request. The newest request lost a message on a rewind.
-- 4: one unchecked sentence out of Verification 2.
+- 4: a cut in Verification 2.
 - 5: a turn logs its message before it waits, because 0.11.2 still repeats a turn after a recap or a rewind.
 - 6: a rebuilt conversation is compared with everything its session ever logged, because jarvis's branches logged two old stretches again, 17 and 32 times, after 0.11.3. A stretch whose record is already cut repeats once more after the install. The day's count starts at this revision's install.
-- 7 and 8: shorter, with no change to what it builds.
+- 7 to 9: shorter, the same build.
