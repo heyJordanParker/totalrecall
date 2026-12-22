@@ -108,12 +108,17 @@ A conversation is a thread's id, or for other mail the agent that sent it, as to
 
 ## Done when
 
-- Checks 1 to 3 pass.
-- Each row of the table under UX changes is seen in the running product.
-- For a day after step 2 is released, no thread has posts from two branches of one agent, and each revision Jarvis reviews has one verdict.
+The thread's first post holds this same list.
+
+- `bun test tests/mod.test.ts` passes, with one test for each filled cell of the design's routing table.
+- Two posts by a person and one by an agent, sent to one thread in the same second, reach one branch of a live session.
+- In a test instance, a second branch's inbox lists no thread the first one holds, and its verdict label there is refused.
+- No list, inbox, post, or message outside the agent shows more than one of it, and stopping it stops every branch.
+- For a day after the release, no thread has posts from two branches of one agent, and each revision Jarvis reviews has one verdict.
 
 ## Revisions
 
 - 1: the first.
 - 2: main decides for every branch, on cmod's revision 2. So the record stays in main, and the program and its three new calls go. The key is released first, alone.
 - 3: Jordan's correction is the requirement: one agent to everyone outside. The table under UX changes names every place a branch shows today, and whose half closes it. Step 1 is released in 0.11.2.
+- 4: one Done-when list, the same here and in the thread's first post.
