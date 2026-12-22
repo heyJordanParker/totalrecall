@@ -61,19 +61,29 @@ export const totalrecall = defineMod({
       return JSON.parse(response.text) as Answer
     }
 
+    const working = new Set<number>()
+    const land = async (id: number, answer: FoldAnswer, tries = 0): Promise<void> =>
+      ask('/line', { id, answer }).then(
+        () => void working.delete(id),
+        (error: unknown) => {
+          if (tries === 0) mod.log(`a summary's line did not reach the program, and goes again until it does: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })
+          mod.after(RETRY_MS[Math.min(tries, RETRY_MS.length - 1)]!, () => void land(id, answer, tries + 1))
+        },
+      )
     const fold = async ({ id, system, content, maxTokens, effort, thinking }: Fold & { readonly id: number }): Promise<void> => {
+      working.add(id)
       const result = await model.complete({ model: 'haiku', system: system as never, prompt: [{ role: 'user', content }], maxTokens, effort, thinking }).catch((error: unknown) => {
         mod.log(`a summary could not be asked of the model: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })
         return undefined
       })
       const answer: FoldAnswer =
         result === undefined ? { isAnswered: false, reason: 'refused' } : result.isAnswered ? { isAnswered: true, text: result.text, usage: result.usage } : { isAnswered: false, reason: result.reason, ...('status' in result ? { status: result.status } : {}), usage: result.usage }
-      await ask('/line', { id, answer }).catch((error: unknown) => mod.log(`a summary's line did not reach the program, which asks for it again: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' }))
+      await land(id, answer)
     }
     let isFoldingDown = false
     const pullFolds = async (): Promise<void> => {
       for (;;) {
-        const pulled = await ask<Pulled>('/fold', { session: String(sessions.current.id) }).then(
+        const pulled = await ask<Pulled>('/fold', { session: String(sessions.current.id), working: [...working] }).then(
           (next) => ((isFoldingDown = false), next),
           (error: unknown) => {
             if (!isFoldingDown) mod.log(`summaries wait for the program, which did not hand one out: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })

@@ -8634,7 +8634,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-o3KVbD/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-iGOFik/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8652,10 +8652,10 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-o3KVbD/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-iGOFik/release/src/state.ts
 var initialState = { session: { applied: null, isBranched: false, conversations: {} }, memory: { recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-o3KVbD/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-iGOFik/release/src/mod.tsx
 var NAME = "totalrecall";
 var PORT = 8320;
 var FILTER = `http://127.0.0.1:${PORT}`;
@@ -8708,18 +8708,25 @@ var totalrecall = defineMod({
         throw new Error(`${NAME}: the program on ${host.name} answered ${path} with ${response.status}: ${response.text}`);
       return JSON.parse(response.text);
     };
+    const working = new Set;
+    const land = async (id, answer, tries = 0) => ask("/line", { id, answer }).then(() => void working.delete(id), (error) => {
+      if (tries === 0)
+        mod.log(`a summary's line did not reach the program, and goes again until it does: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" });
+      mod.after(RETRY_MS[Math.min(tries, RETRY_MS.length - 1)], () => void land(id, answer, tries + 1));
+    });
     const fold = async ({ id, system, content, maxTokens, effort, thinking }) => {
+      working.add(id);
       const result = await model.complete({ model: "haiku", system, prompt: [{ role: "user", content }], maxTokens, effort, thinking }).catch((error) => {
         mod.log(`a summary could not be asked of the model: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" });
         return;
       });
       const answer = result === undefined ? { isAnswered: false, reason: "refused" } : result.isAnswered ? { isAnswered: true, text: result.text, usage: result.usage } : { isAnswered: false, reason: result.reason, ..."status" in result ? { status: result.status } : {}, usage: result.usage };
-      await ask("/line", { id, answer }).catch((error) => mod.log(`a summary's line did not reach the program, which asks for it again: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" }));
+      await land(id, answer);
     };
     let isFoldingDown = false;
     const pullFolds = async () => {
       for (;; ) {
-        const pulled = await ask("/fold", { session: String(sessions.current.id) }).then((next) => (isFoldingDown = false, next), (error) => {
+        const pulled = await ask("/fold", { session: String(sessions.current.id), working: [...working] }).then((next) => (isFoldingDown = false, next), (error) => {
           if (!isFoldingDown)
             mod.log(`summaries wait for the program, which did not hand one out: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" });
           isFoldingDown = true;
@@ -9132,7 +9139,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-o3KVbD/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-iGOFik/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
