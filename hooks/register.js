@@ -379,7 +379,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "33.1.0";
+var coreVersion = "33.8.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -2317,12 +2317,18 @@ function createListing({ claude, agents, files, places, watches, run, report }) 
 
 // node_modules/@cmodjs/core/runtime/board.js
 function createModBoard({ served, session, isPersonActing }) {
-  const writer = async () => isPersonActing() ? null : await session();
+  let deciding = 0;
+  const asCaller = async () => {
+    if (deciding === 0)
+      return session();
+    return { session: await session(), isDeciding: true };
+  };
+  const writer = async () => isPersonActing() ? null : await asCaller();
   const proof = ({ epoch, token }) => ({ epoch, token });
   return {
-    upload: async ({ data, name, type }) => served().upload(await session(), { data: base64Of(data), name, ...type === undefined ? {} : { type } }),
+    upload: async ({ data, name, type }) => served().upload(await asCaller(), { data: base64Of(data), name, ...type === undefined ? {} : { type } }),
     download: async (id) => {
-      const { data, ...file } = await served().download(await session(), id);
+      const { data, ...file } = await served().download(await asCaller(), id);
       return { ...file, data: bytesOf(data) };
     },
     post: async (channel, input) => served().post(await writer(), channel, input),
@@ -2333,57 +2339,65 @@ function createModBoard({ served, session, isPersonActing }) {
     move: async (id, channel) => served().move(await writer(), id, channel),
     label: async (id, change) => served().label(await writer(), id, change),
     react: async (id, emoji, options) => served().react(await writer(), id, emoji, options),
-    schedule: async (target, input) => served().schedule(await session(), target, input),
-    schedules: async (query) => served().schedules(await session(), query),
-    cancelSchedule: async (id) => served().cancelSchedule(await session(), id),
-    pauseSchedule: async (id) => served().pauseSchedule(await session(), id),
-    resumeSchedule: async (id) => served().resumeSchedule(await session(), id),
-    editSchedule: async (id, changes) => served().editSchedule(await session(), id, changes),
-    thread: async (id, range) => served().thread(await session(), id, range),
-    threads: async (query) => served().threads(await session(), query),
+    schedule: async (target, input) => served().schedule(await asCaller(), target, input),
+    schedules: async (query) => served().schedules(await asCaller(), query),
+    cancelSchedule: async (id) => served().cancelSchedule(await asCaller(), id),
+    pauseSchedule: async (id) => served().pauseSchedule(await asCaller(), id),
+    resumeSchedule: async (id) => served().resumeSchedule(await asCaller(), id),
+    editSchedule: async (id, changes) => served().editSchedule(await asCaller(), id, changes),
+    thread: async (id, range) => served().thread(await asCaller(), id, range),
+    threads: async (query) => served().threads(await asCaller(), query),
     typing: async (thread) => served().typing(await writer(), thread),
-    channels: async (query) => served().channels(await session(), query),
+    channels: async (query) => served().channels(await asCaller(), query),
     createChannel: async (path, options) => served().createChannel(await writer(), path, options),
     renameChannel: async (path, to) => served().renameChannel(await writer(), path, to),
     archiveChannel: async (path) => served().archiveChannel(await writer(), path),
     unarchiveChannel: async (path) => served().unarchiveChannel(await writer(), path),
     deleteChannel: async (path) => served().deleteChannel(await writer(), path),
     tasks: {
-      create: async (target, input) => served().tasksCreate(await session(), target, input),
-      list: async (query) => served().tasksList(await session(), query),
-      claim: async (target, options) => served().tasksClaim(await session(), target, options),
-      renew: async (claim, lease) => served().tasksRenew(await session(), claim.task.id, proof(claim), lease),
-      release: async (claim) => served().tasksRelease(await session(), claim.task.id, proof(claim)),
-      complete: async (claim, result) => served().tasksComplete(await session(), claim.task.id, proof(claim), result),
-      fail: async (claim, reason) => served().tasksFail(await session(), claim.task.id, proof(claim), reason),
+      create: async (target, input) => served().tasksCreate(await asCaller(), target, input),
+      list: async (query) => served().tasksList(await asCaller(), query),
+      claim: async (target, options) => served().tasksClaim(await asCaller(), target, options),
+      renew: async (claim, lease) => served().tasksRenew(await asCaller(), claim.task.id, proof(claim), lease),
+      release: async (claim) => served().tasksRelease(await asCaller(), claim.task.id, proof(claim)),
+      complete: async (claim, result) => served().tasksComplete(await asCaller(), claim.task.id, proof(claim), result),
+      fail: async (claim, reason) => served().tasksFail(await asCaller(), claim.task.id, proof(claim), reason),
       block: async (target, given, options) => {
         const id = typeof target === "string" ? target : target.task.id;
         const held = typeof target === "string" ? {} : { proof: proof(target) };
-        return typeof given === "string" ? served().tasksBlock(await session(), id, given, { ...options, ...held }) : served().tasksBlockedBy(await session(), id, { by: given.by, ...held });
+        return typeof given === "string" ? served().tasksBlock(await asCaller(), id, given, { ...options, ...held }) : served().tasksBlockedBy(await asCaller(), id, { by: given.by, ...held });
       },
-      unblock: async (id, options) => served().tasksUnblock(await session(), id, options),
-      cancel: async (id, reason) => served().tasksCancel(await session(), id, reason),
-      reopen: async (id, reason) => served().tasksReopen(await session(), id, reason),
-      assign: async (id, actor) => served().tasksAssign(await session(), id, actor)
+      unblock: async (id, options) => served().tasksUnblock(await asCaller(), id, options),
+      cancel: async (id, reason) => served().tasksCancel(await asCaller(), id, reason),
+      reopen: async (id, reason) => served().tasksReopen(await asCaller(), id, reason),
+      assign: async (id, actor) => served().tasksAssign(await asCaller(), id, actor)
     },
     inbox: {
-      items: async (query) => served().inboxItems(await session(), query),
-      mark: async (id, options) => served().inboxMark(await session(), id, options),
-      markAll: async () => served().inboxMarkAll(await session()),
-      catchUp: async (options) => served().inboxCatchUp(await session(), options),
-      pause: async (until) => served().inboxPause(await session(), until),
-      level: async (channel, level) => served().inboxLevel(await session(), channel, level),
-      snooze: async (id, until) => served().inboxSnooze(await session(), id, until),
-      done: async (id) => served().inboxDone(await session(), id),
-      save: async (id) => served().inboxSave(await session(), id),
-      unsave: async (id) => served().inboxUnsave(await session(), id),
-      settings: async () => served().inboxSettings(await session()),
-      follow: async (target) => served().inboxFollow(await session(), target),
-      unfollow: async (id) => served().inboxUnfollow(await session(), id)
+      items: async (query) => served().inboxItems(await asCaller(), query),
+      mark: async (id, options) => served().inboxMark(await asCaller(), id, options),
+      markAll: async () => served().inboxMarkAll(await asCaller()),
+      catchUp: async (options) => served().inboxCatchUp(await asCaller(), options),
+      pause: async (until) => served().inboxPause(await asCaller(), until),
+      level: async (channel, level) => served().inboxLevel(await asCaller(), channel, level),
+      snooze: async (id, until) => served().inboxSnooze(await asCaller(), id, until),
+      done: async (id) => served().inboxDone(await asCaller(), id),
+      save: async (id) => served().inboxSave(await asCaller(), id),
+      unsave: async (id) => served().inboxUnsave(await asCaller(), id),
+      settings: async () => served().inboxSettings(await asCaller()),
+      follow: async (target) => served().inboxFollow(await asCaller(), target),
+      unfollow: async (id) => served().inboxUnfollow(await asCaller(), id)
     },
-    labels: async () => served().labels(await session()),
-    poll: async (query) => served().poll(await session(), query),
+    labels: async () => served().labels(await asCaller()),
+    poll: async (query) => served().poll(await asCaller(), query),
     onEvent: (...args) => served().onEvent(...args),
+    beforeCall: (matcher, listener, options) => served().beforeCall(matcher, async (call, signal) => {
+      deciding += 1;
+      try {
+        return await listener(call, signal);
+      } finally {
+        deciding -= 1;
+      }
+    }, options),
     beforePost: (...args) => {
       const hasMatcher = typeof args[1] === "function";
       const listener = hasMatcher ? args[1] : args[0];
@@ -4017,6 +4031,7 @@ var rpcCodes = {
   notProvided: -32097,
   unreached: -32096,
   conflict: -32095,
+  refused: -32094,
   cancelled: -32800
 };
 
@@ -6503,7 +6518,7 @@ async function readPlugin(claude) {
   });
   if (version === undefined || record?.scriptsSha256 !== scripts)
     return { ...plugin, isInstalled: false, shouldRecord: false };
-  const isInstalled = record.version === version || record.root === root;
+  const isInstalled = record.root === root || isAtLeast(record.version, version);
   const modifiedMs = await programModifiedMs(async (path) => (await claude.fs.stat(path).catch(ifMissing(undefined)))?.mtimeMs, store, record);
   return { ...plugin, isInstalled, shouldRecord: isInstalled && (record.version !== version || isProgramNewer(record, modifiedMs)) };
 }
@@ -8269,6 +8284,7 @@ var board = {
   labels: () => bound().board.labels(),
   poll: (query) => bound().board.poll(query),
   onEvent: (...args) => bound().board.onEvent(...args),
+  beforeCall: (matcher, listener, options) => bound().board.beforeCall(matcher, listener, options),
   beforePost: (...args) => bound().board.beforePost(...args)
 };
 var http = {
@@ -8803,7 +8819,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-zfRRoh/release/src/clip.ts
+// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-GfJWXK/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8821,7 +8837,7 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-zfRRoh/release/src/holder.ts
+// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-GfJWXK/release/src/holder.ts
 class TwoChats extends Error {
 }
 var holderOf = async (devices, reach) => {
@@ -8846,10 +8862,35 @@ var holderOf = async (devices, reach) => {
   return first;
 };
 
-// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-zfRRoh/release/src/state.ts
+// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-GfJWXK/release/src/state.ts
 var initialState = { session: { applied: null, isBranched: false, conversations: {} }, memory: { recall: null } };
 
-// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-zfRRoh/release/src/mod.tsx
+// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-GfJWXK/release/src/threads.ts
+var HEARD = /^(inbox\.(items|catchUp)|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/;
+var threadOf = (id) => /^th_[a-z2-7]{12}/.exec(id)?.[0] ?? id;
+var threadWrittenBy = ({ method, args: [target] }) => {
+  if (typeof target === "string")
+    return method === "tasks.create" ? undefined : threadOf(target);
+  const re = target?.re;
+  return typeof re === "string" ? threadOf(re) : undefined;
+};
+var decide = (call, holders, main) => {
+  if (call.method === "inbox.items")
+    return { lists: (thread) => (holders[thread] ?? main) === call.session };
+  if (call.method === "inbox.catchUp")
+    return call.session === main ? undefined : { refuse: "it shows threads other branches of you work on. Run cmod board inbox --unread, which lists yours" };
+  const thread = threadWrittenBy(call);
+  if (thread === undefined)
+    return;
+  const holder = holders[thread];
+  if (holder === undefined)
+    return { takes: thread };
+  if (holder === call.session)
+    return;
+  return { refuse: `${holder === main ? "your main session" : "another branch of you"} works on #${thread}. Hand it your words: cmod sessions send ${holder} "<your words>"` };
+};
+
+// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-GfJWXK/release/src/mod.tsx
 var NAME = "totalrecall";
 var FILTER = "totalrecall/Filter";
 var COMPACT_AT = 0.8;
@@ -8859,6 +8900,7 @@ var RETRY_MS = [1000, 2000, 4000, 8000, 16000, 30000];
 var MEMORIES = ["global", "user", "project", "local"];
 var LINES = ["linear", "branched"];
 var FIRST_LINE_CHARACTERS = 80;
+var INBOX_ITEMS = 50;
 var HOME = /^(\/Users\/[^/]+|\/home\/[^/]+|\/root)(?=\/|$)/;
 var recallIn = (value) => {
   if (typeof value !== "object" || value === null || Array.isArray(value))
@@ -9096,6 +9138,9 @@ var totalrecall = defineMod({
     let retry;
     let syncing = Promise.resolve();
     const resync = (trigger) => {
+      hearBoard().catch(() => {
+        return;
+      });
       retry?.stop();
       retry = undefined;
       syncing = syncing.then(() => sync(trigger).then(() => void (failures = 0), () => {
@@ -9161,25 +9206,22 @@ var totalrecall = defineMod({
     const askedHere = async (mail, answered) => {
       if (typeof mail.replyTo === "number")
         return answered.some(isOwn);
-      const message = eventIn(mail.text)?.message;
-      if (message?.thread !== undefined && message.thread in mod.state.session.conversations)
-        return false;
-      const replied = [message?.thread, message?.re, message?.replyTo].flatMap((id) => typeof id === "string" ? [repliedAt.get(id)] : []).filter((at) => at !== undefined).sort().at(-1);
-      if (await isOpenSince(replied))
-        return true;
+      const thread = threadOf(mail);
+      if (thread !== undefined)
+        return mod.state.session.conversations[thread] === String(sessions.current.id) && await openTurn() !== undefined;
       return typeof mail.from === "string" && isOpenSince(wroteAt.get(mail.from));
     };
     const eventIn = (text) => {
       const event = /^<board-event>([\s\S]*)<\/board-event>\s*$/.exec(text.trim())?.[1];
       return event === undefined ? undefined : JSON.parse(event);
     };
+    const threadOf = (mail) => eventIn(mail.text)?.message?.thread;
     const titleOf = (text) => {
       const event = eventIn(text);
       const read = event === undefined ? text : String(event.message?.text ?? "");
       return (read.split(`
 `).find((line) => line.trim() !== "") ?? sessions.current.title).trim().slice(0, FIRST_LINE_CHARACTERS);
     };
-    const repliedAt = new Map;
     const wroteAt = new Map;
     sessions.current.beforeSend(async (mail) => {
       const to = mail.to ?? mail.session;
@@ -9187,16 +9229,46 @@ var totalrecall = defineMod({
         wroteAt.set(to, new Date().toISOString());
       return;
     });
-    board.beforePost(async (write) => {
-      if (write.action !== "reply")
+    const release = (isReleased) => {
+      const { conversations } = mod.state.session;
+      const kept = Object.entries(conversations).filter(([conversation, holder]) => !isReleased(holder, conversation));
+      if (kept.length < Object.keys(conversations).length)
+        mod.state.session.conversations = Object.fromEntries(kept);
+    };
+    const isMain = (holder) => holder === String(sessions.current.id);
+    const routesBranches = async () => {
+      const { memory, isBranched } = await memoryOf();
+      return memory !== undefined && isBranched && await branchParent() === undefined;
+    };
+    const inboxOf = async (query, isListed) => {
+      const page = await board.inbox.items(query);
+      const items = page.items.filter(({ id }) => isListed(id));
+      let { older } = page;
+      while (older !== null && items.length < (query?.limit ?? INBOX_ITEMS)) {
+        const next = await board.inbox.items({ ...query, before: older });
+        items.push(...next.items.filter(({ id }) => isListed(id)));
+        older = next.older;
+      }
+      return { ...page, items, older };
+    };
+    let hearsBoard = false;
+    const hearBoard = async () => {
+      if (!await routesBranches() || hearsBoard)
         return;
-      const at = new Date().toISOString();
-      repliedAt.set(write.target, at);
-      board.thread(write.target).then(({ message }) => repliedAt.set(message.id, at)).catch(() => {
+      hearsBoard = true;
+      board.beforeCall({ method: HEARD }, decideCall);
+    };
+    const decideCall = async (call) => {
+      if (!await routesBranches())
         return;
-      });
+      const decision = decide(call, mod.state.session.conversations, String(sessions.current.id));
+      if (decision === undefined || "refuse" in decision)
+        return decision;
+      if ("lists" in decision)
+        return { result: await inboxOf(call.args[0], decision.lists) };
+      mod.state.session.conversations = { ...mod.state.session.conversations, [decision.takes]: call.session };
       return;
-    });
+    };
     const openTurn = async () => {
       const [turn] = await sessions.current.turns({ last: 1 });
       return turn?.closedAt === undefined ? turn : undefined;
@@ -9218,7 +9290,7 @@ var totalrecall = defineMod({
       return found?.agent ?? found?.id ?? session;
     };
     const conversationOf = async (mail) => {
-      const thread = eventIn(mail.text)?.message?.thread;
+      const thread = threadOf(mail);
       if (thread !== undefined)
         return thread;
       return typeof mail.from === "string" ? agentOf(mail.from) : undefined;
@@ -9229,6 +9301,7 @@ var totalrecall = defineMod({
     };
     const startBranch = async (id, mail, { memory, team }) => {
       const { agentType } = sessions.current;
+      await hearBoard();
       const [at, agent] = await Promise.all([contextStart(), agentType === undefined ? null : agentNamed(agentType)]);
       await sessions.start({
         id,
@@ -9271,7 +9344,7 @@ var totalrecall = defineMod({
         mod.state.session.conversations = { ...mod.state.session.conversations, [conversation]: String(id) };
       startBranch(id, mail, chosen).catch((error) => {
         branches.delete(id);
-        mod.state.session.conversations = Object.fromEntries(Object.entries(mod.state.session.conversations).filter(([, branch]) => branch !== String(id)));
+        release((holder) => holder === String(id));
         mod.log(`branch ${id} did not start, so its mail goes back to its sender: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" });
       });
       return { session: id };
@@ -9281,13 +9354,15 @@ var totalrecall = defineMod({
       if (!waiting)
         await sessions.current.end();
     };
+    const hasOwnTurnOpen = async (process) => {
+      const turn = await openTurn();
+      return process !== undefined && turn !== undefined && turn.openedAt >= process.startedAt;
+    };
     const endUnused = async () => {
       if (await branchParent() === undefined)
         return;
       const { process } = await sessions.get(sessions.current.id);
-      const [last] = await sessions.current.turns({ last: 1 });
-      const isOwnTurnOpen = process !== undefined && last !== undefined && last.openedAt >= process.startedAt && last.closedAt === undefined;
-      if (process !== undefined && process.status !== "running" && !process.hasBackgroundWork && !isOwnTurnOpen)
+      if (process !== undefined && process.status !== "running" && !process.hasBackgroundWork && !await hasOwnTurnOpen(process))
         await endBranch();
     };
     const look = () => {
@@ -9300,6 +9375,7 @@ var totalrecall = defineMod({
       mod.after(ms, look);
     };
     sessions.get(sessions.current.id).then(({ process }) => {
+      hasOwnTurnOpen(process).then((isOpen) => isOpen || release(isMain)).catch((error) => mod.log(`the threads this session worked on stay its own until its next turn ends: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" }));
       const left = Math.min(REDIRECT_WAITS_MS, (process === undefined ? Date.now() : Date.parse(process.startedAt)) + REDIRECT_WAITS_MS - Date.now());
       if (left > 0)
         lookAgain(left);
@@ -9314,6 +9390,7 @@ var totalrecall = defineMod({
           await endBranch();
         return;
       }
+      release(isMain);
       if (!isOn)
         return;
       const contexts = (await sessions.current.contexts()).length;
@@ -9364,7 +9441,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-zfRRoh/release/hooks/register.ts
+// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-GfJWXK/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
