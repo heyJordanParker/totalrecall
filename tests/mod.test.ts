@@ -512,25 +512,25 @@ test('the /compact turn that ends a full context does not compact the next one a
 
 const MAIL = { id: 7, session: 'test-session', from: 'reviewer', fromTitle: 'reviewer', type: 'prompt', text: 'Ship the release notes\nThen tell me.', via: [], asUser: false, sentAt: '2026-12-11T10:00:00.000Z' }
 
-const boardOf = (owners: Record<string, string>) => [{
+const BOARD = {
   name: 'cmod/Board',
   mod: 'cmod',
   program: 'cmod',
-  methods: { thread: async (_session: string, id: string) => ({ message: { id, labels: owners[id] === undefined ? {} : { owner: owners[id] } }, replies: [], cursor: '' }) },
-}]
+  methods: { thread: async (_session: string, id: string) => ({ message: { id, labels: {} }, replies: [], cursor: '' }) },
+}
 
-const posted = (thread: string, by: string, text: string) => ({
-  ...MAIL,
-  from: by,
-  fromTitle: by,
-  text: `<board-event>${JSON.stringify({ type: 'message.posted', payload: { by: { profile: by } }, message: { id: `${thread}-2`, thread, re: thread, text } })}</board-event>`,
-})
+const boardMail = (id: number, event: object) => ({ ...MAIL, id, from: null, fromTitle: null, text: `<board-event>${JSON.stringify(event)}</board-event>` }) as never
+const PERSON = { actor: 'person', principal: 'person' }
+const posted = (id: number, thread: string, text: string, by: object = PERSON) =>
+  boardMail(id, { type: 'message.posted', payload: { by }, message: { id: `${thread}-${id}`, thread, re: thread, text } })
+const unblocked = (id: number, thread: string) =>
+  boardMail(id, { type: 'task.unblocked', payload: { id: thread, thread, by: PERSON }, message: { id: thread, thread, re: null, text: 'Ship the release notes' } })
 
 const starts = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>): number =>
   tested.calls.filter(({ call, args }) => call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:start').length
 
-const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[]; owners?: Record<string, string>; state?: { session: TotalrecallState['session'] } } = {}) => {
-  const set = setup({ ...given, ...(given.owners === undefined ? {} : { providers: boardOf(given.owners) }), status: 'ready', agents: [{ name: 'architect', settings: { recall: 'user', history: 'branched' } }] })
+const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; state?: { session: TotalrecallState['session'] } } = {}) => {
+  const set = setup({ ...given, status: 'ready', agents: [{ name: 'architect', settings: { recall: 'user', history: 'branched' } }] })
   await claudeCodeOf(set.tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await set.tested.settle()
   return set
@@ -754,21 +754,41 @@ test('a branched session asks cmod about each sender once, so its later mail rou
   expect([lookups(tested, 'php-worker'), lookups(tested, 'php')]).toEqual([1, 1])
 })
 
-test('a Board post by another agent in a thread an agent owns reaches the branch working for the owner', async () => {
-  const { tested } = await branched({
-    sessions: [{ id: 'php', agent: 'ag_php', isRunning: true }, { id: 'pm', agent: 'ag_pm', isRunning: true }],
-    owners: { 'php-1': 'php' },
-  })
-  const php = await tested.raise.beforeMail({ ...MAIL, from: 'php', fromTitle: 'php' } as never)
-  expect(await tested.raise.beforeMail({ ...posted('php-1', 'pm', 'Is this past due?'), id: 8 } as never)).toEqual(php)
+test('two posts by a person and one by an agent in one Board thread, sent together, start one branch, and an unblock in that thread reaches it', async () => {
+  const { tested } = await branched()
+  const answers = await Promise.all([posted(8, 'php-1', 'Is this past due?'), posted(9, 'php-1', 'Answer me.'), posted(10, 'php-1', 'Rev 2 is up.', { profile: 'php' })].map((mail) => tested.raise.beforeMail(mail)))
+  await tested.settle()
+  expect(answers[0]).toEqual({ session: expect.any(String) })
+  expect([...answers, await tested.raise.beforeMail(unblocked(11, 'php-1'))]).toEqual(Array(4).fill(answers[0]))
+  expect(starts(tested)).toBe(1)
 })
 
-test('a Board post in a thread the branched session replied to in its running turn joins that turn as a note', async () => {
-  const { tested } = await branched({ sessions: [{ id: 'php', agent: 'ag_php', isRunning: true }], owners: { 'php-1': 'php' } })
-  await tested.add({ type: Prompt, text: 'Review php-1' })
+test('a Board post reaches its thread’s own branch, never the branch that answers its author’s mail or another thread', async () => {
+  const { tested } = await branched({ sessions: [{ id: 'php', agent: 'ag_php', isRunning: true }] })
+  const mailed = await tested.raise.beforeMail({ ...MAIL, from: 'php', fromTitle: 'php' } as never)
+  const first = await tested.raise.beforeMail(posted(8, 'php-1', 'Rev 2 is up.', { profile: 'php' }))
+  const second = await tested.raise.beforeMail(posted(9, 'php-2', 'Rev 5 is up.', { profile: 'php' }))
+  await tested.settle()
+  expect(new Set([mailed, first, second].map((answer) => (answer as { session: string }).session)).size).toBe(3)
+})
+
+const replyIn = async (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>, thread: string): Promise<void> => {
+  await tested.add({ type: Prompt, text: `Review ${thread}` })
   setSystemTime(new Date('2026-01-01T00:00:10.000Z'))
-  await (tested.providers as unknown as { ask(event: string, payload: object): Promise<unknown> }[])[0]!.ask('Post', { session: 'test-session', action: 'reply', target: 'php-1', text: 'NOT ACCEPTED, one gap.' })
-  expect(await tested.raise.beforeMail(posted('php-1', 'php', 'Rev2 closes the gap.') as never)).toEqual({ type: Note })
+  await (tested.providers as unknown as { ask(event: string, payload: object): Promise<unknown> }[])[0]!.ask('Post', { session: 'test-session', action: 'reply', target: thread, text: 'NOT ACCEPTED, one gap.' })
+}
+
+test('a Board post in a thread the branched session replied to in its running turn joins that turn as a note', async () => {
+  const { tested } = await branched({ providers: [BOARD] })
+  await replyIn(tested, 'php-1')
+  expect(await tested.raise.beforeMail(posted(8, 'php-1', 'Rev 2 closes the gap.', { profile: 'php' }))).toEqual({ type: Note })
+})
+
+test('a Board post in a thread a branch works on reaches that branch, even once the branched session replied there too', async () => {
+  const { tested } = await branched({ providers: [BOARD] })
+  const branch = await tested.raise.beforeMail(posted(8, 'php-1', 'Is this past due?'))
+  await replyIn(tested, 'php-1')
+  expect(await tested.raise.beforeMail(posted(9, 'php-1', 'Answer me.'))).toEqual(branch)
 })
 
 test('a child’s report reaches its branched session as a note, which starts no turn', async () => {

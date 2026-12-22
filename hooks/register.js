@@ -8803,7 +8803,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-yltNQF/release/src/clip.ts
+// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-UzdvYg/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8821,7 +8821,7 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-yltNQF/release/src/holder.ts
+// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-UzdvYg/release/src/holder.ts
 class TwoChats extends Error {
 }
 var holderOf = async (devices, reach) => {
@@ -8846,10 +8846,10 @@ var holderOf = async (devices, reach) => {
   return first;
 };
 
-// ../../var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-yltNQF/release/src/state.ts
+// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-UzdvYg/release/src/state.ts
 var initialState = { session: { applied: null, isBranched: false, conversations: {} }, memory: { recall: null } };
 
-// ../../var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-yltNQF/release/src/mod.tsx
+// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-UzdvYg/release/src/mod.tsx
 var NAME = "totalrecall";
 var FILTER = "totalrecall/Filter";
 var COMPACT_AT = 0.8;
@@ -9162,6 +9162,8 @@ var totalrecall = defineMod({
       if (typeof mail.replyTo === "number")
         return answered.some(isOwn);
       const message = eventIn(mail.text)?.message;
+      if (message?.thread !== undefined && message.thread in mod.state.session.conversations)
+        return false;
       const replied = [message?.thread, message?.re, message?.replyTo].flatMap((id) => typeof id === "string" ? [repliedAt.get(id)] : []).filter((at) => at !== undefined).sort().at(-1);
       if (await isOpenSince(replied))
         return true;
@@ -9216,13 +9218,10 @@ var totalrecall = defineMod({
       return found?.agent ?? found?.id ?? session;
     };
     const conversationOf = async (mail) => {
-      const event = eventIn(mail.text);
-      const thread = event?.message?.thread;
-      const owner = thread === undefined ? undefined : await board.thread(thread).then(({ message }) => message.labels["owner"]).catch(() => {
-        return;
-      });
-      const author = owner ?? event?.payload?.by?.profile ?? (typeof mail.from === "string" ? mail.from : undefined);
-      return author === undefined ? undefined : agentOf(author);
+      const thread = eventIn(mail.text)?.message?.thread;
+      if (thread !== undefined)
+        return thread;
+      return typeof mail.from === "string" ? agentOf(mail.from) : undefined;
     };
     const contextStart = async () => {
       const [first] = await (await sessions.current.context()).turns();
@@ -9365,7 +9364,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-yltNQF/release/hooks/register.ts
+// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-UzdvYg/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
