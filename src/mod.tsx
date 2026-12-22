@@ -134,11 +134,13 @@ export const totalrecall = defineMod({
 
     let saved: Filter | undefined
     let taken: Filter | undefined
+    let chosen: Chat | null = null
     const chat = (): Chat | null => chatIn(saved)
-    const chatOn = (): Chat => {
-      const on = chat()
+    const readChat = (): Chat | null => chat() ?? chatIn(taken) ?? chosen
+    const historyRead = (): string => {
+      const on = readChat()
       if (on === null) throw new Error('total recall is off in this session.')
-      return on
+      return on.history
     }
     const recalled = provide('totalrecall/Recall', { state: () => shownIn(chatIn(taken)) })
 
@@ -183,7 +185,7 @@ export const totalrecall = defineMod({
 
     let hasTools = false
     const addTools = (): void => {
-      if (hasTools) return
+      if (hasTools || readChat() === null) return
       mod.use(
         tool({
           name: 'zoom',
@@ -200,8 +202,8 @@ export const totalrecall = defineMod({
           isDeferred: false,
           execute: async (input) => {
             const asked = input as Zoom
-            const subagent = typeof asked.id === 'string' ? await ask<string | null>('/agent', { history: chatOn().history, name: asked.id }) : undefined
-            return typeof subagent === 'string' ? [{ type: 'text', text: await subagentChat(subagent, asked.at ?? 0) }] : ask<Block[]>('/zoom', { history: chatOn().history, zoom: asked })
+            const subagent = typeof asked.id === 'string' ? await ask<string | null>('/agent', { history: historyRead(), name: asked.id }) : undefined
+            return typeof subagent === 'string' ? [{ type: 'text', text: await subagentChat(subagent, asked.at ?? 0) }] : ask<Block[]>('/zoom', { history: historyRead(), zoom: asked })
           },
         }),
       )
@@ -211,7 +213,7 @@ export const totalrecall = defineMod({
           description: 'The date and time of message id.',
           inputSchema: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] },
           isDeferred: false,
-          execute: async (input) => ask<string>('/date', { history: chatOn().history, id: Number((input as { id: unknown }).id) }),
+          execute: async (input) => ask<string>('/date', { history: historyRead(), id: Number((input as { id: unknown }).id) }),
         }),
       )
       hasTools = true
@@ -240,7 +242,7 @@ export const totalrecall = defineMod({
       const before = shownIn(chatIn(taken))
       saved = mineIn(now.saved)
       taken = mineIn(now.taken)
-      if (chat() !== null) addTools()
+      addTools()
       if (!isSame(before, shownIn(chatIn(taken)))) recalled.tell('Change', {})
       for (const check of watching) check()
     }
@@ -269,7 +271,12 @@ export const totalrecall = defineMod({
 
     // A pass brings the filter oneclaude saved to the recall this session should have. It ends well only when the two match.
     const pass = async (trigger: string): Promise<void> => {
-      const [hasLooked, wanted] = await Promise.all([look().then(() => true, () => false), wantedChat()])
+      const choice = wantedChat().then((wanted) => {
+        chosen = wanted
+        addTools()
+        return wanted
+      })
+      const [hasLooked, wanted] = await Promise.all([look().then(() => true, () => false), choice])
       const before = shownIn(chat())
       const metadata: FilterMetadata | undefined = wanted ?? (saved !== undefined || hasTools ? { strip: true } : undefined)
       if (hasLooked && (metadata === undefined || isFor(saved, metadata))) return
