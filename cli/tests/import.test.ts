@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 import { Chat } from '../src/chat.ts'
-import { Imports, picked, sources, summaries, type Cmod, type Listed, type Message } from '../src/import.ts'
+import { Imports, picked, runImport, sources, summaries, type Cmod, type Listed, type Message } from '../src/import.ts'
 import { Sessions } from '../src/sessions.ts'
 
 const folders: string[] = []
@@ -249,4 +249,54 @@ test('the estimate counts a summary for each node whose source is over 512 bytes
   expect(summaries(0, [100, 100])).toBe(0)
   expect(summaries(0, [600, 100])).toBe(2)
   expect(summaries(1, [600])).toBe(2)
+})
+
+const leaving = (gone: Record<string, number>): { cmod: Cmod; reads: string[] } => {
+  const reads: string[] = []
+  const listed = ['first', 'gone', 'last'].map((id) => ({ id, title: `The ${id} chat`, project: '/work', lastAt: at(5), device }))
+  return {
+    reads,
+    cmod: {
+      device: () => device,
+      sessions: () => listed,
+      messages: (session) => {
+        reads.push(session)
+        if (reads.filter((read) => read === session).length >= (gone[session] ?? Infinity)) throw new Error(`cmod sessions: no session ${session} on any of your devices.`)
+        return [{ type: 'prompt', text: `words of ${session}`, at: at(1) } as Message]
+      },
+    },
+  }
+}
+
+const imported = async (cmod: Cmod, args: readonly string[], post?: (path: string) => Promise<unknown>): Promise<{ lines: string[]; keys: string[] }> => {
+  const lines: string[] = []
+  const keys: string[] = []
+  const chat = async (path: string, body: object): Promise<unknown> => {
+    if (path === '/imported') return { done: {}, logged: [], total: 0, waiting: 0 }
+    if (post !== undefined) return post(path)
+    const { sessions } = body as { sessions: { key: string }[] }
+    keys.push(...sessions.map(({ key }) => key))
+    return { messages: sessions.length }
+  }
+  await runImport(args, chat, (line) => lines.push(line), 4, () => sources([], cmod, '/nowhere', {}))
+  return { lines, keys }
+}
+
+const LEFT_OUT = 'Left out The gone chat: cmod sessions: no session gone on any of your devices.'
+
+test('a session that cannot be read is named and left out, and the others are counted', async () => {
+  const { lines } = await imported(leaving({ gone: 1 }).cmod, [])
+  expect(lines).toContain(LEFT_OUT)
+  expect(lines).toContain('Claude Code: 2 sessions, 2 new messages')
+})
+
+test('a session deleted after it was counted is named and left out, and the others are imported', async () => {
+  const { lines, keys } = await imported(leaving({ gone: 2 }).cmod, ['go'])
+  expect(keys).toEqual(['claude-code:first', 'claude-code:last'])
+  expect(lines.filter((line) => line === LEFT_OUT)).toHaveLength(1)
+})
+
+test('a chat that does not take the import ends it', async () => {
+  const refused = imported(leaving({}).cmod, ['go'], async () => Promise.reject(new Error('The chat on server does not answer.')))
+  await expect(refused).rejects.toThrow('The chat on server does not answer.')
 })

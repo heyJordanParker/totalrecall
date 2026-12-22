@@ -8,9 +8,9 @@ import { imageBlock, itemsOf, type AgentNames, type ApiMessage } from './history
 import type { Block } from './pool.ts'
 import type { Sessions } from './sessions.ts'
 
-export type Source = { readonly key: string; readonly app: string; readonly where: string; readonly lastAt?: string; readonly read: () => Entry[] }
+export type Source = { readonly key: string; readonly name: string; readonly app: string; readonly where: string; readonly lastAt?: string; readonly read: () => Entry[] }
 export type Device = { readonly id: string; readonly name: string }
-export type Listed = { readonly id: string; readonly project: string; readonly lastAt: string; readonly device: Device }
+export type Listed = { readonly id: string; readonly title?: string; readonly project: string; readonly lastAt: string; readonly device: Device }
 type Picture = { readonly mediaType?: string; readonly data?: string }
 export type Message = {
   readonly type: string
@@ -121,6 +121,7 @@ const reportOf = (message: Message, names: ReadonlyMap<string, string>): Entry[]
 
 const claudeCode = (session: Listed, cmod: Cmod): Source => ({
   key: `claude-code:${session.id}`,
+  name: session.title || session.id,
   app: 'Claude Code',
   where: `session in ${session.project} on ${session.device.name}`,
   lastAt: session.lastAt,
@@ -183,6 +184,7 @@ const codex = (path: string, host: string): Source => {
   }
   return {
     key: `codex:${basename(path, '.jsonl')}`,
+    name: basename(path, '.jsonl'),
     app: 'Codex',
     get where() {
       return where
@@ -256,7 +258,7 @@ const exported = (path: string): Source[] => {
     const isChatgpt = chat['mapping'] !== undefined
     const title = String(chat['title'] ?? chat['name'] ?? '')
     const id = String(chat['id'] ?? chat['conversation_id'] ?? chat['uuid'] ?? `${title} ${String(chat['create_time'] ?? chat['created_at'])}`)
-    return { key: `${isChatgpt ? 'chatgpt' : 'claude'}:${id}`, app: isChatgpt ? 'ChatGPT' : 'Claude', where: `chat "${title}"`, read: () => (isChatgpt ? chatgptChat(chat) : claudeChat(chat)) }
+    return { key: `${isChatgpt ? 'chatgpt' : 'claude'}:${id}`, name: title || id, app: isChatgpt ? 'ChatGPT' : 'Claude', where: `chat "${title}"`, read: () => (isChatgpt ? chatgptChat(chat) : claudeChat(chat)) }
   })
 }
 
@@ -270,7 +272,7 @@ const sessionFiles = (folder: string): string[] => {
 
 const cmodJson = (args: readonly string[]): unknown => {
   const run = Bun.spawnSync(['cmod', ...args, '--json'])
-  if (run.exitCode !== 0) throw new Error(`cmod ${args.join(' ')} failed: ${run.stderr.toString().trim()}`)
+  if (run.exitCode !== 0) throw new Error(run.stderr.toString().trim() || `cmod ${args.join(' ')} exited with ${run.exitCode}.`)
   return JSON.parse(run.stdout.toString())
 }
 
@@ -363,7 +365,7 @@ const counted = (n: number): string => n.toLocaleString('en-US')
 
 const USAGE = 'Usage: totalrecall import [since <YYYY-MM-DD>] [tools] [<Claude or ChatGPT export .zip or conversations.json>…] [go]'
 
-export const runImport = async (args: readonly string[], post: (path: string, body: object) => Promise<unknown>, print: (line: string) => void, atWork: number): Promise<void> => {
+export const runImport = async (args: readonly string[], post: (path: string, body: object) => Promise<unknown>, print: (line: string) => void, atWork: number, listed = sources): Promise<void> => {
   const sinceAt = args.indexOf('since')
   const since = sinceAt === -1 ? '' : (args[sinceAt + 1] ?? '')
   if (sinceAt !== -1 && !/^\d{4}-\d{2}-\d{2}$/.test(since)) throw new Error(`since takes a day, such as 2026-06-01. ${USAGE}`)
@@ -372,7 +374,16 @@ export const runImport = async (args: readonly string[], post: (path: string, bo
   const exports = args.filter((arg, k) => !['go', 'tools', 'since'].includes(arg) && args[k - 1] !== 'since')
   const state = (await post('/imported', {})) as ImportState
   const logged = new Set(state.logged.map((session) => `claude-code:${session}`))
-  const found = sources(exports)
+  const found = listed(exports)
+  const unread: string[] = []
+  const read = (source: Source): Entry[] => {
+    try {
+      return picked(source, want, state.done[source.key])
+    } catch (error) {
+      unread.push(`Left out ${source.name}: ${error instanceof Error ? error.message : String(error)}`)
+      return []
+    }
+  }
   const apps = new Map<string, { sessions: number; messages: number }>()
   const wanted: { source: Source; start: string }[] = []
   const sizes: number[] = []
@@ -383,7 +394,7 @@ export const runImport = async (args: readonly string[], post: (path: string, bo
       skipped += 1
       return
     }
-    const entries = picked(source, want, state.done[source.key])
+    const entries = read(source)
     if (entries.length === 0) return
     const app = apps.get(source.app) ?? { sessions: 0, messages: 0 }
     apps.set(source.app, { sessions: app.sessions + 1, messages: app.messages + entries.length - 1 })
@@ -393,6 +404,7 @@ export const runImport = async (args: readonly string[], post: (path: string, bo
   if (process.stderr.isTTY) process.stderr.write('\n')
   for (const [app, { sessions, messages }] of apps) print(`${app}: ${counted(sessions)} sessions, ${counted(messages)} new messages`)
   if (skipped > 0) print(`Left out: ${counted(skipped)} sessions total recall logged as they ran.`)
+  for (const line of unread.splice(0)) print(line)
   if (state.waiting > 0) print(`${counted(state.waiting)} messages imported before still wait for their summaries.`)
   if (wanted.length === 0) {
     print('Nothing new to import.')
@@ -415,12 +427,14 @@ export const runImport = async (args: readonly string[], post: (path: string, bo
     if (process.stderr.isTTY) process.stderr.write(`\rImported ${counted(sent)} messages…`)
   }
   for (const { source } of wanted) {
-    const entries = picked(source, want, state.done[source.key])
+    const entries = read(source)
+    if (entries.length === 0) continue
     part.push({ key: source.key, entries })
     bytes += Buffer.byteLength(JSON.stringify(entries))
     if (bytes >= PART) await send()
   }
   await send()
   if (process.stderr.isTTY) process.stderr.write('\n')
+  for (const line of unread) print(line)
   print(`Imported ${counted(sent)} messages. Their summaries run in the background.`)
 }
