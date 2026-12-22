@@ -68,7 +68,7 @@ It is only in the program, so one install on the computer that holds the chat fi
 ## Verification
 
 1. `bun test tests/filter.test.ts` in `cli/`: a request that gave up its wait logs nothing when the summary comes, and the next request adds only its own two messages. On today's code it adds three more. A Skill loaded in the middle of a turn leaves the tool result before it whole. On today's code it is gone.
-2. `bun test tests/branches.test.ts` in `cli/`: two branches of one session wait at once, one gives up its wait, and every message of both is logged once. It fails when both branches share one record.
+2. `bun test tests/branches.test.ts` in `cli/`: two branches of one session wait at once, one gives up its wait, and every message of both is logged once.
 3. `bun test tests/filter.test.ts` in `cli/`: the program is killed while a request waits, and the session's next request logs that request's message once.
 4. `bun test tests/filter.test.ts` in `cli/`, after a request gave up its wait: a compaction logs nothing twice, a rewind past that request loses no message, and the later requests of its turn read the summaries once they come.
 5. After the install: a count over every chat of messages over 150 bytes that the chat already held that day, by hour. A Skill's text is left out, because each load of a Skill is a message of its own.
@@ -84,3 +84,4 @@ It is only in the program, so one install on the computer that holds the chat fi
 - 1: the first.
 - 2: the table of what keys the newest request, two branches and a killed program in Verification, and the wait itself in Done when.
 - 3: the session's record on disk decides, in place of a new record of the newest request. The builder showed that the newest request lost a message on a rewind and kept the old view for the rest of the turn. The count leaves out Skill texts.
+- 4: one unchecked sentence is out of Verification 2.
