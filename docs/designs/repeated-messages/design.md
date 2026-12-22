@@ -14,6 +14,7 @@ What happens today, read in `cli/src/filter.ts` and reproduced in a test:
 - After 0.11.3, jarvis's branches still log old messages again: 293 of the 3,230 messages the shared chat took from 17:00Z to 18:47Z on 12-22, all of them jarvis's. The record is compared as a prefix, from its first message to the first difference. Claude Code rebuilds the conversation of a branch or a resumed session, and that conversation can differ early:
   - When Claude called several tools at once, the rebuilt conversation keeps one of the calls. The record of jarvis's session has seven more calls and results before the second message that its branches carry. So each branch logs that stretch again, 17 times so far.
   - A branch can start from a point before the session's last compaction, and the compaction cut the record there. So each branch logs that stretch again, 32 times so far.
+- After 0.12.3 a turn that is under way still logs its own messages again. Its conversation can be rebuilt between two of its requests, without one of two parallel calls. `Filter.ingest` logs everything from the turn's start on without asking what the session logged before. A test on e412e45 logs 6 messages where 2 are new. From #time:2026-12-22T19:16Z to #time:2026-12-22T22:00Z the shared chat took 187 messages again, in 16 stretches, out of 4,229 over 150 bytes. How many of those 16 this case explains is not known yet.
 - A Skill that Claude loads arrives as a message of the person, so the filter opens a new turn there. That turn waits again, and what the real turn did before it shrinks to summary lines.
 
 ## The program, `cli/`
@@ -76,8 +77,16 @@ fresh.forEach((item, index) => {
 
 - `Filter.source` is the main session of a branch, and the session itself for any other. So what one branch logged, the next one finds.
 - A request that only adds to its record logs everything it adds, as today. Two equal prompts that arrive together are both logged.
-- The turn's own messages, from `turnAt` on, are always logged, as today. So a prompt with the words of an earlier one is logged.
+- At a turn's first request, the turn's own messages, from `turnAt` on, are always logged, as today. So a prompt with the words of an earlier one is logged.
 - **What it can lose:** in a rebuilt conversation, words before the turn that equal words the session logged earlier, and that it never logged at this place. A tool call, a tool result, and a mail each have a key of their own, so none of them can be lost.
+- A later request of a turn will pass no `turnAt`, so the set decides for the turn's own messages too. Only a turn's first request keeps it, because only there can a person's new prompt equal an old one:
+
+```diff lang="ts" title="cli/src/filter.ts, Filter.ingest"
+ if (!isFirstRequest) {
+-  await this.logFrom(history, all, same, before.length)
++  await this.logFrom(history, all, same)
+```
+
 - `logFrom` keeps the line 0.11.2 added, which logs nothing when the record already holds every message of the request. It covers two requests that name their senders at the same moment.
 
 | State | Key | Its one writer | What a restart of the program leaves |
@@ -104,20 +113,18 @@ It is only in the program, so one install on the computer that holds the chat fi
    - A resumed session whose conversation lost one of them does the same.
    - Two branches that start before a compaction, with a restart of the program between them, log only their own words.
    - Two equal prompts that arrive together are both logged. This one passes on both.
-7. After the install: a count over every chat of messages over 150 bytes that the chat already held that day, by hour. A Skill's text is left out, because each load of a Skill is a message of its own.
+7. `bun test tests/filter.test.ts` in `cli/`: a turn whose conversation is rebuilt between two of its requests, without one of two parallel calls, logs only what is new. It fails on e412e45 with 6 messages for 2.
+8. Before the release, on a copy of the shared chat and its session records: the conversations of the sessions behind the 16 stretches, as Claude Code rebuilds them, are sent to the program. On 0.12.3 the stretches come again. On the new code none does.
 
 ## Done when
 
-- For a full day after the install of this revision, not of 0.11.2, under 1% of the messages each chat takes are repeats, by the count in Verification 7. Today it was 26% in the shared chat.
-- That day, no turn opens at a Skill's text that Claude loaded.
-- In that day, under 0.2% of model requests wait 115 to 145 s for their first word, by `ttft_ms` in cmod's telemetry on Jordan's Mac, Haiku requests left out. On 12-22 it was 7.1% from 13:00Z to 16:00Z, and 0.08% from 06:00Z to 13:00Z. While this line fails the thread stays open.
+- The tests of Verification 1 to 7 pass.
+- Verification 8 gives 16 stretches on 0.12.3 and 0 on the code of the release. A stretch that 0.12.3 does not repeat in that run has its cause found first.
+- No turn opens at a Skill's text that Claude loaded, by the test in Verification 1.
+
+The two-minute waits are proven in #th_6hznttmqtqcv, not here.
 
 ## Revisions
 
-- 1: the first.
-- 2: the table of what keys the newest request, two branches and a killed program in Verification, and the wait in Done when.
-- 3: the session's record on disk decides, in place of a new record of the newest request. The newest request lost a message on a rewind.
-- 4: a cut in Verification 2.
-- 5: a turn logs its message before it waits, because 0.11.2 still repeats a turn after a recap or a rewind.
-- 6: a rebuilt conversation is compared with everything its session ever logged, because jarvis's branches logged two old stretches again, 17 and 32 times, after 0.11.3. A stretch whose record is already cut repeats once more after the install. The day's count starts at this revision's install.
-- 7 to 10: shorter, the same build.
+- 1 to 5: released in 0.11.2 and 0.11.3. 6 to 10: released in 0.12.3.
+- 11: a turn that is under way logs no message again, and every check runs before the release (#th_2k3r5e42hgiz-3iy7pj).
