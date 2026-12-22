@@ -2,6 +2,15 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.11.4]
+
+### Fixed
+- A session keeps its recall when cmod or oneclaude stalls or is force quit. It comes back by itself, also in sessions you don't type in. Before, it could stay off until you ran `/totalrecall` again.
+- The footer shows the recall the session really has, also right after a restart.
+- `/totalrecall` answers after 1 second when oneclaude stalls, and says that your choice is saved. Typed while the footer is still empty, it no longer turns off a recall you set.
+
+It needs oneclaude 0.15.0.
+
 ## [0.11.3]
 
 ### Fixed
@@ -14,11 +23,6 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 - An agent that runs branches answers each Board thread in one branch. Every post in a thread, by you or by an agent, reaches the branch that works on it. Before, each post you wrote started another branch, and several answered the same thread.
 - The chat holds each message once. A turn that waited two minutes for its summaries logged its messages again once they came, so every later turn waited longer. On one day a quarter of a busy chat was repeats.
 - A turn stays whole when Claude loads a Skill in it. The Skill's text opened a new turn, which cut what Claude did before it to summary lines.
-- A session keeps its recall when cmod or oneclaude stalls or is force quit. It comes back by itself, also in sessions you don't type in. Before, it could stay off until you ran `/totalrecall` again.
-- The footer shows the recall the session really has, also right after a restart.
-- `/totalrecall` answers after 1 second when oneclaude stalls, and says that your choice is saved. Typed while the footer is still empty, it no longer turns off a recall you set.
-
-It needs oneclaude 0.15.0.
 
 ## [0.11.1]
 
