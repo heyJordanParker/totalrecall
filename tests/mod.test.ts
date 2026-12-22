@@ -397,7 +397,7 @@ test('a session that never turned it on stays out of the filter', async () => {
 
 test('a session asks the model each fold its program hands out, and posts the model’s line back', async () => {
   const fold = { id: 7, system: [{ text: 'You fold a chat.', cache: true }], content: [{ type: 'text', text: '<chat>\n</chat>', cache_control: { type: 'ephemeral' } }], maxTokens: 32_000, effort: 'high', thinking: true }
-  const { tested, pulls, lines } = setup({ folds: [{ fold }] })
+  const { tested, pulls, lines } = setup({ folds: [{ folds: [fold] }] })
   const asked: unknown[] = []
   tested.fakes.model.complete = (async (request: unknown) => (asked.push(request), { isAnswered: true, text: 'user: a line', usage: {} })) as never
   await tested.add({ type: Prompt, text: 'hello' })
@@ -409,7 +409,7 @@ test('a session asks the model each fold its program hands out, and posts the mo
 
 test('a fold the model fails is posted back as its failure, so the program decides whether to try again', async () => {
   const fold = { id: 3, system: [{ text: 'You fold a chat.' }], content: [{ type: 'text', text: 'x' }], maxTokens: 32_000, effort: 'high', thinking: true }
-  const { tested, lines } = setup({ folds: [{ fold }] })
+  const { tested, lines } = setup({ folds: [{ folds: [fold] }] })
   tested.fakes.model.complete = (async () => ({ isAnswered: false, reason: 'api-error', status: 529, error: 'overloaded', usage: {} })) as never
   await tested.add({ type: Prompt, text: 'hello' })
   await tested.settle()
@@ -418,7 +418,7 @@ test('a fold the model fails is posted back as its failure, so the program decid
 
 test('a line that does not reach the program goes again with no second model call, and each pull says the session still works on it', async () => {
   const fold = { id: 9, system: [{ text: 'You fold a chat.' }], content: [{ type: 'text', text: 'x' }], maxTokens: 32_000, effort: 'high', thinking: true }
-  const { tested, lines, working } = setup({ folds: [{ fold }, { waitMs: 20_000 }], lostLines: 2 })
+  const { tested, lines, working } = setup({ folds: [{ folds: [fold] }, { waitMs: 20_000 }], lostLines: 2 })
   const timers: { ms: number; fire: () => unknown }[] = []
   tested.fakes.clock.after = ((ms: number, fire: () => unknown) => {
     const timer = ms < 1000 ? setTimeout(fire, ms) : undefined
@@ -835,14 +835,13 @@ test('the branched session gives up its threads when its turn ends, so the next 
   expect(await tested.raise.beforeMail(posted(8, 'php-1', 'Rev 2 closes the gap.'))).toEqual({ session: expect.any(String) })
 })
 
-test('a branched session that restarts gives up the threads of the turn it lost, and no branch loses its own', async () => {
+test('a branched session that restarts while it holds a thread sends the next post there to a new branch, which takes the thread', async () => {
   const { tested } = await branched({ providers: [BOARD], state: { session: { conversations: { 'php-1': 'test-session', 'php-2': 'one' } } } })
-  expect(tested.state.session.conversations).toEqual({ 'php-2': 'one' })
-})
-
-test('a branched session whose plugins reload in its turn keeps the threads it works on', async () => {
-  const { tested } = await branched({ providers: [BOARD], processStartedAt: '2025-12-30T00:00:00.000Z', messages: [{ type: Prompt, text: 'Review php-1' }], state: { session: { conversations: { 'php-1': 'test-session' } } } })
-  expect(tested.state.session.conversations).toEqual({ 'php-1': 'test-session' })
+  const { session: branch } = (await tested.raise.beforeMail(posted(8, 'php-1', 'Rev 2 closes the gap.'))) as { session: string }
+  await tested.settle()
+  expect(starts(tested)).toBe(1)
+  expect(tested.state.session.conversations).toEqual({ 'php-1': branch, 'php-2': 'one' })
+  expect(branch).not.toBe('test-session')
 })
 
 test('one of two branches that write in a free thread at once gets it, and the other’s verdict there is refused', async () => {
@@ -1100,7 +1099,7 @@ test('/totalrecall turns recall on again in the session /clear starts, and Claud
   await tested.type('/totalrecall')
   await tested.startSession({ source: 'clear', id: 'cleared' })
   expect(await tested.type('/totalrecall global branched')).toEqual({ text: expect.stringContaining('Total recall is on') })
-  expect(filters.at(-1)).toMatchObject({ method: 'addFilter', input: { metadata: { history: expect.any(String) } } })
+  expect(filters.at(-1)).toMatchObject({ method: 'addFilter', input: { metadata: { session: 'cleared', history: expect.any(String) } } })
   expect(await tested.callTool('zoom', { id: 0, n: 1 })).toEqual({ result: [{ type: 'text', text: '0+1|user: hello' }] })
 })
 
@@ -1124,7 +1123,7 @@ test('a branch knows itself from cmod’s record, as a fork of a session of its 
   const { tested, filters } = setup({ branchOf: 'source', status: 'ready', processStartedAt: '2025-12-30T23:55:00.000Z', metadata: { totalrecall: { memory: 'user', history: 'branched' } } })
   await tested.start()
   await tested.settle()
-  expect(metadataOf(filters)['copyOf']).toBe('source')
+  expect(metadataOf(filters)).toMatchObject({ session: 'test-session', copyOf: 'source' })
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
   await tested.endTurn()
   await tested.settle()

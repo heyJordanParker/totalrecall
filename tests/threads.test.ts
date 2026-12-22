@@ -33,10 +33,6 @@ test('each write in a thread another session of the agent holds is refused, with
   expect(decide(call('two', 'reply', THREAD, { text: 'Yes.' }), { [THREAD]: MAIN }, MAIN)).toEqual({ refuse: `your main session works on #${THREAD}. Hand it your words: cmod sessions send main "<your words>"` })
 })
 
-test('inbox catch-up, which shows every thread of the agent, is refused in a branch and goes through in the main session', () => {
-  expect([decide(call('one', 'inbox.catchUp'), {}, MAIN), decide(call(MAIN, 'inbox.catchUp'), {}, MAIN)]).toEqual([{ refuse: expect.stringContaining('Run cmod board inbox --unread') }, undefined])
-})
-
 test('a new task in a channel, and a claim of the next ready task, name no thread, so they go through', () => {
   expect([decide(call('one', 'tasks.create', 'deploys', { text: 'Ship it.' }), {}, MAIN), decide(call('one', 'tasks.claim', { channel: 'deploys' }), {}, MAIN)]).toEqual([undefined, undefined])
 })

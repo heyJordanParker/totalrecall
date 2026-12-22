@@ -8820,7 +8820,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-csDshf/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ixYpUj/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8838,7 +8838,7 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-csDshf/release/src/holder.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ixYpUj/release/src/holder.ts
 class TwoChats extends Error {
 }
 var holderOf = async (devices, reach) => {
@@ -8863,11 +8863,11 @@ var holderOf = async (devices, reach) => {
   return first;
 };
 
-// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-csDshf/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ixYpUj/release/src/state.ts
 var initialState = { session: { conversations: {} } };
 
-// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-csDshf/release/src/threads.ts
-var HEARD = /^(inbox\.(items|catchUp)|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/;
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ixYpUj/release/src/threads.ts
+var HEARD = /^(inbox\.items|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/;
 var threadOf = (id) => /^th_[a-z2-7]{12}/.exec(id)?.[0] ?? id;
 var threadWrittenBy = ({ method, args: [target] }) => {
   if (typeof target === "string")
@@ -8878,8 +8878,6 @@ var threadWrittenBy = ({ method, args: [target] }) => {
 var decide = (call, holders, main) => {
   if (call.method === "inbox.items")
     return { lists: (thread) => (holders[thread] ?? main) === call.session };
-  if (call.method === "inbox.catchUp")
-    return call.session === main ? undefined : { refuse: "it shows threads other branches of you work on. Run cmod board inbox --unread, which lists yours" };
   const thread = threadWrittenBy(call);
   if (thread === undefined)
     return;
@@ -8891,7 +8889,7 @@ var decide = (call, holders, main) => {
   return { refuse: `${holder === main ? "your main session" : "another branch of you"} works on #${thread}. Hand it your words: cmod sessions send ${holder} "<your words>"` };
 };
 
-// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-csDshf/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ixYpUj/release/src/mod.tsx
 var NAME = "totalrecall";
 var FILTER = "totalrecall/Filter";
 var COMPACT_AT = 0.8;
@@ -8987,7 +8985,7 @@ var totalrecall = defineMod({
     let failedPulls = 0;
     const pullFolds = async () => {
       for (;; ) {
-        const pulled = await ask("/fold", { session: String(sessions.current.id), working: [...working], takes: "all" }).then((next) => (failedPulls = 0, next), (error) => {
+        const pulled = await ask("/fold", { session: String(sessions.current.id), working: [...working] }).then((next) => (failedPulls = 0, next), (error) => {
           if (failedPulls === 0)
             mod.log(`summaries wait for the program, which did not hand one out: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" });
           return { waitMs: RETRY_MS[Math.min(failedPulls++, RETRY_MS.length - 1)] };
@@ -8995,8 +8993,6 @@ var totalrecall = defineMod({
         if ("folds" in pulled)
           for (const each of pulled.folds)
             fold(each);
-        else if ("fold" in pulled)
-          fold(pulled.fold);
         else if (pulled.waitMs > 0) {
           mod.after(pulled.waitMs, () => void pullFolds());
           return;
@@ -9102,6 +9098,7 @@ var totalrecall = defineMod({
         return null;
       const [history, [from, copyOf]] = await Promise.all([historyOf(memory, team), asked]);
       return {
+        session: String(sessions.current.id),
         device: from,
         history,
         ...memory === "global" || team !== undefined ? { agent: speaker() } : {},
@@ -9150,7 +9147,7 @@ var totalrecall = defineMod({
         addTools();
         return wanted;
       });
-      const [hasLooked, wanted] = await Promise.all([look().then(() => true, () => false), choice]);
+      const [hasLooked, wanted] = await Promise.all([look().then(() => true, () => false), choice, hearBoard()]);
       const before = shownIn(chat());
       const metadata = wanted ?? (saved !== undefined || hasTools ? { strip: true } : undefined);
       if (hasLooked && (metadata === undefined || isFor(saved, metadata)))
@@ -9172,9 +9169,6 @@ var totalrecall = defineMod({
     let failures = 0;
     let problem;
     const reconcile = (trigger) => {
-      hearBoard().catch(() => {
-        return;
-      });
       rest?.stop();
       rest = undefined;
       if (isTrying) {
@@ -9328,8 +9322,8 @@ var totalrecall = defineMod({
     const hearBoard = async () => {
       if (!await routesBranches() || hearsBoard)
         return;
-      hearsBoard = true;
       board.beforeCall({ method: HEARD }, decideCall);
+      hearsBoard = true;
     };
     const decideCall = async (call) => {
       if (!await routesBranches())
@@ -9448,7 +9442,6 @@ var totalrecall = defineMod({
       mod.after(ms, lookForEnd);
     };
     sessions.get(sessions.current.id).then(({ process }) => {
-      hasOwnTurnOpen(process).then((isOpen) => isOpen || release(isMain)).catch((error) => mod.log(`the threads this session worked on stay its own until its next turn ends: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" }));
       const left = Math.min(REDIRECT_WAITS_MS, (process === undefined ? Date.now() : Date.parse(process.startedAt)) + REDIRECT_WAITS_MS - Date.now());
       if (left > 0)
         lookAgain(left);
@@ -9529,7 +9522,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-csDshf/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ixYpUj/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
