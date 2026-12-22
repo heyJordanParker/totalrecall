@@ -8634,7 +8634,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C76BTG/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Y6SGEo/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8652,7 +8652,7 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C76BTG/release/src/holder.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Y6SGEo/release/src/holder.ts
 class TwoChats extends Error {
 }
 var holderOf = async (devices, reach) => {
@@ -8677,17 +8677,16 @@ var holderOf = async (devices, reach) => {
   return first;
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C76BTG/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Y6SGEo/release/src/state.ts
 var initialState = { session: { applied: null, isBranched: false, conversations: {} }, memory: { recall: null } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C76BTG/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Y6SGEo/release/src/mod.tsx
 var NAME = "totalrecall";
 var FILTER = "totalrecall/Filter";
 var COMPACT_AT = 0.8;
 var REDIRECT_WAITS_MS = 600000;
 var SETTLE_SECONDS = 120;
 var RETRY_MS = [1000, 2000, 4000, 8000, 16000, 30000];
-var FOLDS_DOWN_MS = 30000;
 var MEMORIES = ["global", "user", "project", "local"];
 var LINES = ["linear", "branched"];
 var FIRST_LINE_CHARACTERS = 80;
@@ -8765,14 +8764,13 @@ var totalrecall = defineMod({
       const answer = result === undefined ? { isAnswered: false, reason: "refused" } : result.isAnswered ? { isAnswered: true, text: result.text, usage: result.usage } : { isAnswered: false, reason: result.reason, ..."status" in result ? { status: result.status } : {}, usage: result.usage };
       await land(id, answer);
     };
-    let isFoldingDown = false;
+    let failedPulls = 0;
     const pullFolds = async () => {
       for (;; ) {
-        const pulled = await ask("/fold", { session: String(sessions.current.id), working: [...working] }).then((next) => (isFoldingDown = false, next), (error) => {
-          if (!isFoldingDown)
+        const pulled = await ask("/fold", { session: String(sessions.current.id), working: [...working] }).then((next) => (failedPulls = 0, next), (error) => {
+          if (failedPulls === 0)
             mod.log(`summaries wait for the program, which did not hand one out: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" });
-          isFoldingDown = true;
-          return { waitMs: FOLDS_DOWN_MS };
+          return { waitMs: RETRY_MS[Math.min(failedPulls++, RETRY_MS.length - 1)] };
         });
         if ("fold" in pulled)
           fold(pulled.fold);
@@ -9053,7 +9051,19 @@ var totalrecall = defineMod({
       const [first] = await (await sessions.current.context()).turns();
       return first === undefined ? undefined : (await first.messages()).at(-1)?.id;
     };
-    sessions.current.beforeMail(async (mail, time) => {
+    const startBranch = async (id, mail, { memory, team }) => {
+      const at = await contextStart();
+      await sessions.start({
+        id,
+        parent: sessions.current.id,
+        asAgent: true,
+        fork: { source: sessions.current.id, ...at === undefined ? {} : { at } },
+        title: titleOf(mail.text),
+        ...sessions.current.agentType === undefined ? {} : { agentType: sessions.current.agentType },
+        metadata: { ...own(), ...memory === undefined ? {} : { memory }, ...team === undefined ? {} : { team }, history: "branched" }
+      });
+    };
+    sessions.current.beforeMail(async (mail) => {
       if (mail.asUser || mail.via.length > 0)
         return;
       const chosen = await memoryOf();
@@ -9078,24 +9088,16 @@ var totalrecall = defineMod({
         return known !== undefined && (await sessions.get(known).catch(() => {
           return;
         }))?.isRunning === true ? { session: known } : undefined;
-      const at = await contextStart();
-      const started = await sessions.start({
-        parent: sessions.current.id,
-        asAgent: true,
-        fork: { source: sessions.current.id, ...at === undefined ? {} : { at } },
-        title: titleOf(mail.text),
-        ...sessions.current.agentType === undefined ? {} : { agentType: sessions.current.agentType },
-        metadata: { ...own(), memory: chosen.memory, ...chosen.team === undefined ? {} : { team: chosen.team }, history: "branched" }
-      });
-      if (time.signal.aborted) {
-        await started.end();
-        await started.delete().catch((error) => mod.log(`totalrecall keeps branch ${started.id}, whose mail went elsewhere, as cmod did not delete it: ${String(error)}`, { level: "warning" }));
-        return;
-      }
-      branches.add(started.id);
+      const id = SessionId.parse(crypto.randomUUID());
+      branches.add(id);
       if (conversation !== undefined)
-        mod.state.session.conversations = { ...mod.state.session.conversations, [conversation]: String(started.id) };
-      return { session: started.id };
+        mod.state.session.conversations = { ...mod.state.session.conversations, [conversation]: String(id) };
+      startBranch(id, mail, chosen).catch((error) => {
+        branches.delete(id);
+        mod.state.session.conversations = Object.fromEntries(Object.entries(mod.state.session.conversations).filter(([, branch]) => branch !== String(id)));
+        mod.log(`branch ${id} did not start, so its mail goes back to its sender: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" });
+      });
+      return { session: id };
     }, { timeoutMs: longestMs });
     const endBranch = async () => {
       const waiting = (await sessions.current.mail()).some((mail) => mail.session === sessions.current.id && mail.deliveredAt === undefined && mail.failure === undefined && mail.discarded === undefined);
@@ -9185,7 +9187,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C76BTG/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-Y6SGEo/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

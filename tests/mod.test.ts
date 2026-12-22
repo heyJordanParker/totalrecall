@@ -29,12 +29,13 @@ const records = (fields: Record<string, Record<string, unknown>>): void => {
 }
 const asBranchOf = (source: string): void => records({ 'test-session': { forkedFrom: SessionId.parse(source), agent: AGENT }, [source]: { agent: AGENT } })
 
-const setup = (options: { folds?: object[]; lostLines?: number; setUpAt?: string; onDevice?: { id: string; name: string }; alsoOn?: { id: string; name: string };  isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string } = {}) => {
+const setup = (options: { folds?: object[]; lostPulls?: boolean[]; lostLines?: number; setUpAt?: string; onDevice?: { id: string; name: string }; alsoOn?: { id: string; name: string };  isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string } = {}) => {
   if (options.branchOf !== undefined) asBranchOf(options.branchOf)
   setSystemTime(new Date(options.setUpAt ?? '2025-12-31T00:00:00.000Z'))
   const filters: { method: string; input: object }[] = []
   const asked: { method: string; args: unknown[]; device: string }[] = []
   const folds = [...(options.folds ?? [])]
+  const lostPulls = [...(options.lostPulls ?? [])]
   const pulls: string[] = []
   const working: unknown[] = []
   let lostLines = options.lostLines ?? 0
@@ -55,6 +56,7 @@ const setup = (options: { folds?: object[]; lostLines?: number; setUpAt?: string
       if (path === '/fold') {
         pulls.push(String(input['session']))
         working.push(input['working'])
+        if (lostPulls.shift() === true) return { status: 502, text: 'The connection closed.' }
         return { status: 200, text: JSON.stringify(folds.shift() ?? { waitMs: 30_000 }) }
       }
       if (path === '/line') {
@@ -424,21 +426,27 @@ test('a session another session holds the folds for asks again only when the pro
   expect(tested.shown.debug.filter((line) => line.includes('summar'))).toEqual([])
 })
 
-test('a session whose program does not answer asks for folds again 30 seconds later, and logs it once', async () => {
-  const { tested } = setup({ isServing: false })
-  const later: (() => unknown)[] = []
+test('a session whose program does not answer asks for folds again after 1, 2, 4, 8, 16, then every 30 seconds, and logs it once until one is answered', async () => {
+  const { tested, pulls } = setup({ lostPulls: [true, true, true, true, true, true, true, false, true], folds: [{ waitMs: 20_000 }] })
+  const timers: { ms: number; fire: () => unknown }[] = []
   tested.fakes.clock.after = ((ms: number, fire: () => unknown) => {
-    if (ms === 30_000) later.push(fire)
-    const timer = ms === 30_000 ? undefined : setTimeout(fire, ms)
+    const timer = ms < 1000 ? setTimeout(fire, ms) : undefined
+    if (timer === undefined) timers.push({ ms, fire })
     return { cancel: () => clearTimeout(timer) }
   }) as never
+  const logged = (): number => tested.shown.debug.filter((line) => line.includes('summaries wait for the program')).length
   await tested.add({ type: Prompt, text: 'hello' })
   await tested.settle()
-  expect(later.length).toBeGreaterThan(0)
-  for (const fire of later.splice(0)) await fire()
-  await tested.settle()
-  expect(later.length).toBeGreaterThan(0)
-  expect(tested.shown.debug.filter((line) => line.includes('summaries wait for the program')).length).toBe(1)
+  const waits: number[] = []
+  for (let pull = 1; pull <= 9; pull += 1) {
+    expect(pulls.length).toBe(pull)
+    expect(logged()).toBe(pull === 9 ? 2 : 1)
+    const timer = timers.splice(0).at(-1)
+    waits.push(timer!.ms)
+    timer!.fire()
+    await tested.settle()
+  }
+  expect(waits).toEqual([1000, 2000, 4000, 8000, 16_000, 30_000, 30_000, 20_000, 1000])
 })
 
 test('a recall session’s compaction starts the new context from the chat’s view, and no model runs', async () => {
@@ -560,6 +568,7 @@ test('the person’s own message to a branched session runs in it', async () => 
 test('a branched session hands an agent’s mail to a new branch of its own agent that forks it, on the same history, even while idle', async () => {
   const { tested } = await branched()
   const answer = (await tested.raise.beforeMail(MAIL as never)) as { session: string }
+  await tested.settle()
   const asked = tested.calls.flatMap(({ call, args }) => (call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:start' ? [(args[0] as { input: { agentType?: string; asAgent?: boolean; parent?: string } }).input] : []))
   expect(asked.map(({ agentType, asAgent, parent }) => ({ agentType, asAgent, parent }))).toEqual([{ agentType: 'architect', asAgent: true, parent: 'test-session' }])
   const child = await sessions.get(SessionId.parse(answer.session))
@@ -577,12 +586,14 @@ test('a branch for a Board event takes the post’s first line as its title', as
   const { tested } = await branched()
   const event = { type: 'message.posted', message: { id: 'tr-1', channel: 'totalrecall', text: 'Release 0.7.33\nIt starts branches asAgent.' } }
   const { session } = (await tested.raise.beforeMail({ ...MAIL, text: `<board-event>${JSON.stringify(event)}</board-event>` } as never)) as { session: string }
+  await tested.settle()
   expect((await sessions.get(SessionId.parse(session))).title).toBe('Release 0.7.33')
 })
 
 test('a branch forks only the current context’s first turn, so a long session branches as fast as a new one', async () => {
   const { tested } = await branched({ messages: [{ type: Prompt, text: 'first' }, { type: Reply, text: 'first done' }, { type: Prompt, text: 'second' }, { type: Reply, text: 'second done' }] })
   await tested.raise.beforeMail(MAIL as never)
+  await tested.settle()
   const [first] = await (await sessions.current.context()).turns()
   const end = (await first!.messages()).at(-1) as { id: string; text: string }
   expect(end.text).toBe('first done')
@@ -650,6 +661,7 @@ test('a reply to a branch that went to sleep before a reload resumes that branch
 test('a prompt reaches its conversation’s branch with no call to cmod, which wakes the branch as it delivers, so a slow cmod never forks a second branch', async () => {
   const { tested } = await branched({ sessions: [{ id: 'reviewer', isRunning: true }] })
   const first = (await tested.raise.beforeMail(MAIL as never)) as { session: SessionId }
+  await tested.settle()
   const calls = tested.calls.length
   expect(await tested.raise.beforeMail({ ...MAIL, id: 8, text: 'Also bump the version.' } as never)).toEqual(first)
   expect(tested.calls.slice(calls).filter(({ call, args }) => call === 'cmod.call' && ['cmod:act', 'cmod:start', 'cmod:session'].includes((args[0] as { method: string }).method))).toEqual([])
@@ -658,9 +670,50 @@ test('a prompt reaches its conversation’s branch with no call to cmod, which w
 test('the next mail from an agent whose branch ended reaches that same branch, woken', async () => {
   const { tested } = await branched()
   const first = (await tested.raise.beforeMail(MAIL as never)) as { session: SessionId }
+  await tested.settle()
   await (await sessions.get(first.session)).end()
   expect(await tested.raise.beforeMail({ ...MAIL, id: 8, text: 'Also bump the version.' } as never)).toEqual(first)
   expect(starts(tested)).toBe(1)
+})
+
+const startingWith = (start: (id: string) => Promise<unknown>): { asked: string[]; restore: () => void } => {
+  const real = sessions.start
+  const asked: string[] = []
+  sessions.start = (async ({ id }: { id: string }) => {
+    asked.push(id)
+    return start(id)
+  }) as never
+  return { asked, restore: () => (sessions.start = real) }
+}
+
+test('mail goes on to its new branch while the branch still starts, so no later mail waits, and more mail from that agent gets the same branch', async () => {
+  const { tested } = await branched()
+  const { asked, restore } = startingWith(() => new Promise(() => undefined))
+  try {
+    const first = await tested.raise.beforeMail(MAIL as never)
+    expect(await tested.raise.beforeMail({ ...MAIL, id: 8, text: 'Also bump the version.' } as never)).toEqual(first)
+    const shop = await tested.raise.beforeMail({ ...MAIL, id: 9, from: 'shop', fromTitle: 'shop' } as never)
+    await tested.settle()
+    expect([first, shop]).toEqual(asked.map((id) => ({ session: SessionId.parse(id) })))
+    expect(asked).toHaveLength(2)
+  } finally {
+    restore()
+  }
+})
+
+test('a branch that fails to start is logged, and the next mail from that agent starts another', async () => {
+  const { tested } = await branched()
+  const { asked, restore } = startingWith(async () => Promise.reject(new Error('the computer has no room')))
+  try {
+    const first = await tested.raise.beforeMail(MAIL as never)
+    await tested.settle()
+    expect(tested.shown.debug.join('\n')).toContain('the computer has no room')
+    expect(await tested.raise.beforeMail({ ...MAIL, id: 8 } as never)).not.toEqual(first)
+    await tested.settle()
+    expect(asked).toHaveLength(2)
+  } finally {
+    restore()
+  }
 })
 
 test('mail from another agent gets a branch of its own', async () => {
