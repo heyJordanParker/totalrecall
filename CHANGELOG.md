@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.8.11]
+
+### Fixed
+- A recall turn no longer stands still for up to 2 minutes when a summary gets lost on its way between a session and total recall's program. The summary goes again within seconds instead of 10 minutes later.
+
 ## [0.8.10]
 
 ### Fixed

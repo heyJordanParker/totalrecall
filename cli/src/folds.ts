@@ -10,7 +10,6 @@ export type Model = (fold: Fold) => Promise<FoldAnswer>
 type Waiting = { readonly id: number; readonly fold: Fold; readonly resolve: (answer: FoldAnswer) => void; handedAt: number }
 
 export class Folds {
-  private nextId = 0
   private readonly waiting: Waiting[] = []
   private readonly handed = new Map<number, Waiting>()
   private readonly pulls: (() => void)[] = []
@@ -19,6 +18,7 @@ export class Folds {
   constructor(
     private readonly tally: Tally,
     private readonly pollMs = POLL_MS,
+    private nextId = Date.now(),
   ) {}
 
   readonly complete: Model = (fold) =>
@@ -27,11 +27,11 @@ export class Folds {
       for (const wake of this.pulls.splice(0)) wake()
     })
 
-  async pull(session: string, signal?: AbortSignal): Promise<Pulled> {
+  async pull(session: string, working?: readonly number[], signal?: AbortSignal): Promise<Pulled> {
     const now = Date.now()
     if (this.holder !== undefined && this.holder.session !== session && now - this.holder.at < HOLD_MS) return { waitMs: HOLD_MS }
     this.holder = { session, at: now }
-    this.reclaim(now)
+    this.reclaim((each) => now - each.handedAt >= ANSWER_MS || working?.includes(each.id) === false)
     const next = this.waiting.shift()
     if (next !== undefined) {
       next.handedAt = now
@@ -55,19 +55,21 @@ export class Folds {
       this.pulls.push(wake)
     })
     this.holder = { session, at: Date.now() }
-    return isWoken && signal?.aborted !== true ? this.pull(session, signal) : { waitMs: 0 }
+    return isWoken && signal?.aborted !== true ? this.pull(session, undefined, signal) : { waitMs: 0 }
   }
 
   answer(id: number, answer: FoldAnswer): void {
-    const handed = this.handed.get(id)
-    if (handed === undefined) return
+    const at = this.waiting.findIndex((each) => each.id === id)
+    const fold = this.handed.get(id) ?? this.waiting[at]
+    if (fold === undefined) return
     this.handed.delete(id)
+    if (at !== -1) this.waiting.splice(at, 1)
     this.tally.add('summaries', answer.usage)
-    handed.resolve(answer)
+    fold.resolve(answer)
   }
 
-  private reclaim(now: number): void {
-    for (const handed of [...this.handed.values()].filter((each) => now - each.handedAt >= ANSWER_MS).reverse()) {
+  private reclaim(isLost: (handed: Waiting) => boolean): void {
+    for (const handed of [...this.handed.values()].filter(isLost).sort((a, b) => b.id - a.id)) {
       this.handed.delete(handed.id)
       this.waiting.unshift(handed)
     }

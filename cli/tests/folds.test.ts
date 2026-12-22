@@ -16,7 +16,7 @@ const at = (ms: number): void => {
 test('a fold the compactor asks for goes to the session that pulls, and that session’s answer is the compactor’s', async () => {
   at(0)
   const tally = new Tally()
-  const folds = new Folds(tally, 10)
+  const folds = new Folds(tally, 10, 0)
   const answered = folds.complete(FOLD)
   const pulled = await folds.pull('s1')
   expect(pulled).toEqual({ fold: { ...FOLD, id: 0 } })
@@ -27,7 +27,7 @@ test('a fold the compactor asks for goes to the session that pulls, and that ses
 
 test('a pull with no fold waiting gets the next fold the compactor asks for', async () => {
   at(0)
-  const folds = new Folds(new Tally(), 60_000)
+  const folds = new Folds(new Tally(), 60_000, 0)
   const pulled = folds.pull('s1')
   void folds.complete(FOLD)
   expect(await pulled).toEqual({ fold: { ...FOLD, id: 0 } })
@@ -35,13 +35,13 @@ test('a pull with no fold waiting gets the next fold the compactor asks for', as
 
 test('a pull that waits with no fold coming answers at once to pull again', async () => {
   at(0)
-  const folds = new Folds(new Tally(), 10)
+  const folds = new Folds(new Tally(), 10, 0)
   expect(await folds.pull('s1')).toEqual({ waitMs: 0 })
 })
 
 test('one session holds the folds, so every fold takes one route and reads one cache', async () => {
   at(0)
-  const folds = new Folds(new Tally(), 10)
+  const folds = new Folds(new Tally(), 10, 0)
   await folds.pull('s1')
   at(HOLD_MS - 1)
   void folds.complete(FOLD)
@@ -51,7 +51,7 @@ test('one session holds the folds, so every fold takes one route and reads one c
 
 test('the folds pass to the next session that pulls once the holder stops pulling', async () => {
   at(0)
-  const folds = new Folds(new Tally(), 10)
+  const folds = new Folds(new Tally(), 10, 0)
   await folds.pull('s1')
   at(HOLD_MS)
   void folds.complete(FOLD)
@@ -60,7 +60,7 @@ test('the folds pass to the next session that pulls once the holder stops pullin
 
 test('a fold no session answers goes to the next pull, and the first answer to come back is the compactor’s', async () => {
   at(0)
-  const folds = new Folds(new Tally(), 10)
+  const folds = new Folds(new Tally(), 10, 0)
   const answered = folds.complete(FOLD)
   await folds.pull('s1')
   at(ANSWER_MS - 1)
@@ -74,12 +74,57 @@ test('a fold no session answers goes to the next pull, and the first answer to c
 
 test('a waiting pull whose session went away takes no fold, so the next pull gets it', async () => {
   at(0)
-  const folds = new Folds(new Tally(), 60_000)
+  const folds = new Folds(new Tally(), 60_000, 0)
   const gone = new AbortController()
-  const pulled = folds.pull('s1', gone.signal)
+  const pulled = folds.pull('s1', [], gone.signal)
   gone.abort()
   void folds.complete(FOLD)
   expect(await pulled).toEqual({ waitMs: 0 })
   expect(await folds.pull('s1')).toEqual({ fold: { ...FOLD, id: 0 } })
 })
 
+test('a fold whose hand-out was lost goes out again at the next pull, ahead of the folds behind it', async () => {
+  at(0)
+  const folds = new Folds(new Tally(), 10, 0)
+  void folds.complete(FOLD)
+  void folds.complete(FOLD)
+  await folds.pull('s1', [])
+  expect(await folds.pull('s1', [])).toEqual({ fold: { ...FOLD, id: 0 } })
+  expect(await folds.pull('s1', [0])).toEqual({ fold: { ...FOLD, id: 1 } })
+  expect(await folds.pull('s1', [0, 1])).toEqual({ waitMs: 0 })
+})
+
+test('the next session to hold the folds gets those the one before it left in work', async () => {
+  at(0)
+  const folds = new Folds(new Tally(), 10, 0)
+  void folds.complete(FOLD)
+  await folds.pull('s1', [])
+  at(HOLD_MS)
+  expect(await folds.pull('s2', [])).toEqual({ fold: { ...FOLD, id: 0 } })
+})
+
+test('a late line for a fold that waits again answers it, and nobody is asked for it', async () => {
+  at(0)
+  const folds = new Folds(new Tally(), 10, 0)
+  void folds.complete(FOLD)
+  const late = folds.complete(FOLD)
+  await folds.pull('s1', [])
+  await folds.pull('s1', [0])
+  expect(await folds.pull('s1', [])).toEqual({ fold: { ...FOLD, id: 0 } })
+  folds.answer(1, { isAnswered: true, text: 'user: late' })
+  folds.answer(1, { isAnswered: true, text: 'user: later still' })
+  expect(await late).toEqual({ isAnswered: true, text: 'user: late' })
+  expect(await folds.pull('s1', [0])).toEqual({ waitMs: 0 })
+})
+
+test('a program that starts again gives its folds new ids, so a line of the one before it answers none of them', async () => {
+  at(0)
+  const before = new Folds(new Tally(), 10)
+  void before.complete(FOLD)
+  const old = await before.pull('s1', [])
+  at(5000)
+  const after = new Folds(new Tally(), 10)
+  void after.complete(FOLD)
+  const fresh = await after.pull('s1', [])
+  expect('fold' in old && 'fold' in fresh && old.fold.id !== fresh.fold.id).toBe(true)
+})
