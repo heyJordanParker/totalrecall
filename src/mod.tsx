@@ -393,7 +393,20 @@ export const totalrecall = defineMod({
       return first === undefined ? undefined : (await first.messages()).at(-1)?.id
     }
 
-    sessions.current.beforeMail(async (mail, time) => {
+    const startBranch = async (id: SessionId, mail: Mail, { memory, team }: Awaited<ReturnType<typeof memoryOf>>): Promise<void> => {
+      const at = await contextStart()
+      await sessions.start({
+        id,
+        parent: sessions.current.id,
+        asAgent: true,
+        fork: { source: sessions.current.id, ...(at === undefined ? {} : { at }) },
+        title: titleOf(mail.text),
+        ...(sessions.current.agentType === undefined ? {} : { agentType: sessions.current.agentType }),
+        metadata: { ...own(), ...(memory === undefined ? {} : { memory }), ...(team === undefined ? {} : { team }), history: 'branched' },
+      })
+    }
+
+    sessions.current.beforeMail(async (mail) => {
       if (mail.asUser || mail.via.length > 0) return undefined
       const chosen = await memoryOf()
       if (chosen.memory === undefined || !chosen.isBranched || (await branchParent()) !== undefined) return undefined
@@ -408,23 +421,15 @@ export const totalrecall = defineMod({
       const known = branch === undefined || branch === String(sessions.current.id) ? undefined : SessionId.parse(branch)
       if (known !== undefined && mail.type === Prompt) return { session: known }
       if (mail.type !== Prompt) return known !== undefined && (await sessions.get(known).catch(() => undefined))?.isRunning === true ? { session: known } : undefined
-      const at = await contextStart()
-      const started = await sessions.start({
-        parent: sessions.current.id,
-        asAgent: true,
-        fork: { source: sessions.current.id, ...(at === undefined ? {} : { at }) },
-        title: titleOf(mail.text),
-        ...(sessions.current.agentType === undefined ? {} : { agentType: sessions.current.agentType }),
-        metadata: { ...own(), memory: chosen.memory, ...(chosen.team === undefined ? {} : { team: chosen.team }), history: 'branched' },
+      const id = SessionId.parse(crypto.randomUUID())
+      branches.add(id)
+      if (conversation !== undefined) mod.state.session.conversations = { ...mod.state.session.conversations, [conversation]: String(id) }
+      void startBranch(id, mail, chosen).catch((error: unknown) => {
+        branches.delete(id)
+        mod.state.session.conversations = Object.fromEntries(Object.entries(mod.state.session.conversations).filter(([, branch]) => branch !== String(id)))
+        mod.log(`branch ${id} did not start, so its mail goes back to its sender: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })
       })
-      if (time.signal.aborted) {
-        await started.end()
-        await started.delete().catch((error: unknown) => mod.log(`totalrecall keeps branch ${started.id}, whose mail went elsewhere, as cmod did not delete it: ${String(error)}`, { level: 'warning' }))
-        return undefined
-      }
-      branches.add(started.id)
-      if (conversation !== undefined) mod.state.session.conversations = { ...mod.state.session.conversations, [conversation]: String(started.id) }
-      return { session: started.id }
+      return { session: id }
     }, { timeoutMs: longestMs })
 
     const endBranch = async (): Promise<void> => {
