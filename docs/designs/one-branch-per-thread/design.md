@@ -130,4 +130,4 @@ The thread's first post holds this same list.
   - `inbox catch-up` in a branch is no longer refused, because no branch ever ran it. A branch that runs it still cannot write in another's thread.
   - Main no longer releases its threads at a restart. No turn of either agent was ever left open, and the next post already goes to a new branch.
   - The `beforeCall` listener is registered inside `pass`, the step that brings a session to its settings, which reports a failure and tries again. It was a separate call that dropped its error.
-  - It keeps the rest. 322 posts each went to one branch, 16 writes were refused in another branch's thread, and no thread got one answer twice.
+  - It keeps the rest. All 304 posts in 105 threads went to one branch per thread, 16 writes were refused in another branch's thread, and no thread got one answer twice.
