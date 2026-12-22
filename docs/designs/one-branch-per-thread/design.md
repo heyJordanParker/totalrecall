@@ -85,7 +85,6 @@ A conversation is a thread's id, or for other mail the agent that sent it, as to
 | mail reaches main, whose open turn holds that conversation | | main gets it as a note | |
 | any other mail reaches main | a new branch takes it | | the holder gets it, and wakes |
 | a session opens its inbox | listed in main only | listed | left out |
-| a branch runs `cmod board inbox catch-up` | refused, naming `cmod board inbox --unread` | refused | refused |
 | a session writes in a thread: a post, a label, a claim, a block | the writer takes it | goes through | refused, with the command that sends the holder the words |
 | main's turn ends | | main releases it | |
 | a branch's turn ends | | it keeps it, asleep | |
@@ -93,7 +92,7 @@ A conversation is a thread's id, or for other mail the agent that sent it, as to
 
 - **Every kind of Board event of a thread goes the same way**, a mention, an unblock, and a finished task alike.
 - **Jordan's words typed into main** can be about a held thread. The refusal gives main the command to pass them on, so one branch still does the work.
-- **Main restarts with a turn open:** the turn is over, so main releases what it held at its next start.
+- **Main restarts while it holds a thread:** the next post there goes to a new branch, which takes the thread, as main has no turn open. Nothing runs at the restart.
 - **A session starts a new thread:** the thread is free until a session of the agent writes in it again, or mail about it starts a branch.
 - **An agent whose history is linear** registers no `beforeCall` listener, so its Board calls ask nothing and wait for nothing.
 - **Main does not answer:** cmod refuses the call after 10 s, and mail waits in cmod, so a stall never makes a second branch.
@@ -127,3 +126,8 @@ The thread's first post holds this same list.
 - 4: one Done-when list, the same here and in the thread's first post.
 - 5: what the build found. `inbox catch-up` is refused in a branch, a linear session registers no listener, and the row for a deleted holder goes, because cmod tells a mod nothing of it and nobody has hit it.
 - 6: the last Done-when line counts replies, not posts. A branch may open a thread that another branch then answers, and that is still one answer.
+- 7: Jordan asked for fixes only to what we hit, and for no patches (#th_32xsclgk2zpw-3i70pj). Checked on the 78 sessions of Jarvis and the project manager since 0.12.0:
+  - `inbox catch-up` in a branch is no longer refused, because no branch ever ran it. A branch that runs it still cannot write in another's thread.
+  - Main no longer releases its threads at a restart. No turn of either agent was ever left open, and the next post already goes to a new branch.
+  - The `beforeCall` listener is registered inside `pass`, the step that brings a session to its settings, which reports a failure and tries again. It was a separate call that dropped its error.
+  - It keeps the rest. 322 posts each went to one branch, 16 writes were refused in another branch's thread, and no thread got one answer twice.
