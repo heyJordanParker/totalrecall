@@ -1,6 +1,6 @@
 # A session keeps the recall it was set to, through any stall
 
-Version: 0.11.1.
+Version: 0.12.2.
 
 ## Problem
 
@@ -19,6 +19,10 @@ The setting was saved each time. Applying it failed, in `src/mod.tsx`:
   at 30 s and still run later, so the footer can show a
   recall the session no longer has.
 - **`/totalrecall` runs beside a retry.** Its own failure is never tried again.
+
+- **`zoom` and `date` fail while oneclaude is silent.** After a reload the mod learns which history is its own only
+  from the filter oneclaude reports. The program that answers both tools is up, the session's setting is known, and
+  the tools stay listed in the session, yet every call fails. It happened at #time:2026-12-22T18:14Z.
 
 Source: Jordan, 12-22, in #th_lbfr2qplimr6.
 
@@ -92,9 +96,14 @@ The pool answers within 26 ms, so 1 s is a stall. `/totalrecall` with no words a
 | off | project still | keeps off, and says it is on its way |
 | off | nothing | sets the recall of the agent's file, or global |
 
-```diff title="zoom, date, and /compact in a session set to have recall"
+```diff title="zoom and date in a session set to have recall"
 -  missing, or on the wrong history, until the pool answers the first change
-+  there once oneclaude has saved the filter, on that filter's history, whether or not the pool answers
++  there once cmod has given the session's setting, whether or not oneclaude or the pool answers
+```
+
+```diff title="/compact in a session set to have recall"
+-  skips the chat's view until the pool answers the first change
++  starts from the chat's view once oneclaude has saved the filter, whether or not the pool answers
 ```
 
 ## Architecture
@@ -107,7 +116,9 @@ The pool answers within 26 ms, so 1 s is a stall. `/totalrecall` with no words a
 | the agent's setting | the agent's file, in git | its owner | stays | comes back with the repository |
 | the filter the session asked for, `saved` | oneclaude's session state | oneclaude, on `addFilter`, `removeFilter`, and a refusal | stays | the loop adds it again |
 | the filter the pool last took, `taken`, which the footer shows | oneclaude's session state, with the session's id | oneclaude, on the pool's 200 | stays, and the post at oneclaude's `setup` confirms it | empty until the 200 of the filter the loop adds again |
-| whether `zoom`, `date`, and the chat's view for `/compact` are there, and on which history | none: they are there while `saved` holds this mod's filter, on the history in it | nobody | `setup` reads `saved` | they come when the loop adds the filter |
+| the recall the session should have, `chosen` | memory, worked out from the two rows above | the loop, at each pass, without waiting for oneclaude | the first pass works it out | the same |
+| the history `zoom` and `date` read | none: the one in `saved`, else in `taken`, else in `chosen`, and they fail as off when none has one | nobody | the first pass has `chosen` | the same |
+| whether `/compact` starts from the chat's view | none: it does while `saved` holds this mod's filter | nobody | `setup` reads `saved` | it does when the loop adds the filter |
 | the loop: `idle`, `trying`, `waiting` | memory | the loop | `setup` starts it | `setup` starts it |
 
 This can ship before #th_d6ejx74gt74p. Until then a session can wake with an empty entry (#th_w74mtmexi23p).
@@ -118,6 +129,12 @@ pool's 200 confirms it. If that gets no answer, the next status brings it again.
 
 **Off** after recall saves this mod's filter in the form that strips the tools from each request, as today. That
 form counts as no recall in the footer, the tools, and `/compact`.
+
+**`zoom` and `date` need no filter.** The program answers them from the history's name alone. `saved` and `taken` come
+first, because the view in Claude's requests numbers the messages of that history.
+
+**`/compact` still needs it.** The filter is what logs a turn into the chat. Without it, the chat's view would replace
+turns the chat never got.
 
 ### Every event in each state of the loop
 
@@ -137,13 +154,14 @@ Each pass compares the filter the session should have with `saved`. When they di
   changes when the stall ends. The loop calls again only for a filter oneclaude lacks, after a rest.
   A call that failed before oneclaude started saved nothing, so it comes again.
 - **A refusal cannot spin.** It takes the filter out of `saved`, and its `Change` does not shorten the wait.
-- **The footer follows `taken`, and the tools follow `saved`.** `Change` updates both, in every state.
+- **The footer follows `taken`, and `/compact` follows `saved`.** `Change` updates both, in every state.
 - **A pass asks for everything it lacks at once,** so it waits at most 30 s before oneclaude, not 90.
 
 ### What stays as it is
 
 While the pool lacks the filter, or has it and totalrecall's program is down (`failOpen`), turns go on with the
-session's own context.
+session's own context. A session that already had recall keeps the chat's view, as the pool still has its filter. A new
+session that starts in the stall has no view until the stall ends, and its `zoom` works.
 
 ## Verification
 
@@ -153,13 +171,17 @@ session's own context.
    the filter in `saved` and once without.
    - With it, the mod makes no second call, and the footer shows recall when `taken` has it.
    - Without it, the next call comes after the rest.
-   - With it, `zoom` and `date` are there during the wait. Without it, they are not.
+   - In both, `zoom` and `date` answer during the wait, on the history the session is set to.
+   - They answer too while oneclaude's `state()` never answers, and while it fails, and the footer shows no recall.
+   - `/compact` in that wait leaves the compaction to Claude Code.
+   - A session set to off gets neither tool.
    - In both, `/totalrecall` typed during the wait replies after 1 s and keeps project.
    - The mod restarts at each state of the loop, with `taken` set and nothing typed: the footer shows it, and
-     the tools match `saved`.
+     the tools read the history in `saved`, else in `taken`.
 3. **oneclaude stalled, live:** a test instance with its own pool, the pool under SIGSTOP.
    - A session with `recall: project` starts, and its footer shows no recall. After SIGCONT it shows `recall project`.
    - A session that showed `recall project` before the stall shows it throughout.
+   - A `zoom` call answers in both sessions during the stall, also after a reload of the second one.
 4. **cmod stalled, live:** the same with that instance's `cmod serve` under SIGSTOP.
 5. **A force quit with as many sessions as Jordan runs:** the check starts them all in the test instance of checks 3 and 4,
    kills that instance's cmod, and types in none of them. It never touches a session it did not start.
@@ -171,6 +193,7 @@ In checks 3 and 4, the program's log has to hold a request for each time the foo
 
 - A session that starts during a stall has its recall once it ends, with nothing typed: checks 3 and 4.
 - The footer never shows a recall the pool did not take: checks 2 to 4.
+- `zoom` answers while oneclaude is silent, in a session set to have recall: checks 2 and 3.
 - `/totalrecall` typed at an empty footer never turns recall off: checks 1 and 2.
 - After check 5, every test session's footer shows the recall it showed before, idle ones too, with nothing typed.
 - After check 6, the same sessions show the same recall on the wiped computer.
