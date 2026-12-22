@@ -8297,6 +8297,7 @@ var device = {
   remove: (each) => bound().device.remove(each)
 };
 var provide = (name, methods) => bound().provide(name, methods);
+var providers = (name) => bound().providers(name);
 function defineMod(definition) {
   if (definition.name.trim() === "")
     throw new Error("defineMod: the mod needs a name, such as the name in .claude-plugin/plugin.json.");
@@ -8819,7 +8820,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-98vTLW/release/src/clip.ts
+// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sgHyxi/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8837,7 +8838,7 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-98vTLW/release/src/holder.ts
+// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sgHyxi/release/src/holder.ts
 class TwoChats extends Error {
 }
 var holderOf = async (devices, reach) => {
@@ -8862,10 +8863,10 @@ var holderOf = async (devices, reach) => {
   return first;
 };
 
-// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-98vTLW/release/src/state.ts
-var initialState = { session: { applied: null, isBranched: false, conversations: {} }, memory: { recall: null } };
+// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sgHyxi/release/src/state.ts
+var initialState = { session: { conversations: {} } };
 
-// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-98vTLW/release/src/threads.ts
+// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sgHyxi/release/src/threads.ts
 var HEARD = /^(inbox\.(items|catchUp)|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/;
 var threadOf = (id) => /^th_[a-z2-7]{12}/.exec(id)?.[0] ?? id;
 var threadWrittenBy = ({ method, args: [target] }) => {
@@ -8890,12 +8891,13 @@ var decide = (call, holders, main) => {
   return { refuse: `${holder === main ? "your main session" : "another branch of you"} works on #${thread}. Hand it your words: cmod sessions send ${holder} "<your words>"` };
 };
 
-// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-98vTLW/release/src/mod.tsx
+// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sgHyxi/release/src/mod.tsx
 var NAME = "totalrecall";
 var FILTER = "totalrecall/Filter";
 var COMPACT_AT = 0.8;
 var REDIRECT_WAITS_MS = 600000;
 var SETTLE_SECONDS = 120;
+var REPLY_WAITS_MS = 1000;
 var RETRY_MS = [1000, 2000, 4000, 8000, 16000, 30000];
 var MEMORIES = ["global", "user", "project", "local"];
 var LINES = ["linear", "branched"];
@@ -8909,6 +8911,12 @@ var recallIn = (value) => {
   return { ...memory === undefined ? {} : { memory }, ...team === undefined ? {} : { team }, ...history === undefined ? {} : { history }, ...agent === undefined ? {} : { agent } };
 };
 var recallOf = ({ settings: { recall, team, history } }) => recallIn({ memory: recall, team, history });
+var filterOf = (metadata) => ({ name: NAME, interface: FILTER, metadata, ..."strip" in metadata ? {} : { responses: true }, timeoutSeconds: SETTLE_SECONDS, failOpen: true });
+var mineIn = (filters) => filters.find(({ name }) => name === NAME);
+var isSame = (one, other) => JSON.stringify(one) === JSON.stringify(other);
+var isFor = (filter, metadata) => filter !== undefined && Object.entries(filterOf(metadata)).every(([key, value]) => isSame(value, filter[key]));
+var chatIn = (filter) => filter === undefined || filter.metadata === undefined || ("strip" in filter.metadata) ? null : filter.metadata;
+var shownIn = (chat) => chat === null ? null : { scope: chat.history === "everything" ? "global" : chat.history.split("/")[0], isBranched: chat.branched === true };
 var spokenIn2 = (message) => {
   if (message.type === Prompt)
     return [`user: ${message.text}`];
@@ -8996,13 +9004,18 @@ var totalrecall = defineMod({
       }
     };
     pullFolds();
-    const recalled = provide("totalrecall/Recall", {
-      state: () => {
-        const { recall } = mod.state.memory;
-        return recall === null ? null : { scope: recall.memory, isBranched: recall.isBranched };
-      }
-    });
-    let history = "everything";
+    let saved;
+    let taken;
+    let chosen = null;
+    const chat = () => chatIn(saved);
+    const readChat = () => chat() ?? chatIn(taken) ?? chosen;
+    const historyRead = () => {
+      const on = readChat();
+      if (on === null)
+        throw new Error("total recall is off in this session.");
+      return on.history;
+    };
+    const recalled = provide("totalrecall/Recall", { state: () => shownIn(chatIn(taken)) });
     const own = () => recallIn(sessions.current.metadata[NAME]);
     const speaker = () => own().agent ?? sessions.current.agentType ?? "claude";
     const read = new Map;
@@ -9030,10 +9043,7 @@ var totalrecall = defineMod({
       const memory = own().memory ?? agent.memory;
       return { memory: memory === "off" ? undefined : memory, team: own().team ?? agent.team, isBranched: (own().history ?? agent.history) === "branched" };
     };
-    const remember = async (change) => {
-      const stored = recallIn((await sessions.get(sessions.current.id)).metadata[NAME]);
-      await sessions.current.update({ metadata: { ...own(), ...stored, ...change } });
-    };
+    const storedEntry = async () => ({ ...own(), ...recallIn((await sessions.get(sessions.current.id)).metadata[NAME]) });
     const historyOf = async (memory, team) => {
       if (memory === "global")
         return "everything";
@@ -9046,7 +9056,7 @@ var totalrecall = defineMod({
     };
     let hasTools = false;
     const addTools = () => {
-      if (hasTools)
+      if (hasTools || readChat() === null)
         return;
       mod.use(tool({
         name: "zoom",
@@ -9063,8 +9073,8 @@ var totalrecall = defineMod({
         isDeferred: false,
         execute: async (input) => {
           const asked = input;
-          const subagent = typeof asked.id === "string" ? await ask("/agent", { history, name: asked.id }) : undefined;
-          return typeof subagent === "string" ? [{ type: "text", text: await subagentChat(subagent, asked.at ?? 0) }] : ask("/zoom", { history, zoom: asked });
+          const subagent = typeof asked.id === "string" ? await ask("/agent", { history: historyRead(), name: asked.id }) : undefined;
+          return typeof subagent === "string" ? [{ type: "text", text: await subagentChat(subagent, asked.at ?? 0) }] : ask("/zoom", { history: historyRead(), zoom: asked });
         }
       }));
       mod.use(tool({
@@ -9072,86 +9082,149 @@ var totalrecall = defineMod({
         description: "The date and time of message id.",
         inputSchema: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
         isDeferred: false,
-        execute: async (input) => ask("/date", { history, id: Number(input.id) })
+        execute: async (input) => ask("/date", { history: historyRead(), id: Number(input.id) })
       }));
       hasTools = true;
     };
-    let isOn = false;
-    let isBranched = false;
-    const sync = async (trigger) => {
-      const previous = mod.state.session.applied ?? null;
-      let next = "unknown";
-      let record = `Trigger: ${trigger}.`;
-      const change = async () => {
-        const entry = sessions.current.metadata[NAME];
-        const agent = await agentRecall();
-        const { memory, team, isBranched: branched } = await memoryOf();
-        next = memory ?? "off";
-        const call = memory !== undefined ? "addFilter" : hasTools ? "addFilter strip" : "removeFilter";
-        record = `Trigger: ${trigger}. Session entry: ${JSON.stringify(entry ?? null)}. Agent ${own().agent ?? sessions.current.agentType ?? "none"}: ${JSON.stringify(agent)}. Filter call: ${call}.`;
-        const filter = (metadata) => mod.dependencies.oneclaude.addFilter({ name: NAME, interface: FILTER, metadata, responses: !("strip" in metadata), timeoutSeconds: SETTLE_SECONDS, failOpen: true });
-        if (memory === undefined) {
-          if (hasTools)
-            await filter({ strip: true });
-          else if (previous !== "off")
-            await mod.dependencies.oneclaude.removeFilter({ name: NAME });
-          return { memory, isBranched: branched, history };
-        }
-        const nextHistory = await historyOf(memory, team);
-        addTools();
-        const copyOf = await branchParent();
-        await (holder ?? findHolder()).catch((error) => {
-          if (error instanceof TwoChats)
-            throw error;
-        });
-        await filter({
-          device: await deviceOf(),
-          history: nextHistory,
-          ...memory === "global" || team !== undefined ? { agent: speaker() } : {},
-          ...branched ? { branched: true } : {},
-          ...copyOf === undefined ? {} : { copyOf }
-        });
-        return { memory, isBranched: branched, history: nextHistory };
-      };
-      const applied = await change().catch((error) => {
-        mod.log(`recall stays ${previous ?? "off"}, as the change to ${next} failed: ${error instanceof Error ? error.message : String(error)} ${record}`, { level: "warning" });
-        if (mod.state.memory.recall === null && previous !== null && previous !== "off") {
-          mod.state.memory.recall = { memory: previous, isBranched: mod.state.session.isBranched };
-          recalled.tell("Change", {});
-        }
-        throw error;
+    const wantedChat = async () => {
+      const chatHolder = (holder ?? findHolder()).then(() => {
+        return;
+      }, (error) => {
+        if (error instanceof TwoChats)
+          throw error;
       });
-      history = applied.history;
-      isOn = applied.memory !== undefined;
-      isBranched = applied.isBranched;
-      const recall = applied.memory === undefined ? null : { memory: applied.memory, isBranched: applied.isBranched };
-      const hasChanged = JSON.stringify(recall) !== JSON.stringify(mod.state.memory.recall);
-      mod.state.memory.recall = recall;
-      if (hasChanged)
-        recalled.tell("Change", {});
-      mod.state.session.applied = applied.memory ?? "off";
-      mod.state.session.isBranched = applied.isBranched;
-      if (previous !== null && previous !== next && trigger !== "/totalrecall")
-        mod.log(`recall went from ${previous} to ${next}. ${record}`, { level: "warning" });
+      const asked = Promise.all([deviceOf(), branchParent(), chatHolder]);
+      asked.catch(() => {
+        return;
+      });
+      const { memory, team, isBranched } = await memoryOf();
+      if (memory === undefined)
+        return null;
+      const [history, [from, copyOf]] = await Promise.all([historyOf(memory, team), asked]);
+      return {
+        device: from,
+        history,
+        ...memory === "global" || team !== undefined ? { agent: speaker() } : {},
+        ...isBranched ? { branched: true } : {},
+        ...copyOf === undefined ? {} : { copyOf }
+      };
     };
+    const watching = new Set;
+    const show = (now) => {
+      const before = shownIn(chatIn(taken));
+      saved = mineIn(now.saved);
+      taken = mineIn(now.taken);
+      addTools();
+      if (!isSame(before, shownIn(chatIn(taken))))
+        recalled.tell("Change", {});
+      for (const check of watching)
+        check();
+    };
+    const findFilters = async () => {
+      const [filters] = await providers("oneclaude/Filters");
+      if (filters === undefined)
+        throw new Error("oneclaude has not started.");
+      filters.onChange(() => filtersChanged());
+      return filters;
+    };
+    let filters;
+    let asks = 0;
+    let shownAsk = 0;
+    const look = async () => {
+      const found = filters ??= findFilters();
+      found.catch(() => {
+        if (filters === found)
+          filters = undefined;
+      });
+      const from = await found;
+      const ask = ++asks;
+      const now = await from.state();
+      if (ask < shownAsk)
+        return;
+      shownAsk = ask;
+      show(now);
+    };
+    const pass = async (trigger) => {
+      const choice = wantedChat().then((wanted) => {
+        chosen = wanted;
+        addTools();
+        return wanted;
+      });
+      const [hasLooked, wanted] = await Promise.all([look().then(() => true, () => false), choice]);
+      const before = shownIn(chat());
+      const metadata = wanted ?? (saved !== undefined || hasTools ? { strip: true } : undefined);
+      if (hasLooked && (metadata === undefined || isFor(saved, metadata)))
+        return;
+      const failure = metadata === undefined ? undefined : await mod.dependencies.oneclaude.addFilter(filterOf(metadata)).then(() => {
+        return;
+      }, (error) => ({ error }));
+      await look();
+      if (metadata !== undefined && !isFor(saved, metadata))
+        throw failure === undefined ? new Error("oneclaude did not keep the filter.") : failure.error;
+      const [from, to] = [before?.scope ?? "off", wanted === null ? "off" : shownIn(wanted)?.scope];
+      if (from !== to)
+        mod.log(`recall went from ${from} to ${to}. ${reasonFor(trigger)}`);
+    };
+    const reasonFor = (trigger) => `Trigger: ${trigger}. Session entry: ${JSON.stringify(sessions.current.metadata[NAME] ?? null)}. Agent: ${own().agent ?? sessions.current.agentType ?? "none"}.`;
+    let isTrying = false;
+    let next;
+    let rest;
     let failures = 0;
-    let retry;
-    let syncing = Promise.resolve();
-    const resync = (trigger) => {
+    let problem;
+    const reconcile = (trigger) => {
       hearBoard().catch(() => {
         return;
       });
-      retry?.stop();
-      retry = undefined;
-      syncing = syncing.then(() => sync(trigger).then(() => void (failures = 0), () => {
-        const wait = RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)] ?? 30000;
-        retry = mod.after(wait, () => resync(trigger));
-      }));
-    };
-    sessions.current.beforeContextEnd(async () => {
-      if (!isOn)
+      rest?.stop();
+      rest = undefined;
+      if (isTrying) {
+        next = trigger;
         return;
-      return ask("/view", { history, session: String(sessions.current.id) }).then((view) => ({ summary: view }), (error) => {
+      }
+      isTrying = true;
+      pass(trigger).then(() => {
+        failures = 0;
+        problem = undefined;
+      }, (error) => {
+        problem = error instanceof Error ? error.message : String(error);
+        mod.log(`recall stays ${shownIn(chat())?.scope ?? "off"}, and the change goes again: ${problem} ${reasonFor(trigger)}`, { level: "warning" });
+      }).then(() => {
+        isTrying = false;
+        if (next !== undefined) {
+          const again = next;
+          next = undefined;
+          reconcile(again);
+        } else if (problem !== undefined)
+          rest = mod.after(RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)], () => reconcile(trigger));
+      });
+    };
+    const filtersChanged = () => {
+      if (isTrying || rest !== undefined)
+        look().catch(() => {
+          return;
+        });
+      else
+        reconcile("oneclaude filters change");
+    };
+    const isApplied = (wanted) => wanted === null ? chat() === null && chatIn(taken) === null : isFor(taken, wanted);
+    const appliesInTime = (wanted) => new Promise((resolve) => {
+      const end = (answer) => {
+        watching.delete(check);
+        timer.stop();
+        resolve(answer);
+      };
+      const check = () => void wanted.then((chosen) => isApplied(chosen) && end(true), () => {
+        return;
+      });
+      const timer = mod.after(REPLY_WAITS_MS, () => end(false));
+      watching.add(check);
+      check();
+    });
+    sessions.current.beforeContextEnd(async () => {
+      const on = chat();
+      if (on === null)
+        return;
+      return ask("/view", { history: on.history, session: String(sessions.current.id) }).then((view) => ({ summary: view }), (error) => {
         mod.log(`Claude Code compacts this session itself, as total recall's program did not answer with the chat's view: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" });
         return;
       });
@@ -9365,14 +9438,14 @@ var totalrecall = defineMod({
       if (process !== undefined && process.status !== "running" && !process.hasBackgroundWork && !await hasOwnTurnOpen(process))
         await endBranch();
     };
-    const look = () => {
+    const lookForEnd = () => {
       lookAgain(REDIRECT_WAITS_MS);
       endUnused().catch(() => {
         return;
       });
     };
     const lookAgain = (ms) => {
-      mod.after(ms, look);
+      mod.after(ms, lookForEnd);
     };
     sessions.get(sessions.current.id).then(({ process }) => {
       hasOwnTurnOpen(process).then((isOpen) => isOpen || release(isMain)).catch((error) => mod.log(`the threads this session worked on stay its own until its next turn ends: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" }));
@@ -9380,7 +9453,7 @@ var totalrecall = defineMod({
       if (left > 0)
         lookAgain(left);
       else
-        look();
+        lookForEnd();
     }, () => lookAgain(REDIRECT_WAITS_MS));
     let compactedAt;
     sessions.current.onTurnEnd(async (turn) => {
@@ -9391,7 +9464,7 @@ var totalrecall = defineMod({
         return;
       }
       release(isMain);
-      if (!isOn)
+      if (chat() === null)
         return;
       const contexts = (await sessions.current.contexts()).length;
       if (compactedAt === contexts)
@@ -9413,18 +9486,33 @@ var totalrecall = defineMod({
           return `${NAME} takes global, user, project, local, or off, and linear or branched, not ${unknown}.`;
         const asked = positionals.find((word) => word === "off" || MEMORIES.includes(word));
         const lines = positionals.find((word) => LINES.includes(word));
-        const agent = (await agentRecall()).memory;
-        const memory = asked ?? (lines !== undefined && isOn ? undefined : isOn ? "off" : agent !== undefined && agent !== "off" ? agent : "global");
-        await remember({ ...memory === undefined ? {} : { memory }, ...lines === undefined ? {} : { history: lines } });
-        await sync("/totalrecall");
-        return isOn ? `Total recall is on. This session's history is ${history}${isBranched ? ", branched" : ""}.` : "Total recall is off in this session.";
+        const [entry, agent] = await Promise.all([storedEntry(), agentRecall()]);
+        const set = entry.memory ?? agent.memory ?? "off";
+        const chosen = () => {
+          if (lines === undefined && chatIn(taken) !== null)
+            return "off";
+          if (set !== "off")
+            return;
+          return agent.memory !== undefined && agent.memory !== "off" ? agent.memory : "global";
+        };
+        const memory = asked ?? chosen();
+        if (memory !== undefined || lines !== undefined)
+          await sessions.current.update({ metadata: { ...entry, ...memory === undefined ? {} : { memory }, ...lines === undefined ? {} : { history: lines } } });
+        reconcile("/totalrecall");
+        const wanted = wantedChat();
+        if (await appliesInTime(wanted)) {
+          const on = await wanted;
+          return on === null ? "Total recall is off in this session." : `Total recall is on. This session's history is ${on.history}${on.branched === true ? ", branched" : ""}.`;
+        }
+        const now = await memoryOf();
+        return `Total recall is set to ${now.memory ?? "off"}${now.memory !== undefined && now.isBranched ? ", branched" : ""} in this session, and applies as soon as oneclaude has it.${problem === undefined ? "" : ` The last try failed: ${problem}`}`;
       }
     }));
-    sessions.current.onSessionStart(() => resync("SessionStart"));
+    sessions.current.onSessionStart(() => reconcile("SessionStart"));
     (async () => {
       for await (const event of sessions.current.subscribe())
         if (event.kind === "change" && event.part === "metadata")
-          resync("metadata change");
+          reconcile("metadata change");
     })().catch((error) => mod.log(`stopped hearing metadata changes: ${String(error)}`));
     let agentChanges = 0;
     agents.onChange(() => {
@@ -9434,14 +9522,14 @@ var totalrecall = defineMod({
           return;
         for (const [type, recall] of changed)
           read.set(type, Promise.resolve(recall));
-        resync("agent file change");
+        reconcile("agent file change");
       }, (error) => mod.log(`recall keeps each agent's settings from before an agent file changed, as reading the agent files failed: ${String(error)}`, { level: "warning" }));
     });
-    resync("setup");
+    reconcile("setup");
   }
 });
 
-// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-98vTLW/release/hooks/register.ts
+// ../../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sgHyxi/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

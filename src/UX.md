@@ -1,7 +1,7 @@
 # The prompt
 
 ## Run `/totalrecall`
-Sees: a reply that says whether recall is on, and which history the session uses
+Sees: a reply that says whether recall is on, and which history the session uses. When the pool does not have the change after 1 s, a reply that the choice is saved and applies as soon as it does
 Goes to: stays
 
 # An agent file
