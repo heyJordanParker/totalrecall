@@ -2,6 +2,12 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.11.3]
+
+### Fixed
+- A turn is no longer logged twice when Claude Code's recap, or a message you rewound past, had given up waiting for its summaries. Each message is now logged as it arrives, before the wait.
+- While a turn waits for summaries, the rest of it reads every earlier message, with the missing ones marked as not summarized yet. It read the chat as it was one turn before.
+
 ## [0.11.2]
 
 ### Fixed
