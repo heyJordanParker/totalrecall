@@ -117,7 +117,7 @@ The thread's first post holds this same list.
 - Two posts by a person and one by an agent, sent to one thread in the same second, reach one branch of a live session.
 - In a test instance, a second branch's inbox lists no thread the first one holds, and its verdict label there is refused.
 - No list, inbox, post, or message outside the agent shows more than one of it, and stopping it stops every branch.
-- For a day after the release, no thread has posts from two branches of one agent, and each revision Jarvis reviews has one verdict.
+- For a day after the release, no thread has replies from two branches of one agent, and each revision Jarvis reviews has one verdict.
 
 ## Revisions
 
@@ -126,3 +126,4 @@ The thread's first post holds this same list.
 - 3: Jordan's correction is the requirement: one agent to everyone outside. The table under UX changes names every place a branch shows today, and whose half closes it. Step 1 is released in 0.11.2.
 - 4: one Done-when list, the same here and in the thread's first post.
 - 5: what the build found. `inbox catch-up` is refused in a branch, a linear session registers no listener, and the row for a deleted holder goes, because cmod tells a mod nothing of it and nobody has hit it.
+- 6: the last Done-when line counts replies, not posts. A branch may open a thread that another branch then answers, and that is still one answer.
