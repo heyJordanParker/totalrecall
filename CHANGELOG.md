@@ -6,6 +6,7 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 
 ### Fixed
 - Mail to a branched session no longer waits while a branch for another conversation starts. A branch that started slowly held every later message for up to 16 minutes, and some messages were answered twice.
+- Sessions with recall answer again within seconds after the connection to the chat's computer drops. Each drop, however short, stopped the summaries for 30 seconds, and every turn waits for them.
 
 ## [0.9.1]
 

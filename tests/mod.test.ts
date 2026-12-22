@@ -29,12 +29,13 @@ const records = (fields: Record<string, Record<string, unknown>>): void => {
 }
 const asBranchOf = (source: string): void => records({ 'test-session': { forkedFrom: SessionId.parse(source), agent: AGENT }, [source]: { agent: AGENT } })
 
-const setup = (options: { folds?: object[]; lostLines?: number; setUpAt?: string; onDevice?: { id: string; name: string }; alsoOn?: { id: string; name: string };  isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string } = {}) => {
+const setup = (options: { folds?: object[]; lostPulls?: boolean[]; lostLines?: number; setUpAt?: string; onDevice?: { id: string; name: string }; alsoOn?: { id: string; name: string };  isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string } = {}) => {
   if (options.branchOf !== undefined) asBranchOf(options.branchOf)
   setSystemTime(new Date(options.setUpAt ?? '2025-12-31T00:00:00.000Z'))
   const filters: { method: string; input: object }[] = []
   const asked: { method: string; args: unknown[]; device: string }[] = []
   const folds = [...(options.folds ?? [])]
+  const lostPulls = [...(options.lostPulls ?? [])]
   const pulls: string[] = []
   const working: unknown[] = []
   let lostLines = options.lostLines ?? 0
@@ -55,6 +56,7 @@ const setup = (options: { folds?: object[]; lostLines?: number; setUpAt?: string
       if (path === '/fold') {
         pulls.push(String(input['session']))
         working.push(input['working'])
+        if (lostPulls.shift() === true) return { status: 502, text: 'The connection closed.' }
         return { status: 200, text: JSON.stringify(folds.shift() ?? { waitMs: 30_000 }) }
       }
       if (path === '/line') {
@@ -424,21 +426,27 @@ test('a session another session holds the folds for asks again only when the pro
   expect(tested.shown.debug.filter((line) => line.includes('summar'))).toEqual([])
 })
 
-test('a session whose program does not answer asks for folds again 30 seconds later, and logs it once', async () => {
-  const { tested } = setup({ isServing: false })
-  const later: (() => unknown)[] = []
+test('a session whose program does not answer asks for folds again after 1, 2, 4, 8, 16, then every 30 seconds, and logs it once until one is answered', async () => {
+  const { tested, pulls } = setup({ lostPulls: [true, true, true, true, true, true, true, false, true], folds: [{ waitMs: 20_000 }] })
+  const timers: { ms: number; fire: () => unknown }[] = []
   tested.fakes.clock.after = ((ms: number, fire: () => unknown) => {
-    if (ms === 30_000) later.push(fire)
-    const timer = ms === 30_000 ? undefined : setTimeout(fire, ms)
+    const timer = ms < 1000 ? setTimeout(fire, ms) : undefined
+    if (timer === undefined) timers.push({ ms, fire })
     return { cancel: () => clearTimeout(timer) }
   }) as never
+  const logged = (): number => tested.shown.debug.filter((line) => line.includes('summaries wait for the program')).length
   await tested.add({ type: Prompt, text: 'hello' })
   await tested.settle()
-  expect(later.length).toBeGreaterThan(0)
-  for (const fire of later.splice(0)) await fire()
-  await tested.settle()
-  expect(later.length).toBeGreaterThan(0)
-  expect(tested.shown.debug.filter((line) => line.includes('summaries wait for the program')).length).toBe(1)
+  const waits: number[] = []
+  for (let pull = 1; pull <= 9; pull += 1) {
+    expect(pulls.length).toBe(pull)
+    expect(logged()).toBe(pull === 9 ? 2 : 1)
+    const timer = timers.splice(0).at(-1)
+    waits.push(timer!.ms)
+    timer!.fire()
+    await tested.settle()
+  }
+  expect(waits).toEqual([1000, 2000, 4000, 8000, 16_000, 30_000, 30_000, 20_000, 1000])
 })
 
 test('a recall session’s compaction starts the new context from the chat’s view, and no model runs', async () => {

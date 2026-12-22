@@ -13,7 +13,6 @@ const COMPACT_AT = 0.8
 const REDIRECT_WAITS_MS = 600_000
 const SETTLE_SECONDS = 120
 const RETRY_MS = [1000, 2000, 4000, 8000, 16_000, 30_000]
-const FOLDS_DOWN_MS = 30_000
 
 const MEMORIES = ['global', 'user', 'project', 'local'] as const
 type Memory = (typeof MEMORIES)[number]
@@ -97,15 +96,14 @@ export const totalrecall = defineMod({
         result === undefined ? { isAnswered: false, reason: 'refused' } : result.isAnswered ? { isAnswered: true, text: result.text, usage: result.usage } : { isAnswered: false, reason: result.reason, ...('status' in result ? { status: result.status } : {}), usage: result.usage }
       await land(id, answer)
     }
-    let isFoldingDown = false
+    let failedPulls = 0
     const pullFolds = async (): Promise<void> => {
       for (;;) {
         const pulled = await ask<Pulled>('/fold', { session: String(sessions.current.id), working: [...working] }).then(
-          (next) => ((isFoldingDown = false), next),
+          (next) => ((failedPulls = 0), next),
           (error: unknown) => {
-            if (!isFoldingDown) mod.log(`summaries wait for the program, which did not hand one out: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })
-            isFoldingDown = true
-            return { waitMs: FOLDS_DOWN_MS }
+            if (failedPulls === 0) mod.log(`summaries wait for the program, which did not hand one out: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })
+            return { waitMs: RETRY_MS[Math.min(failedPulls++, RETRY_MS.length - 1)]! }
           },
         )
         if ('fold' in pulled) void fold(pulled.fold)
