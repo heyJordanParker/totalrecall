@@ -197,6 +197,7 @@ export class Filter {
 
   private async logFrom(history: string, items: readonly Item[], from: number): Promise<void> {
     const fresh = await Promise.all(items.slice(from).map((item) => this.named(history, item)))
+    if (from < items.length && this.matched(history, items) === items.length) return
     for (const item of fresh) this.log(history, item)
     this.sessions.keep(history, fresh.map((item) => item.key), from)
   }

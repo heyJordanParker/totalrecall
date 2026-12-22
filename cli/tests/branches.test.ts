@@ -165,3 +165,31 @@ test('a branch named by a long first line carries no space at the end of its nam
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: headers('copy'), body: body([said('[cto] Run the shell command date ten times, each as its own separate Bash call, one after another')]) }, { ...BRANCHED, copyOf: 's1' })
   expect(branches.opened('s1')[0]!.line).toStartWith('Branch "[cto] Run the shell command date ten times, each as its own separate Bash call," opened at 01:02.')
 })
+
+test('two branches of one session that wait for a summary at once each log their own messages, once', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'totalrecall-branches-'))
+  folders.push(folder)
+  let land = (): void => {}
+  const summary = new Promise<{ isAnswered: true; text: string }>((resolve) => (land = () => resolve({ isAnswered: true, text: 'user: a long thing' })))
+  const chat = new Chat(folder)
+  const compactor = new Compactor(chat, () => summary as never, () => Promise.resolve())
+  chat.listen(compactor)
+  const branches = new Branches(join(folder, 'branches'), chat)
+  const filter = new Filter(chat, compactor, new Sessions(join(folder, 'sessions')), new Senders(async () => { throw new Error('no cmod') }), () => false, branches)
+  chat.log('user', 'x'.repeat(600), [])
+  const send = (id: string, session: string, messages: unknown[]) => filter.request(DEVICE, { id, path: '/v1/messages', headers: headers(session), body: body(messages) }, { ...BRANCHED, copyOf: 's1' })
+  const call = (id: string) => [{ role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: `echo ${id}` } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `out ${id}` }] }]
+  const a = [said('work for a')]
+  const b = [said('work for b')]
+  const waiting = [send('a1', 'a', a), send('b1', 'b', b)]
+  await Bun.sleep(1)
+  const a2 = [...a, ...call('ta')]
+  await send('a2', 'a', a2)
+  land()
+  await Promise.all(waiting)
+  answer(filter, 'a2', { type: 'text', text: 'a is done' })
+  answer(filter, 'b1', { type: 'text', text: 'b is done' })
+  await Bun.sleep(5)
+  const texts = Array.from({ length: chat.total }, (_, id) => chat.message(id).text)
+  for (const text of ['work for a', 'out ta', 'a is done', 'work for b', 'b is done']) expect([text, texts.filter((t) => t === text).length]).toEqual([text, 1])
+})

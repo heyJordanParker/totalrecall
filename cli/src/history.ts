@@ -225,13 +225,20 @@ export const itemsOf = (message: ApiMessage, device: string, callOf: (id: string
   return items
 }
 
+const SKILL = /^\s*Base directory for this skill: /
+
+const isLoadedSkill = (blocks: readonly Block[]): boolean => {
+  const words = wordsOf(blocks)
+  return typedCommand(blocks) === undefined && words.length > 0 && words.every((block) => SKILL.test(textOf(block)))
+}
+
 export const turnStart = (messages: readonly ApiMessage[]): number => {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
     const message = messages[index]!
     const blocks = blocksOf(message)
     if (blocks.some(isNotice) && endsTurn(messages, index)) return index
     if (message.role !== 'user') continue
-    if (blocks.some((block) => block.type === 'tool_result')) continue
+    if (blocks.some((block) => block.type === 'tool_result') || isLoadedSkill(blocks)) continue
     if (wordsOf(blocks).length > 0 || blocks.some((block) => block.type === 'image') || blocks.some((block) => block.type === 'text' && PLUGIN_PROMPT.test(textOf(block)))) return index
   }
   return 0
