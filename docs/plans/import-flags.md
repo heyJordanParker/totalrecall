@@ -10,26 +10,43 @@ The words come from UniiChat's `/import [since <day>] [tools] [go]`. That is a c
 
 Source: the maintainer's report of the word `go`, in the work's thread, and a run of `totalrecall import --help`.
 
-## Modules
+## The program, `cli/`
 
-- The program, `cli/`: gets its `Module.md`, `Capabilities.md`, `UX.md`, and `Precedent.md`, which it lacks.
-  - Capabilities: the import lines below.
-  - Depends on: cmod, for sessions and the link to the chat's computer. The mod, `src/`, for the types both share.
-- The mod, `src/`: no change.
+It lacks its four Module files, so the work adds them.
 
-Overlaps: none. The mod's Capabilities are what a session does with the history. The program's are what is run in a terminal.
+### Capabilities
 
-## Capability changes
+What it does today, with no line changed:
 
-No Capability changes. The new `cli/Capabilities.md` lists what the program does today:
+- A person or an agent can bring past Claude Code and Codex chats into the history.
+- A person or an agent can bring a Claude.ai or ChatGPT export into the history.
+- A person or an agent can see what an import will bring in before it runs.
+- A person or an agent can leave out chats from before a day.
+- A person or an agent can bring in what Claude's tools did, beside what was said.
 
-```diff title="cli/Capabilities.md"
-+- A person or an agent can bring past Claude Code and Codex chats into the history.
-+- A person or an agent can bring a Claude.ai or ChatGPT export into the history.
-+- A person or an agent can see what an import will bring in before it runs.
-+- A person or an agent can leave out chats from before a day.
-+- A person or an agent can bring in what Claude's tools did, beside what was said.
+### Precedent
+
+UniiChat, as for the whole of totalrecall: what an import reads, lists, and writes.
+
+- Deviation: the command line copies apt's `install`. It lists what will change, asks `[Y/n]`, takes `--yes`, and stops with 1 when nobody can answer <- UniiChat's import is typed into its chat, and this one runs in a terminal.
+
+### API changes
+
+```diff title="cli/Module.md"
+-- `totalrecall import [since <day>] [tools] [<export>…] [go]`: brings past chats into the history
++- `totalrecall import [--since <day>] [--tools] [--yes] [<export>…]`: brings past chats into the history
++- `totalrecall import --help`: prints the flags
+ - `totalrecall serve`: keeps the chat, and answers its filter and its summaries
 ```
+
+### Depends on
+
+- cmod: the sessions an import reads, and the link to the computer that holds the chat
+- The mod, `src/`: the types both share
+
+## Overlaps
+
+none. The mod's Capabilities are what a session does with the history. The program's are what is run in a terminal.
 
 ## UX changes
 
@@ -64,12 +81,6 @@ No Capability changes. The new `cli/Capabilities.md` lists what the program does
 With no terminal to answer in and no `--yes`, it prints the list, then `Nothing imported. Add --yes to import without the question.`, and exits with 1.
 
 A word that is no flag and no file, `go` included, answers `There is no file named go.` and the usage.
-
-## Precedent
-
-UniiChat stays the Precedent of what an import reads, lists, and writes.
-
-- Deviation: the command line copies apt's `install`. It lists what will change, asks `[Y/n]`, takes `--yes`, and stops with 1 when nobody can answer <- UniiChat's import is typed into its chat, and this one runs in a terminal.
 
 ## Architecture
 
