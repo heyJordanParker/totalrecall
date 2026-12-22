@@ -1,4 +1,4 @@
-# A turn stops waiting on trips between two computers
+# A turn with recall starts at once
 
 ## Problem
 
@@ -13,13 +13,15 @@ A turn waits until every earlier message has its summary. I traced the program f
 
 In a replay with those numbers, half of the turns wait 104 s, and 23 of 117 never end their wait. So these trips are enough to cause the waits.
 
+Faster trips alone do not reach the Goal. With them, half of the turns in the replay still wait 24 s. A turn waits for the slowest summary before it, about 24 are in work when a turn opens, and Haiku takes up to 27 s for one. So a turn that starts in seconds cannot wait for summaries.
+
 Revision 1 capped a hand-out at 3 MiB, because cmod refused larger ones. It is released, and it stays.
 
 ## The program, `cli/`
 
 ### Capabilities
 
-No change:
+No line changes. What a turn shows does, for its newest messages only, as `Architecture` says:
 
 - A person or an agent can bring past Claude Code and Codex chats into the history.
 - A person or an agent can bring a Claude.ai or ChatGPT export into the history.
@@ -29,7 +31,14 @@ No change:
 
 ### Precedent
 
-UniiChat, as today. One deviation ends: today a summary waits until another with the same cached start is fully written, even when nearly all of that start is already cached. UniiChat waits only when no part of it is cached. The program will do the same.
+UniiChat, as today, with one deviation added and one ended.
+
+```diff title="cli/Precedent.md"
++- Deviation: a turn never waits for a summary. A message without one shows its first 512 bytes
++  <- many agents write to one chat at once here, so some summary is always in work.
+```
+
+UniiChat already keeps a message's first bytes as its line when the model writes none. The deviation that ends: today a summary waits until another with the same cached start is fully written, even when nearly all of that start is already cached. UniiChat waits only when no part of it is cached. The program will do the same.
 
 ### API changes
 
@@ -82,16 +91,20 @@ The length limit and its second ask are the program's today. The mod owns them o
 
 ## UX changes
 
-None.
+No screen changes. A person sees the first word come sooner.
 
 ## Architecture
 
-1. **Precedent:** one, UniiChat. Both changes to the order of work bring the code closer to it.
+1. **Precedent:** one, UniiChat. The turn that does not wait departs from it, so Jordan decides that part.
 2. **Does it still hold?** Yes. The tree, the 512-byte lines, the first ask, and the five tries stay.
-3. **From first principles:** a line needs its source, the view, and the model. Only the finished line belongs in the chat, so only it needs the trip.
-4. **Does today's Architecture support it?** No. The program judged a line's length, though the session that can fix it is on another computer. So the loop moves.
+3. **From first principles:** a turn needs what was said before it. The message itself is stored the moment it is logged, so a turn can show it without its summary. A summary needs its source, the view, and the model, and only the finished line needs the trip.
+4. **Does today's Architecture support it?** No. The filter holds each turn until the last summary is written, and the program judges a line's length though the session that can fix it is on another computer. The hold goes, and the loop moves.
 
-The changes, by what each saves:
+**Part 1, the turn does not wait.** `cli/src/filter.ts` stops waiting for summaries when a turn opens. `Chat.rendered` in `cli/src/chat.ts` shows a message with no line as its first 512 bytes, under the same id, so `zoom` opens it whole. The turn keeps that view until it ends, and the next turn shows the summary. A session that joins with a long history still runs on its own context until that history is summarized, as today.
+
+What a turn loses: for about 24 of the newest messages, of every agent in the chat, it reads the start of the message where today it reads a summary of all of it.
+
+**Part 2, fewer trips.** This keeps that number small. In the replay a turn opens with 24 lines missing with these changes, and 73 without them:
 
 - **The mod asks again itself.** A line that is too long costs one more model call and no trip.
 - **The second ask cuts at 440 bytes.** On 13 real lines that were too long, 3 stayed over 512 when told 512, and none when told 440.
@@ -104,21 +117,21 @@ Not taken: a first ask at 440. It halves the long lines, but every line in memor
 
 ## Verification
 
-1. A test in `tests/mod.test.ts`: a model that answers 600 bytes, then 430, sends one `/line`, with the second text. It fails today.
-2. A test in `cli/tests/folds.test.ts`: with a cached start, two summaries whose starts grew by one block go out together. It fails today.
-3. `bun test tests/cache.test.ts` in `cli/`: summaries still read at least 95% of their input from the cache. My trial read 96.8%.
-4. A second trace of a busy session, as in the Problem: no `/line` over 512 bytes comes twice for one summary.
+1. A test in `cli/tests/filter.test.ts`: with a model that never answers, a turn gets its view at once, and a message with no summary shows its first 512 bytes. It fails today.
+2. A test in `tests/mod.test.ts`: a model that answers 600 bytes, then 430, sends one `/line`, with the second text. It fails today.
+3. A test in `cli/tests/folds.test.ts`: with a cached start, two summaries whose starts grew by one block go out together. It fails today.
+4. `bun test tests/cache.test.ts` in `cli/`: turns and summaries still read at least 95% of their input from the cache. My trial of part 2 read 98.8% and 96.8%. Part 1 is not tried yet.
 
 ## Done when
 
-Before the release, on a test copy with its own chat:
+Before the release, on a test copy with its own chat, at 2 messages a second:
 
-- The replay with the measured numbers has no turn that reaches the 120 s limit, and 9 in 10 wait under 31 s. Today half wait 104 s. In my trial half waited 24 s, 9 in 10 waited 30.4 s or less, and the longest waited 36.5 s.
-- A session with 60 summaries in work gets the next hand-out within 2 s.
-
-What stays: a turn waits for the slowest summary before it, and Haiku took up to 27 s for one.
+- No turn waits for a summary. Today half wait 104 s in the replay.
+- The program answers each turn's request within 1 s.
+- Half of the turns open with 25 lines missing or fewer.
 
 ## Revisions
 
 - 1: caps a hand-out at 3 MiB. Released.
 - 2: the trips, found by tracing the running program.
+- 3: a turn does not wait at all, as faster trips still leave a wait of 24 s.
