@@ -1,10 +1,10 @@
-import { agents, board, commands, defineMod, device, http, longestMs, model, Note, Prompt, provide, Reply, SessionId, sessions, ToolCall, ToolResult, type Agent, type Mail, type Message, type Session, type Turn } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, board, commands, defineMod, device, http, longestMs, model, Note, Prompt, provide, providers, Reply, SessionId, sessions, ToolCall, ToolResult, type Agent, type Mail, type Message, type Session, type Turn } from '../node_modules/@cmodjs/core/mod.js'
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
 import { page } from './clip.js'
 import { holderOf, TwoChats, type Reach } from './holder.js'
-import type { Block, Device, FilterMetadata, FoldAnswer, HandedFold, Pulled, Zoom } from './protocol.js'
+import type { Block, Device, FilterMetadata, FoldAnswer, HandedFold, Pulled, Recall as Shown, Zoom } from './protocol.js'
 import { initialState } from './state.js'
 
 const NAME = 'totalrecall'
@@ -12,6 +12,7 @@ const FILTER = 'totalrecall/Filter'
 const COMPACT_AT = 0.8
 const REDIRECT_WAITS_MS = 600_000
 const SETTLE_SECONDS = 120
+const REPLY_WAITS_MS = 1000
 const RETRY_MS = [1000, 2000, 4000, 8000, 16_000, 30_000]
 
 const MEMORIES = ['global', 'user', 'project', 'local'] as const
@@ -29,6 +30,17 @@ const recallIn = (value: unknown): Recall => {
 }
 
 const recallOf = ({ settings: { recall, team, history } }: Agent): Recall => recallIn({ memory: recall, team, history })
+
+type Chat = Exclude<FilterMetadata, { readonly strip: true }>
+type Filter = { readonly name: string; readonly metadata?: Readonly<Record<string, unknown>> }
+
+const filterOf = (metadata: FilterMetadata) => ({ name: NAME, interface: FILTER, metadata, ...('strip' in metadata ? {} : { responses: true }), timeoutSeconds: SETTLE_SECONDS, failOpen: true })
+const mineIn = (filters: readonly Filter[]): Filter | undefined => filters.find(({ name }) => name === NAME)
+const isSame = (one: unknown, other: unknown): boolean => JSON.stringify(one) === JSON.stringify(other)
+const isFor = (filter: Filter | undefined, metadata: FilterMetadata): boolean =>
+  filter !== undefined && Object.entries(filterOf(metadata)).every(([key, value]) => isSame(value, filter[key as keyof Filter]))
+const chatIn = (filter: Filter | undefined): Chat | null => (filter === undefined || filter.metadata === undefined || 'strip' in filter.metadata ? null : (filter.metadata as Chat))
+const shownIn = (chat: Chat | null): Shown | null => (chat === null ? null : { scope: chat.history === 'everything' ? 'global' : (chat.history.split('/')[0] as Memory), isBranched: chat.branched === true })
 
 const spokenIn = (message: Message): string[] => {
   if (message.type === Prompt) return [`user: ${message.text}`]
@@ -118,14 +130,15 @@ export const totalrecall = defineMod({
     }
     void pullFolds()
 
-    const recalled = provide('totalrecall/Recall', {
-      state: () => {
-        const { recall } = mod.state.memory
-        return recall === null ? null : { scope: recall.memory, isBranched: recall.isBranched }
-      },
-    })
-
-    let history = 'everything'
+    let saved: Filter | undefined
+    let taken: Filter | undefined
+    const chat = (): Chat | null => chatIn(saved)
+    const chatOn = (): Chat => {
+      const on = chat()
+      if (on === null) throw new Error('total recall is off in this session.')
+      return on
+    }
+    const recalled = provide('totalrecall/Recall', { state: () => shownIn(chatIn(taken)) })
 
     const own = (): Recall => recallIn(sessions.current.metadata[NAME])
     const speaker = (): string => own().agent ?? sessions.current.agentType ?? 'claude'
@@ -156,11 +169,7 @@ export const totalrecall = defineMod({
       const memory = own().memory ?? agent.memory
       return { memory: memory === 'off' ? undefined : memory, team: own().team ?? agent.team, isBranched: (own().history ?? agent.history) === 'branched' }
     }
-    const remember = async (change: Recall): Promise<void> => {
-      const stored = recallIn((await sessions.get(sessions.current.id)).metadata[NAME])
-      await sessions.current.update({ metadata: { ...own(), ...stored, ...change } })
-    }
-
+    const storedEntry = async (): Promise<Recall> => ({ ...own(), ...recallIn((await sessions.get(sessions.current.id)).metadata[NAME]) })
 
     const historyOf = async (memory: Memory, team: string | undefined): Promise<string> => {
       if (memory === 'global') return 'everything'
@@ -189,8 +198,8 @@ export const totalrecall = defineMod({
           isDeferred: false,
           execute: async (input) => {
             const asked = input as Zoom
-            const subagent = typeof asked.id === 'string' ? await ask<string | null>('/agent', { history, name: asked.id }) : undefined
-            return typeof subagent === 'string' ? [{ type: 'text', text: await subagentChat(subagent, asked.at ?? 0) }] : ask<Block[]>('/zoom', { history, zoom: asked })
+            const subagent = typeof asked.id === 'string' ? await ask<string | null>('/agent', { history: chatOn().history, name: asked.id }) : undefined
+            return typeof subagent === 'string' ? [{ type: 'text', text: await subagentChat(subagent, asked.at ?? 0) }] : ask<Block[]>('/zoom', { history: chatOn().history, zoom: asked })
           },
         }),
       )
@@ -200,86 +209,131 @@ export const totalrecall = defineMod({
           description: 'The date and time of message id.',
           inputSchema: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] },
           isDeferred: false,
-          execute: async (input) => ask<string>('/date', { history, id: Number((input as { id: unknown }).id) }),
+          execute: async (input) => ask<string>('/date', { history: chatOn().history, id: Number((input as { id: unknown }).id) }),
         }),
       )
       hasTools = true
     }
 
-    let isOn = false
-    let isBranched = false
-    const sync = async (trigger: string): Promise<void> => {
-      const previous = mod.state.session.applied ?? null
-      let next = 'unknown'
-      let record = `Trigger: ${trigger}.`
-      const change = async () => {
-        const entry = sessions.current.metadata[NAME]
-        const agent = await agentRecall()
-        const { memory, team, isBranched: branched } = await memoryOf()
-        next = memory ?? 'off'
-        const call = memory !== undefined ? 'addFilter' : hasTools ? 'addFilter strip' : 'removeFilter'
-        record = `Trigger: ${trigger}. Session entry: ${JSON.stringify(entry ?? null)}. Agent ${own().agent ?? sessions.current.agentType ?? 'none'}: ${JSON.stringify(agent)}. Filter call: ${call}.`
-        const filter = (metadata: FilterMetadata): Promise<void> => mod.dependencies.oneclaude.addFilter({ name: NAME, interface: FILTER, metadata, responses: !('strip' in metadata), timeoutSeconds: SETTLE_SECONDS, failOpen: true })
-        if (memory === undefined) {
-          if (hasTools) await filter({ strip: true })
-          else if (previous !== 'off') await mod.dependencies.oneclaude.removeFilter({ name: NAME })
-          return { memory, isBranched: branched, history }
-        }
-        const nextHistory = await historyOf(memory, team)
-        addTools()
-        const copyOf = await branchParent()
-        await (holder ?? findHolder()).catch((error: unknown) => {
-          if (error instanceof TwoChats) throw error
-        })
-        await filter({
-          device: await deviceOf(),
-          history: nextHistory,
-          ...(memory === 'global' || team !== undefined ? { agent: speaker() } : {}),
-          ...(branched ? { branched: true } : {}),
-          ...(copyOf === undefined ? {} : { copyOf }),
-        })
-        return { memory, isBranched: branched, history: nextHistory }
-      }
-      const applied = await change().catch((error: unknown) => {
-        mod.log(`recall stays ${previous ?? 'off'}, as the change to ${next} failed: ${error instanceof Error ? error.message : String(error)} ${record}`, { level: 'warning' })
-        if (mod.state.memory.recall === null && previous !== null && previous !== 'off') {
-          mod.state.memory.recall = { memory: previous, isBranched: mod.state.session.isBranched }
-          recalled.tell('Change', {})
-        }
-        throw error
+    const wantedChat = async (): Promise<Chat | null> => {
+      const chatHolder = (holder ?? findHolder()).then(() => undefined, (error: unknown) => {
+        if (error instanceof TwoChats) throw error
       })
-      history = applied.history
-      isOn = applied.memory !== undefined
-      isBranched = applied.isBranched
-      const recall = applied.memory === undefined ? null : { memory: applied.memory, isBranched: applied.isBranched }
-      const hasChanged = JSON.stringify(recall) !== JSON.stringify(mod.state.memory.recall)
-      mod.state.memory.recall = recall
-      if (hasChanged) recalled.tell('Change', {})
-      mod.state.session.applied = applied.memory ?? 'off'
-      mod.state.session.isBranched = applied.isBranched
-      if (previous !== null && previous !== next && trigger !== '/totalrecall') mod.log(`recall went from ${previous} to ${next}. ${record}`, { level: 'warning' })
+      const asked = Promise.all([deviceOf(), branchParent(), chatHolder])
+      asked.catch(() => undefined)
+      const { memory, team, isBranched } = await memoryOf()
+      if (memory === undefined) return null
+      const [history, [from, copyOf]] = await Promise.all([historyOf(memory, team), asked])
+      return {
+        device: from,
+        history,
+        ...(memory === 'global' || team !== undefined ? { agent: speaker() } : {}),
+        ...(isBranched ? { branched: true } : {}),
+        ...(copyOf === undefined ? {} : { copyOf }),
+      }
     }
 
-    let failures = 0
-    let retry: { stop(): void } | undefined
-    let syncing: Promise<unknown> = Promise.resolve()
-    const resync = (trigger: string): void => {
-      retry?.stop()
-      retry = undefined
-      syncing = syncing.then(() =>
-        sync(trigger).then(
-          () => void (failures = 0),
-          () => {
-            const wait = RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)] ?? 30_000
-            retry = mod.after(wait, () => resync(trigger))
-          },
-        ),
-      )
+    const watching = new Set<() => void>()
+    const show = (now: { readonly saved: readonly Filter[]; readonly taken: readonly Filter[] }): void => {
+      const before = shownIn(chatIn(taken))
+      saved = mineIn(now.saved)
+      taken = mineIn(now.taken)
+      if (chat() !== null) addTools()
+      if (!isSame(before, shownIn(chatIn(taken)))) recalled.tell('Change', {})
+      for (const check of watching) check()
     }
+
+    const findFilters = async () => {
+      const [filters] = await providers('oneclaude/Filters')
+      if (filters === undefined) throw new Error('oneclaude has not started.')
+      filters.onChange(() => filtersChanged())
+      return filters
+    }
+    let filters: ReturnType<typeof findFilters> | undefined
+    let asks = 0
+    let shownAsk = 0
+    const look = async (): Promise<void> => {
+      const found = (filters ??= findFilters())
+      found.catch(() => {
+        if (filters === found) filters = undefined
+      })
+      const from = await found
+      const ask = ++asks
+      const now = await from.state()
+      if (ask < shownAsk) return
+      shownAsk = ask
+      show(now)
+    }
+
+    // A pass brings the filter oneclaude saved to the recall this session should have. It ends well only when the two match.
+    const pass = async (trigger: string): Promise<void> => {
+      const [hasLooked, wanted] = await Promise.all([look().then(() => true, () => false), wantedChat()])
+      const before = shownIn(chat())
+      const metadata: FilterMetadata | undefined = wanted ?? (saved !== undefined || hasTools ? { strip: true } : undefined)
+      if (hasLooked && (metadata === undefined || isFor(saved, metadata))) return
+      const failure = metadata === undefined ? undefined : await mod.dependencies.oneclaude.addFilter(filterOf(metadata)).then(() => undefined, (error: unknown) => ({ error }))
+      await look()
+      if (metadata !== undefined && !isFor(saved, metadata)) throw failure === undefined ? new Error('oneclaude did not keep the filter.') : failure.error
+      const [from, to] = [before?.scope ?? 'off', wanted === null ? 'off' : shownIn(wanted)?.scope]
+      if (from !== to) mod.log(`recall went from ${from} to ${to}. ${reasonFor(trigger)}`)
+    }
+    const reasonFor = (trigger: string): string => `Trigger: ${trigger}. Session entry: ${JSON.stringify(sessions.current.metadata[NAME] ?? null)}. Agent: ${own().agent ?? sessions.current.agentType ?? 'none'}.`
+
+    // The loop is trying while a pass runs, waiting while rest is set, and idle otherwise.
+    let isTrying = false
+    let next: string | undefined
+    let rest: { stop(): void } | undefined
+    let failures = 0
+    let problem: string | undefined
+    const reconcile = (trigger: string): void => {
+      rest?.stop()
+      rest = undefined
+      if (isTrying) {
+        next = trigger
+        return
+      }
+      isTrying = true
+      void pass(trigger).then(
+        () => {
+          failures = 0
+          problem = undefined
+        },
+        (error: unknown) => {
+          problem = error instanceof Error ? error.message : String(error)
+          mod.log(`recall stays ${shownIn(chat())?.scope ?? 'off'}, and the change goes again: ${problem} ${reasonFor(trigger)}`, { level: 'warning' })
+        },
+      ).then(() => {
+        isTrying = false
+        if (next !== undefined) {
+          const again = next
+          next = undefined
+          reconcile(again)
+        } else if (problem !== undefined) rest = mod.after(RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)]!, () => reconcile(trigger))
+      })
+    }
+    const filtersChanged = (): void => {
+      if (isTrying || rest !== undefined) void look().catch(() => undefined)
+      else reconcile('oneclaude filters change')
+    }
+
+    const isApplied = (wanted: Chat | null): boolean => (wanted === null ? chat() === null && chatIn(taken) === null : isFor(taken, wanted))
+    const appliesInTime = (wanted: Promise<Chat | null>): Promise<boolean> =>
+      new Promise((resolve) => {
+        const end = (answer: boolean): void => {
+          watching.delete(check)
+          timer.stop()
+          resolve(answer)
+        }
+        const check = (): void => void wanted.then((chosen) => isApplied(chosen) && end(true), () => undefined)
+        const timer = mod.after(REPLY_WAITS_MS, () => end(false))
+        watching.add(check)
+        check()
+      })
 
     sessions.current.beforeContextEnd(async () => {
-      if (!isOn) return undefined
-      return ask<string>('/view', { history, session: String(sessions.current.id) }).then(
+      const on = chat()
+      if (on === null) return undefined
+      return ask<string>('/view', { history: on.history, session: String(sessions.current.id) }).then(
         (view) => ({ summary: view }),
         (error: unknown) => {
           mod.log(`Claude Code compacts this session itself, as total recall's program did not answer with the chat's view: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })
@@ -392,7 +446,6 @@ export const totalrecall = defineMod({
       return author === undefined ? undefined : agentOf(author)
     }
 
-
     const contextStart = async (): Promise<string | undefined> => {
       const [first] = await (await sessions.current.context()).turns()
       return first === undefined ? undefined : (await first.messages()).at(-1)?.id
@@ -450,17 +503,17 @@ export const totalrecall = defineMod({
       const isOwnTurnOpen = process !== undefined && last !== undefined && last.openedAt >= process.startedAt && last.closedAt === undefined
       if (process !== undefined && process.status !== 'running' && !process.hasBackgroundWork && !isOwnTurnOpen) await endBranch()
     }
-    const look = (): void => {
+    const lookForEnd = (): void => {
       lookAgain(REDIRECT_WAITS_MS)
       void endUnused().catch(() => undefined)
     }
     const lookAgain = (ms: number): void => {
-      mod.after(ms, look)
+      mod.after(ms, lookForEnd)
     }
     void sessions.get(sessions.current.id).then(({ process }) => {
       const left = Math.min(REDIRECT_WAITS_MS, (process === undefined ? Date.now() : Date.parse(process.startedAt)) + REDIRECT_WAITS_MS - Date.now())
       if (left > 0) lookAgain(left)
-      else look()
+      else lookForEnd()
     }, () => lookAgain(REDIRECT_WAITS_MS))
 
     let compactedAt: number | undefined
@@ -470,7 +523,7 @@ export const totalrecall = defineMod({
         if (process !== undefined && turn.openedAt >= process.startedAt && !process.hasBackgroundWork) await endBranch()
         return
       }
-      if (!isOn) return
+      if (chat() === null) return
       const contexts = (await sessions.current.contexts()).length
       if (compactedAt === contexts) return
       const { contextWindow } = await sessions.current.usage()
@@ -490,18 +543,30 @@ export const totalrecall = defineMod({
           if (unknown !== undefined) return `${NAME} takes global, user, project, local, or off, and linear or branched, not ${unknown}.`
           const asked = positionals.find((word) => word === 'off' || MEMORIES.includes(word as Memory))
           const lines = positionals.find((word): word is Lines => LINES.includes(word as Lines))
-          const agent = (await agentRecall()).memory
-          const memory = asked ?? (lines !== undefined && isOn ? undefined : isOn ? 'off' : agent !== undefined && agent !== 'off' ? agent : 'global')
-          await remember({ ...(memory === undefined ? {} : { memory: memory as Memory | 'off' }), ...(lines === undefined ? {} : { history: lines }) })
-          await sync('/totalrecall')
-          return isOn ? `Total recall is on. This session's history is ${history}${isBranched ? ', branched' : ''}.` : 'Total recall is off in this session.'
+          const [entry, agent] = await Promise.all([storedEntry(), agentRecall()])
+          const set = entry.memory ?? agent.memory ?? 'off'
+          const chosen = (): Memory | 'off' | undefined => {
+            if (lines === undefined && chatIn(taken) !== null) return 'off'
+            if (set !== 'off') return undefined
+            return agent.memory !== undefined && agent.memory !== 'off' ? agent.memory : 'global'
+          }
+          const memory = (asked as Memory | 'off' | undefined) ?? chosen()
+          if (memory !== undefined || lines !== undefined) await sessions.current.update({ metadata: { ...entry, ...(memory === undefined ? {} : { memory }), ...(lines === undefined ? {} : { history: lines }) } })
+          reconcile('/totalrecall')
+          const wanted = wantedChat()
+          if (await appliesInTime(wanted)) {
+            const on = await wanted
+            return on === null ? 'Total recall is off in this session.' : `Total recall is on. This session's history is ${on.history}${on.branched === true ? ', branched' : ''}.`
+          }
+          const now = await memoryOf()
+          return `Total recall is set to ${now.memory ?? 'off'}${now.memory !== undefined && now.isBranched ? ', branched' : ''} in this session, and applies as soon as oneclaude has it.${problem === undefined ? '' : ` The last try failed: ${problem}`}`
         },
       }),
     )
 
-    sessions.current.onSessionStart(() => resync('SessionStart'))
+    sessions.current.onSessionStart(() => reconcile('SessionStart'))
     void (async () => {
-      for await (const event of sessions.current.subscribe()) if (event.kind === 'change' && event.part === 'metadata') resync('metadata change')
+      for await (const event of sessions.current.subscribe()) if (event.kind === 'change' && event.part === 'metadata') reconcile('metadata change')
     })().catch((error: unknown) => mod.log(`stopped hearing metadata changes: ${String(error)}`))
     let agentChanges = 0
     agents.onChange(() => {
@@ -509,10 +574,10 @@ export const totalrecall = defineMod({
       void Promise.all([...read.keys()].map(async (type) => [type, await readRecall(type)] as const)).then((changed) => {
         if (change !== agentChanges) return
         for (const [type, recall] of changed) read.set(type, Promise.resolve(recall))
-        resync('agent file change')
+        reconcile('agent file change')
       }, (error: unknown) => mod.log(`recall keeps each agent's settings from before an agent file changed, as reading the agent files failed: ${String(error)}`, { level: 'warning' }))
     })
 
-    resync('setup')
+    reconcile('setup')
   },
 })

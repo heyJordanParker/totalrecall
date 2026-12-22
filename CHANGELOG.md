@@ -2,6 +2,15 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.11.1]
+
+### Fixed
+- A session keeps its recall when cmod or oneclaude stalls or is force quit. It comes back by itself, also in sessions you don't type in. Before, it could stay off until you ran `/totalrecall` again.
+- The footer shows the recall the session really has, also right after a restart.
+- `/totalrecall` answers after 1 second when oneclaude stalls, and says that your choice is saved. Typed while the footer is still empty, it no longer turns off a recall you set.
+
+It needs oneclaude 0.15.0.
+
 ## [0.11.0]
 
 ### Changed

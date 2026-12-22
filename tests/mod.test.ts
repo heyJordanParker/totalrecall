@@ -7,6 +7,8 @@ import { totalrecall } from '../src/mod.js'
 
 const VIEW = '<chat>\n0+1|user: hello\n</chat>'
 
+type Oneclaude = { refusal?: string; refused: number; calls: number; saved: object[]; taken: object[]; stall?: 'before it saves' | 'once it saved'; stalled: ((error: Error) => void)[] }
+
 type Agent = { name: string; settings: Record<string, string> }
 
 const POOL_HOST = { id: 'pool-host-id', name: 'pool-host' }
@@ -29,7 +31,7 @@ const records = (fields: Record<string, Record<string, unknown>>): void => {
 }
 const asBranchOf = (source: string): void => records({ 'test-session': { forkedFrom: SessionId.parse(source), agent: AGENT }, [source]: { agent: AGENT } })
 
-const setup = (options: { folds?: object[]; lostPulls?: boolean[]; lostLines?: number; setUpAt?: string; onDevice?: { id: string; name: string }; alsoOn?: { id: string; name: string };  isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string } = {}) => {
+const setup = (options: { folds?: object[]; lostPulls?: boolean[]; lostLines?: number; setUpAt?: string; onDevice?: { id: string; name: string }; alsoOn?: { id: string; name: string };  isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string; saved?: object; taken?: object } = {}) => {
   if (options.branchOf !== undefined) asBranchOf(options.branchOf)
   setSystemTime(new Date(options.setUpAt ?? '2025-12-31T00:00:00.000Z'))
   const filters: { method: string; input: object }[] = []
@@ -71,7 +73,22 @@ const setup = (options: { folds?: object[]; lostPulls?: boolean[]; lostLines?: n
     },
   }
   const ran: string[] = []
-  const oneclaude: { refusal?: string; refused: number } = { refused: 0 }
+  const oneclaude: Oneclaude = { refused: 0, calls: 0, saved: options.saved === undefined ? [] : [options.saved], taken: options.taken === undefined ? [] : [options.taken], stalled: [] }
+  const change = (): void => (tested.providers as unknown as { tell(event: string, payload: object): void }[])[0]!.tell('Change', {})
+  const pool = {
+    take: (): void => {
+      oneclaude.taken = oneclaude.saved
+      change()
+    },
+    refuse: (reason: string): void => {
+      oneclaude.saved = oneclaude.taken
+      change()
+      for (const stalled of oneclaude.stalled.splice(0)) stalled(new Error(reason))
+    },
+    passDeadline: (): void => {
+      for (const stalled of oneclaude.stalled.splice(0)) stalled(new Error('oneclaude.addFilter passed its 30 s deadline'))
+    },
+  }
   const agents = options.agents ?? []
   const files = Object.fromEntries(agents.map((agent) => [`/test/home/.agents/agents/${agent.name}.md`, `---\nname: ${agent.name}\ndescription: ${agent.name}\n${Object.entries(agent.settings).map(([key, value]) => `${key}: ${value}\n`).join('')}---\nYou are the ${agent.name}.\n`]))
   const tested = testMod(totalrecall, {
@@ -79,23 +96,25 @@ const setup = (options: { folds?: object[]; lostPulls?: boolean[]; lostLines?: n
     ...(options.state === undefined ? {} : { state: options.state }),
     ...(options.status === undefined ? (options.sessions === undefined ? {} : { sessions: options.sessions as never }) : { sessions: [{ id: 'test-session', isRunning: true, process: { pid: 4242, startedAt: options.processStartedAt ?? '2026-12-11T09:00:00.000Z', status: options.status, hasBackgroundWork: options.hasBackgroundWork ?? false }, ...(options.metadata === undefined ? {} : { metadata: options.metadata }), ...(options.messages === undefined ? {} : { messages: options.messages }) }, ...(options.sessions ?? [])] as never }),
     ...(options.mail === undefined ? {} : { mail: options.mail as never }),
-    ...(options.providers === undefined ? {} : { providers: options.providers as never }),
+    providers: [{ name: 'oneclaude/Filters', mod: 'oneclaude', methods: { state: () => ({ saved: oneclaude.saved, taken: oneclaude.taken }) } }, ...(options.providers ?? [])] as never,
     ...(options.isServing === false ? {} : { programs: (options.alsoOn === undefined ? [copy] : [copy, { ...copy, device: options.alsoOn }]) as never }),
     dependencies: {
       oneclaude: {
         addFilter: async (input: object) => {
+          oneclaude.calls += 1
           if (oneclaude.refusal !== undefined) {
             oneclaude.refused += 1
             throw new Error(oneclaude.refusal)
           }
-          filters.push({ method: 'addFilter', input })
-        },
-        removeFilter: async (input: object) => {
-          if (oneclaude.refusal !== undefined) {
-            oneclaude.refused += 1
-            throw new Error(oneclaude.refusal)
+          if (oneclaude.stall !== 'before it saves') {
+            filters.push({ method: 'addFilter', input: structuredClone(input) })
+            oneclaude.saved = [input]
           }
-          filters.push({ method: 'removeFilter', input })
+          if (oneclaude.stall !== undefined) {
+            if (oneclaude.stall === 'once it saved') change()
+            return new Promise<void>((_, reject) => void oneclaude.stalled.push(reject))
+          }
+          pool.take()
         },
       } as never,
     },
@@ -112,7 +131,27 @@ const setup = (options: { folds?: object[]; lostPulls?: boolean[]; lostLines?: n
     return {}
   }) as never
   tested.fakes.session.usage = (async () => ({ startedAt: Date.now(), context: { window: 1_000_000, breakdown: { agents: agents.map((agent) => ({ agentType: agent.name, source: 'userSettings' })) } }, rateLimits: [] })) as never
-  return { tested, filters, asked, ran, oneclaude, pulls, working, lines }
+  return { tested, filters, asked, ran, oneclaude, pool, pulls, working, lines }
+}
+
+const clockOf = (tested: ReturnType<typeof setup>['tested']) => {
+  let timers: { ms: number; fire: () => unknown }[] = []
+  tested.fakes.clock.after = ((ms: number, fire: () => unknown) => {
+    const immediate = ms < 1000 ? setTimeout(fire, ms) : undefined
+    const timer = { ms, fire }
+    if (immediate === undefined) timers.push(timer)
+    return { cancel: () => (clearTimeout(immediate), void (timers = timers.filter((each) => each !== timer))) }
+  }) as never
+  const rests = [1000, 2000, 4000, 8000, 16_000]
+  return {
+    rests: (): number[] => timers.map(({ ms }) => ms).filter((ms) => rests.includes(ms)),
+    pass: async (ms: number): Promise<void> => {
+      const due = timers.filter((timer) => timer.ms === ms)
+      timers = timers.filter((timer) => timer.ms !== ms)
+      for (const { fire } of due) fire()
+      await tested.settle()
+    },
+  }
 }
 
 const CHECKER = '5f0c8a52-7d4e-4c3b-9a61-2e8d4f1b7c90'
@@ -173,7 +212,7 @@ test('turning it off mid-session keeps the filter only to take its tools out', a
   const { tested, filters } = setup()
   await tested.type('/totalrecall')
   expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is off in this session.' })
-  expect(filters.at(-1)).toEqual({ method: 'addFilter', input: { name: 'totalrecall', interface: 'totalrecall/Filter', metadata: { strip: true }, responses: false, timeoutSeconds: 120, failOpen: true } })
+  expect(filters.at(-1)).toEqual({ method: 'addFilter', input: { name: 'totalrecall', interface: 'totalrecall/Filter', metadata: { strip: true }, timeoutSeconds: 120, failOpen: true } })
 })
 
 test('a session that runs an agent whose file sets a memory starts on that agent’s history', async () => {
@@ -271,24 +310,16 @@ test('a metadata change from outside the session turns recall on without /totalr
   expect(metadataOf(filters)['history']).toBe('everything')
 })
 
-test('after a reload whose first recall change fails, the badge shows the recall the session still runs', async () => {
-  const { tested, oneclaude } = setup({ status: 'ready', metadata: { totalrecall: { memory: 'user', history: 'branched' } }, state: { session: { applied: 'user', isBranched: true, conversations: {} } } })
-  oneclaude.refusal = 'oneclaude did not answer in time, so Claude Code went on without it.'
-  await tested.start()
-  await tested.settle()
-  const [recall] = await providers('totalrecall/Recall')
-  expect(await recall!.state()).toEqual({ scope: 'user', isBranched: true })
-})
+const shownRecall = async (): Promise<unknown> => (await providers('totalrecall/Recall'))[0]!.state()
 
-test('a recall change oneclaude refuses leaves the badge on the recall oneclaude still runs, and says why in the Log', async () => {
-  const { tested, filters, oneclaude } = setup()
+test('a recall change oneclaude refuses leaves the footer on the recall the pool took, and says why in the Log', async () => {
+  const { tested, oneclaude } = setup()
   await tested.type('/totalrecall')
-  oneclaude.refusal = 'oneclaude did not answer in time, so Claude Code went on without it.'
+  oneclaude.refusal = 'the pool refused it.'
   await sessions.current.update({ metadata: { memory: 'off' } })
   await tested.settle()
-  expect(metadataOf(filters)['history']).toBe('everything')
-  expect(tested.state.memory.recall).toEqual({ memory: 'global', isBranched: false })
-  expect(tested.shown.debug).toContain('totalrecall: recall stays global, as the change to off failed: oneclaude: oneclaude did not answer in time, so Claude Code went on without it. Trigger: metadata change. Session entry: {"memory":"off"}. Agent none: {}. Filter call: addFilter strip.')
+  expect(await shownRecall()).toEqual({ scope: 'global', isBranched: false })
+  expect(tested.shown.debug).toContain('totalrecall: recall stays global, and the change goes again: oneclaude: the pool refused it. Trigger: metadata change. Session entry: {"memory":"off"}. Agent: none.')
 })
 
 test('a recall change made while oneclaude installs lands once oneclaude is ready', async () => {
@@ -311,7 +342,10 @@ test('a recall change made while oneclaude installs lands once oneclaude is read
   await second()
   await second()
   expect(metadataOf(filters)).toEqual({ strip: true })
-  expect(tested.state.memory.recall).toBeNull()
+  let shown: unknown = 'unread'
+  void shownRecall().then((recall) => (shown = recall))
+  while (shown === 'unread') await second()
+  expect(shown).toBeNull()
   expect(tested.shown.debug.filter((line) => line.includes('recall stays'))).toEqual([])
 })
 
@@ -324,7 +358,7 @@ test('a session that runs an agent with no memory starts with total recall off',
   const { tested, filters } = setup({ agents: [{ name: 'architect', settings: { recall: 'user' } }] })
   await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'Explore' })
   await tested.settle()
-  expect(filters.every(({ method }) => method === 'removeFilter')).toBe(true)
+  expect(filters).toEqual([])
 })
 
 test('the session’s recall entry holds only the person’s settings, which recall running from an agent file never writes', async () => {
@@ -358,7 +392,7 @@ test('a session that never turned it on stays out of the filter', async () => {
   const { tested, filters } = setup()
   await tested.start()
   await tested.settle()
-  expect(filters.map(({ method }) => method)).toEqual(['removeFilter'])
+  expect(filters).toEqual([])
 })
 
 test('a session asks the model each fold its program hands out, and posts the model’s line back', async () => {
@@ -664,7 +698,7 @@ test('mail with no reply link from an agent the branched session wrote to in an 
 
 test('a reply to a branch that went to sleep before a reload resumes that branch instead of forking a new one', async () => {
   const { tested } = await branched({
-    state: { session: { applied: null, isBranched: false, conversations: { reviewer: 'child' } } },
+    state: { session: { conversations: { reviewer: 'child' } } },
     sessions: [{ id: 'child', isRunning: false, metadata: { totalrecall: { memory: 'user', history: 'branched' } } }],
     mail: [{ id: 3, session: SessionId.parse('reviewer'), from: SessionId.parse('test-session'), sender: SessionId.parse('child'), text: 'Shipped.' }],
   })
@@ -767,7 +801,7 @@ test('a Board post in a thread the branched session replied to in its running tu
   const { tested } = await branched({ sessions: [{ id: 'php', agent: 'ag_php', isRunning: true }], owners: { 'php-1': 'php' } })
   await tested.add({ type: Prompt, text: 'Review php-1' })
   setSystemTime(new Date('2026-01-01T00:00:10.000Z'))
-  await (tested.providers as unknown as { ask(event: string, payload: object): Promise<unknown> }[])[0]!.ask('Post', { session: 'test-session', action: 'reply', target: 'php-1', text: 'NOT ACCEPTED, one gap.' })
+  await (tested.providers as unknown as { ask(event: string, payload: object): Promise<unknown> }[])[1]!.ask('Post', { session: 'test-session', action: 'reply', target: 'php-1', text: 'NOT ACCEPTED, one gap.' })
   expect(await tested.raise.beforeMail(posted('php-1', 'php', 'Rev2 closes the gap.') as never)).toEqual({ type: Note })
 })
 
@@ -1033,21 +1067,15 @@ test('a fork with an agent of its own is no branch: it routes its mail and outli
 
 test('a recall change that fails at start is tried again until it lands, so the session never runs a turn without recall', async () => {
   const { tested, filters, oneclaude } = setup({ status: 'ready', metadata: { totalrecall: { memory: 'user' } } })
-  const timers: { ms: number; fire: () => unknown }[] = []
-  tested.fakes.clock.after = ((ms: number, fire: () => unknown) => {
-    const timer = ms < 1000 ? setTimeout(fire, ms) : undefined
-    if (timer === undefined) timers.push({ ms, fire })
-    return { cancel: () => clearTimeout(timer) }
-  }) as never
+  const clock = clockOf(tested)
   oneclaude.refusal = 'oneclaude did not answer in time, so Claude Code went on without it.'
   await tested.start()
   await tested.settle()
   expect(filters).toEqual([])
   delete oneclaude.refusal
-  for (const timer of timers.filter(({ ms }) => ms <= 1000)) await timer.fire()
-  await tested.settle()
+  await clock.pass(1000)
   expect(metadataOf(filters)['history']).toBe('user/claude')
-  expect(tested.state.memory.recall).toEqual({ memory: 'user', isBranched: false })
+  expect(await shownRecall()).toEqual({ scope: 'user', isBranched: false })
 })
 
 test('a reply asks cmod once for the mail it answers, so routing it waits on one lookup', async () => {
@@ -1058,9 +1086,209 @@ test('a reply asks cmod once for the mail it answers, so routing it waits on one
   expect(methods.filter((method) => method.endsWith(':3'))).toHaveLength(1)
 })
 
-test('a session whose recall was already off asks oneclaude for nothing when it starts again, so sessions without recall cost oneclaude no calls', async () => {
-  const { tested, filters } = setup({ status: 'ready', state: { session: { applied: 'off', isBranched: false, conversations: {} } } })
+const FILTERED = (metadata: object) => ({ name: 'totalrecall', interface: 'totalrecall/Filter', metadata, responses: true, timeoutSeconds: 120, failOpen: true })
+const STRIPPED = { name: 'totalrecall', interface: 'totalrecall/Filter', metadata: { strip: true }, timeoutSeconds: 120, failOpen: true }
+const PROJECT = { status: 'ready', metadata: { totalrecall: { memory: 'project' } } }
+const setMemory = (memory: string) => sessions.current.update({ metadata: { memory } })
+const startedProject = async (stall?: Oneclaude['stall']) => {
+  const set = setup(PROJECT)
+  const clock = clockOf(set.tested)
+  if (stall !== undefined) set.oneclaude.stall = stall
+  await set.tested.start()
+  await set.tested.settle()
+  return { ...set, clock }
+}
+
+test('idle: a pass whose filter oneclaude saved ends the loop, and a change of the wanted recall starts the next', async () => {
+  const { tested, oneclaude, clock } = await startedProject()
+  expect(oneclaude.calls).toBe(1)
+  expect(clock.rests()).toEqual([])
+  await setMemory('user')
+  await tested.settle()
+  expect(oneclaude.calls).toBe(2)
+  expect(await shownRecall()).toEqual({ scope: 'user', isBranched: false })
+})
+
+test('idle: a filter that leaves oneclaude later, as when the pool refuses it after a stall, is added again', async () => {
+  const { tested, oneclaude, pool } = await startedProject()
+  oneclaude.taken = []
+  pool.refuse('the pool refused it.')
+  await tested.settle()
+  expect(oneclaude.calls).toBe(2)
+  expect(await shownRecall()).toEqual({ scope: 'project', isBranched: false })
+})
+
+test('trying: a change of the wanted recall adds one more pass after the one under way, and never a second beside it', async () => {
+  const { tested, oneclaude, pool } = await startedProject('once it saved')
+  await setMemory('local')
+  await setMemory('user')
+  await tested.settle()
+  expect(oneclaude.calls).toBe(1)
+  delete oneclaude.stall
+  pool.passDeadline()
+  await tested.settle()
+  expect(oneclaude.calls).toBe(2)
+  expect(await shownRecall()).toEqual({ scope: 'user', isBranched: false })
+})
+
+test('trying: oneclaude’s Change starts no pass, and the footer follows it', async () => {
+  const { tested, oneclaude, pool } = await startedProject('once it saved')
+  expect(await shownRecall()).toBeNull()
+  pool.take()
+  await tested.settle()
+  expect(oneclaude.calls).toBe(1)
+  expect(await shownRecall()).toEqual({ scope: 'project', isBranched: false })
+})
+
+test('trying: a refusal waits 1, 2, 4, 8, 16, then 30 seconds between passes, and its Change shortens none of them', async () => {
+  const { tested, oneclaude, pool, clock } = await startedProject('once it saved')
+  for (const [index, ms] of [1000, 2000, 4000, 8000, 16_000].entries()) {
+    pool.refuse('the pool refused it.')
+    await tested.settle()
+    expect(oneclaude.calls).toBe(index + 1)
+    expect(clock.rests()).toEqual([ms])
+    await clock.pass(ms)
+    expect(oneclaude.calls).toBe(index + 2)
+  }
+  pool.refuse('the pool refused it.')
+  await tested.settle()
+  expect(clock.rests()).toEqual([])
+  await clock.pass(30_000)
+  expect(oneclaude.calls).toBe(7)
+})
+
+test('waiting: a change of the wanted recall starts a pass at once and stops the timer', async () => {
+  const { tested, oneclaude, pool, clock } = await startedProject('before it saves')
+  pool.passDeadline()
+  await tested.settle()
+  expect(clock.rests()).toEqual([1000])
+  delete oneclaude.stall
+  await setMemory('user')
+  await tested.settle()
+  expect(clock.rests()).toEqual([])
+  expect(oneclaude.calls).toBe(2)
+  expect(await shownRecall()).toEqual({ scope: 'user', isBranched: false })
+})
+
+test('waiting: oneclaude’s Change starts no pass, as the timer brings the next', async () => {
+  const { tested, oneclaude, pool, clock } = await startedProject('before it saves')
+  pool.passDeadline()
+  await tested.settle()
+  pool.take()
+  await tested.settle()
+  expect(oneclaude.calls).toBe(1)
+  expect(clock.rests()).toEqual([1000])
+})
+
+test('a call that passes its deadline with the filter saved is not made again, and the footer shows the recall once the pool takes it', async () => {
+  const { tested, oneclaude, pool, clock } = await startedProject('once it saved')
+  expect(await tested.callTool('zoom', { id: 0, n: 1 })).toEqual({ result: [{ type: 'text', text: '0+1|user: hello' }] })
+  expect(await tested.callTool('date', { id: 0 })).toEqual({ result: 'Friday' })
+  pool.passDeadline()
+  await tested.settle()
+  expect(clock.rests()).toEqual([])
+  expect(await shownRecall()).toBeNull()
+  pool.take()
+  await tested.settle()
+  expect(oneclaude.calls).toBe(1)
+  expect(await shownRecall()).toEqual({ scope: 'project', isBranched: false })
+})
+
+test('a call that passes its deadline with nothing saved is made again after the rest, and Claude has no zoom or date meanwhile', async () => {
+  const { tested, oneclaude, pool, clock } = await startedProject('before it saves')
+  const tools = (): unknown[] => tested.calls.filter(({ call }) => call === 'tool.register')
+  expect(tools()).toEqual([])
+  pool.passDeadline()
+  await tested.settle()
+  expect(oneclaude.calls).toBe(1)
+  delete oneclaude.stall
+  await clock.pass(1000)
+  expect(oneclaude.calls).toBe(2)
+  expect(tools()).toHaveLength(2)
+})
+
+for (const stall of ['before it saves', 'once it saved'] as const) {
+  test(`/totalrecall typed while oneclaude stalls ${stall} answers after 1 second and keeps project`, async () => {
+    const { tested, clock } = await startedProject(stall)
+    let reply: unknown
+    void tested.type('/totalrecall').then((answer) => (reply = answer))
+    while (!clock.rests().includes(1000)) await tested.settle()
+    expect(reply).toBeUndefined()
+    await clock.pass(1000)
+    while (reply === undefined) await tested.settle()
+    expect(reply).toMatchObject({ text: 'Total recall is set to project in this session, and applies as soon as oneclaude has it.' })
+    expect(sessions.current.metadata['totalrecall']).toEqual({ memory: 'project' })
+  })
+}
+
+test('/totalrecall with no words, set to project and shown as project, turns recall off', async () => {
+  const { tested } = await startedProject()
+  expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is off in this session.' })
+  expect(sessions.current.metadata['totalrecall']).toEqual({ memory: 'off' })
+})
+
+test('/totalrecall with no words, set to off while the footer still shows project, keeps off', async () => {
+  const { tested, oneclaude, clock } = await startedProject()
+  oneclaude.stall = 'once it saved'
+  await setMemory('off')
+  await tested.settle()
+  expect(await shownRecall()).toEqual({ scope: 'project', isBranched: false })
+  let reply: unknown
+  void tested.type('/totalrecall').then((answer) => (reply = answer))
+  while (!clock.rests().includes(1000)) await tested.settle()
+  await clock.pass(1000)
+  while (reply === undefined) await tested.settle()
+  expect(reply).toMatchObject({ text: 'Total recall is set to off in this session, and applies as soon as oneclaude has it.' })
+  expect(sessions.current.metadata['totalrecall']).toEqual({ memory: 'off' })
+})
+
+test('/totalrecall with no words, set to off and shown as off, turns on the recall of the agent’s file', async () => {
+  const { tested } = setup({ agents: [{ name: 'architect', settings: { recall: 'user' } }] })
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
+  await tested.settle()
+  await tested.type('/totalrecall off')
+  expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is on. This session\'s history is user/architect.' })
+})
+
+const savedProject = async (): Promise<object> => {
+  const { oneclaude } = await startedProject()
+  return oneclaude.saved[0]!
+}
+
+test('a restart shows the recall the pool took with nothing typed and no call, as after a force quit', async () => {
+  const filter = await savedProject()
+  const { tested, oneclaude } = setup({ ...PROJECT, saved: filter, taken: filter })
   await tested.start()
   await tested.settle()
-  expect(filters).toEqual([])
+  expect(await shownRecall()).toEqual({ scope: 'project', isBranched: false })
+  expect(await tested.callTool('date', { id: 0 })).toEqual({ result: 'Friday' })
+  expect(oneclaude.calls).toBe(0)
+})
+
+test('a restart during a try shows what the pool took, and Claude’s tools read the history oneclaude saved', async () => {
+  const filter = await savedProject()
+  const { tested, asked } = setup({ ...PROJECT, saved: filter, taken: FILTERED({ device: 'mac-studio:/', history: 'user/claude' }) })
+  await tested.start()
+  await tested.settle()
+  expect(await shownRecall()).toEqual({ scope: 'user', isBranched: false })
+  await tested.callTool('date', { id: 0 })
+  expect(asked.at(-1)!.args[0]).toStartWith('project/claude/')
+})
+
+test('a restart while waiting, with nothing saved, shows what the pool took until the filter is added again', async () => {
+  const { tested, oneclaude } = setup({ ...PROJECT, taken: FILTERED({ device: 'mac-studio:/', history: 'user/claude' }) })
+  oneclaude.stall = 'before it saves'
+  await tested.start()
+  await tested.settle()
+  expect(oneclaude.calls).toBe(1)
+  expect(await shownRecall()).toEqual({ scope: 'user', isBranched: false })
+  expect(tested.calls.filter(({ call }) => call === 'tool.register')).toEqual([])
+})
+
+test('a session whose recall was already off asks oneclaude for nothing when it starts again, so sessions without recall cost oneclaude no calls', async () => {
+  const { tested, oneclaude } = setup({ status: 'ready', metadata: { totalrecall: { memory: 'off' } }, saved: STRIPPED, taken: STRIPPED })
+  await tested.start()
+  await tested.settle()
+  expect(oneclaude.calls).toBe(0)
+  expect(await shownRecall()).toBeNull()
 })
