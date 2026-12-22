@@ -116,7 +116,7 @@ The thread's first post holds this same list.
 - Two posts by a person and one by an agent, sent to one thread in the same second, reach one branch of a live session.
 - In a test instance, a second branch's inbox lists no thread the first one holds, and its verdict label there is refused.
 - No list, inbox, post, or message outside the agent shows more than one of it, and stopping it stops every branch.
-- For a day after the release, no thread has replies from two branches of one agent, and each revision Jarvis reviews has one verdict.
+- Before the release, on the code it ships, in a test instance: three branches that each hold a thread are let onto one free thread at the same moment, three times over. Each time one branch gives the verdict and the reply, and the other two are refused both.
 
 ## Revisions
 
@@ -131,3 +131,4 @@ The thread's first post holds this same list.
   - Main no longer releases its threads at a restart. No turn of either agent was ever left open, and the next post already goes to a new branch.
   - The `beforeCall` listener is registered inside `pass`, the step that brings a session to its settings, which reports a failure and tries again. It was a separate call that dropped its error.
   - It keeps the rest. All 304 posts in 105 threads went to one branch per thread, 16 writes were refused in another branch's thread, and no thread got one answer twice.
+- 8: the last Done-when line is the run with three branches, on the code of the release and before it. It was a day of counting after the release (#th_2k3r5e42hgiz-3iy7pj).
