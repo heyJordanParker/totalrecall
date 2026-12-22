@@ -69,7 +69,7 @@ took none.
  ## Run `/totalrecall`
 -Sees: a reply that says whether recall is on, and which history the session uses
 +Sees: a reply that says whether recall is on, and which history the session uses. When the pool does not
-+  have the change after 10 s, a reply that the choice is saved and applies as soon as it does
++  have the change after 1 s, a reply that the choice is saved and applies as soon as it does
 ```
 
 ```diff title="/totalrecall with no words, while the footer shows no recall and the session is set to project"
@@ -83,7 +83,7 @@ took none.
 +  shows none until the pool took its first
 ```
 
-`/totalrecall` with no words always asks for the opposite of what the footer shows:
+The pool answers within 26 ms, so 1 s is a stall. `/totalrecall` with no words always asks for the opposite of what the footer shows:
 
 | The session is set to | The footer shows | `/totalrecall` with no words |
 | --- | --- | --- |
@@ -154,7 +154,7 @@ session's own context.
    - With it, the mod makes no second call, and the footer shows recall when `taken` has it.
    - Without it, the next call comes after the rest.
    - With it, `zoom` and `date` are there during the wait. Without it, they are not.
-   - In both, `/totalrecall` typed during the wait leaves the session set to project.
+   - In both, `/totalrecall` typed during the wait replies after 1 s and keeps project.
    - The mod restarts at each state of the loop, with `taken` set and nothing typed: the footer shows it, and
      the tools match `saved`.
 3. **oneclaude stalled, live:** a test instance with its own pool, the pool under SIGSTOP.
