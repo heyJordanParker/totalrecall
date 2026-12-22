@@ -4,7 +4,7 @@
 
 Jordan and every agent with recall wait two minutes on a turn while the chat has messages without a summary, and most of today's extra messages are repeats. On 12-22, 4,960 of the shared chat's 19,132 messages were repeats, and 3,551 of the project manager's 11,600. Each repeat costs a summary, and an agent that reads the chat finds the same work several times.
 
-Source: Jarvis in #th_6hznttmqtqcv-39drpj, and the same repeat in totalrecall's own chat: messages 1002 to 1067 came again as 1068 to 1133, 4 minutes later.
+Source: Jarvis in #th_6hznttmqtqcv-39drpj.
 
 What happens today, read in `cli/src/filter.ts` and reproduced in a test:
 
@@ -65,6 +65,7 @@ turn.view = view
 - `Chat.rendered` will take the message where the turn began, and show the chat up to there. So a turn never reads its own message in the view.
 - A late request of an older turn will no longer replace the newer turn's view.
 - While the turn waits, its later requests will read the chat up to their turn, with `not summarized yet` on the lines that are missing. Today they read the view of the turn before. Once the summaries come, the rest of the turn reads them.
+
 A message before the turn will be logged only when its session never logged it. This holds when the request differs from the record, as a branch's or a resumed session's does:
 
 ```ts title="cli/src/filter.ts, Filter.logFrom"
@@ -87,7 +88,7 @@ fresh.forEach((item, index) => {
 +  await this.logFrom(history, all, same)
 ```
 
-- `logFrom` keeps the line 0.11.2 added, which logs nothing when the record already holds every message of the request. It covers two requests that name their senders at the same moment.
+- `logFrom` keeps the line 0.11.2 added, which logs nothing when the record already holds every message of the request.
 
 | State | Key | Its one writer | What a restart of the program leaves |
 | --- | --- | --- | --- |
@@ -99,15 +100,13 @@ fresh.forEach((item, index) => {
 
 The repeats already in the chat stay, because its log is never rewritten, as in UniiChat.
 
-It is only in the program, so one install on the computer that holds the chat fixes every open session.
-
 ## Verification
 
 1. `bun test tests/filter.test.ts` in `cli/`: a request that gave up its wait logs nothing when the summary comes, and the next request adds only its own two messages. A Skill loaded in the middle of a turn leaves the tool result before it whole.
 2. `bun test tests/branches.test.ts` in `cli/`: two branches of one session wait at once, one gives up its wait, and every message of both is logged once.
 3. `bun test tests/filter.test.ts` in `cli/`: the program is killed while a request waits, and the chat holds that request's message once, before and after the session's next request.
 4. `bun test tests/filter.test.ts` in `cli/`, after a request gave up its wait: a compaction logs nothing twice, a rewind past that request loses no message, and the later requests of its turn read the summaries once they come.
-5. `bun test tests/filter.test.ts` in `cli/`, the three tests named `LATE`: a recap gives up its wait and the person goes on, and a rewind passes a request that gave up and then does work. Each message is logged once. Both fail on 0.11.2 at b8489ed. The third, a recap that finishes in time, passes on both.
+5. `bun test tests/filter.test.ts` in `cli/`, the three tests named `LATE`: a recap gives up its wait and the person goes on, and a rewind passes a request that gave up and then does work. Each message is logged once.
 6. `bun test tests/filter.test.ts` in `cli/`, four tests. The first three fail on 0.12.1:
    - A branch whose conversation lost one of two parallel calls logs only what is new.
    - A resumed session whose conversation lost one of them does the same.
@@ -127,4 +126,4 @@ The two-minute waits are proven in #th_6hznttmqtqcv, not here.
 ## Revisions
 
 - 1 to 5: released in 0.11.2 and 0.11.3. 6 to 10: released in 0.12.3.
-- 11: a turn that is under way logs no message again, and every check runs before the release (#th_2k3r5e42hgiz-3iy7pj).
+- 11 and 12: a turn that is under way logs no message again, and every check runs before the release (#th_2k3r5e42hgiz-3iy7pj).
