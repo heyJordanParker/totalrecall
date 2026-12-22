@@ -4,6 +4,7 @@ import type { Tally } from './tally.ts'
 export const HOLD_MS = 30_000
 export const ANSWER_MS = 600_000
 const POLL_MS = 20_000
+export const PULL_BYTES = 3 * 1024 * 1024
 
 export type Model = (fold: Fold) => Promise<FoldAnswer>
 
@@ -33,7 +34,7 @@ export class Folds {
     if (this.holder !== undefined && this.holder.session !== session && now - this.holder.at < HOLD_MS) return { waitMs: HOLD_MS }
     this.holder = { session, at: now }
     this.reclaim((each) => now - each.handedAt >= ANSWER_MS || working?.includes(each.id) === false)
-    const [first, ...rest] = this.waiting.splice(0, takesAll ? this.waiting.length : 1).map((next) => {
+    const [first, ...rest] = this.waiting.splice(0, takesAll ? this.fitting() : 1).map((next) => {
       next.handedAt = now
       this.handed.set(next.id, next)
       return { ...next.fold, id: next.id }
@@ -67,6 +68,13 @@ export class Folds {
     if (at !== -1) this.waiting.splice(at, 1)
     this.tally.add('summaries', answer.usage)
     fold.resolve(answer)
+  }
+
+  // cmod refuses an answer over 4 MiB, and a refused pull asks for the same folds again.
+  private fitting(): number {
+    let bytes = 0
+    const over = this.waiting.findIndex(({ fold }, index) => (bytes += Buffer.byteLength(JSON.stringify(fold))) > PULL_BYTES && index > 0)
+    return over === -1 ? this.waiting.length : over
   }
 
   private reclaim(isLost: (handed: Waiting) => boolean): void {

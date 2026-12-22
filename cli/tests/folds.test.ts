@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Chat } from '../src/chat.ts'
 import { AT_ONCE, Compactor } from '../src/compactor.ts'
-import { ANSWER_MS, Folds, HOLD_MS } from '../src/folds.ts'
+import { ANSWER_MS, Folds, HOLD_MS, PULL_BYTES } from '../src/folds.ts'
 import { Tally } from '../src/tally.ts'
 import type { Fold } from '../../src/protocol.ts'
 
@@ -140,6 +140,30 @@ test('a session that takes all gets every fold that waits in one pull', async ()
   for (let k = 0; k < 5; k += 1) void folds.complete(FOLD)
   expect(await folds.pull('s1', [], { takesAll: true })).toEqual({ folds: [0, 1, 2, 3, 4].map((id) => ({ ...FOLD, id })) })
   expect(await folds.pull('s1', [0, 1, 2, 3, 4], { takesAll: true })).toEqual({ waitMs: 0 })
+})
+
+test('64 folds of a full chat go out in pulls cmod carries, in order, and none waits for another’s answer', async () => {
+  at(0)
+  const folds = new Folds(new Tally(), 10, 0)
+  const full: Fold = { ...FOLD, content: [{ type: 'text', text: 'é'.repeat(42_000) }] }
+  for (let k = 0; k < AT_ONCE; k += 1) void folds.complete(full)
+  const taken: number[] = []
+  for (let pulls = 0; taken.length < AT_ONCE && pulls < AT_ONCE; pulls += 1) {
+    const pulled = await folds.pull('s1', taken, { takesAll: true })
+    expect(Buffer.byteLength(JSON.stringify(pulled))).toBeLessThan(4 * 1024 * 1024)
+    if ('folds' in pulled) taken.push(...pulled.folds.map(({ id }) => id))
+  }
+  expect(taken).toEqual(Array.from({ length: AT_ONCE }, (_, id) => id))
+})
+
+test('a fold over the size of a pull goes out alone, and the next one follows it', async () => {
+  at(0)
+  const folds = new Folds(new Tally(), 10, 0)
+  const large: Fold = { ...FOLD, content: [{ type: 'text', text: 'x'.repeat(PULL_BYTES + 1) }] }
+  void folds.complete(large)
+  void folds.complete(FOLD)
+  expect(await folds.pull('s1', [], { takesAll: true })).toEqual({ folds: [{ ...large, id: 0 }] })
+  expect(await folds.pull('s1', [0], { takesAll: true })).toEqual({ folds: [{ ...FOLD, id: 1 }] })
 })
 
 test('folds handed out together and lost on their way go out again together, ahead of the folds behind them', async () => {
