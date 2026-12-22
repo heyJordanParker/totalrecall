@@ -2,15 +2,19 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
-## [0.12.1]
+## [0.12.2]
 
 ### Fixed
 - A session keeps its recall when cmod or oneclaude stalls or is force quit. It comes back by itself, also in sessions you don't type in. Before, it could stay off until you ran `/totalrecall` again.
 - The footer shows the recall the session really has, also right after a restart.
 - `/totalrecall` answers after 1 second when oneclaude stalls, and says that your choice is saved. Typed while the footer is still empty, it no longer turns off a recall you set.
-- A session that ends or reloads while it writes summaries loses none of them. Another session writes them. Before, the chat kept the first 512 bytes of each message in its summary's place.
 
 It needs oneclaude 0.15.1.
+
+## [0.12.1]
+
+### Fixed
+- A session that ends or reloads while it writes summaries loses none of them. Another session writes them. Before, the chat kept the first 512 bytes of each message in its summary's place.
 
 ## [0.12.0]
 
