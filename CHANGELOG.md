@@ -2,6 +2,14 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.11.0]
+
+### Changed
+- `totalrecall import` lists what it found and asks before it imports. The word `go` is gone, and `since` and `tools` are flags: `totalrecall import --since 2026-06-01 --tools`. Add `--yes` to import without the question, as a script or an agent does.
+
+### Fixed
+- `totalrecall import --help` prints how to use it. It failed, as it looked for a file with that name.
+
 ## [0.10.0]
 
 ### Changed

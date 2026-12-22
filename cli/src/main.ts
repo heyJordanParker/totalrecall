@@ -1,12 +1,13 @@
 import { mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { createInterface } from 'node:readline/promises'
 import { provide } from '@cmodjs/core/mod.js'
 import { connect, type Connection } from '@cmodjs/core/rpc.js'
 import { holderOf, type Reach } from '../../src/holder.ts'
 import type { Device } from '../../src/protocol.ts'
 import { AT_ONCE } from './compactor.ts'
 import { Histories } from './histories.ts'
-import { runImport } from './import.ts'
+import { HELP, importOptions, runImport } from './import.ts'
 import { Folds } from './folds.ts'
 import { filterOn, folding, homing, imports, recall } from './routes.ts'
 import { Tally } from './tally.ts'
@@ -89,6 +90,14 @@ const serve = async (data: string, cache: string): Promise<void> => {
   console.log(`unix:${socket}`)
 }
 
+const ask = async (question: string): Promise<string> => {
+  const terminal = createInterface({ input: process.stdin, output: process.stdout })
+  const ended = new Promise<string>((resolve) => terminal.once('close', () => resolve('n')))
+  const answer = await Promise.race([terminal.question(question), ended])
+  terminal.close()
+  return answer
+}
+
 const [command, argument] = process.argv.slice(2)
 const { CMOD_DATA: data, CMOD_CACHE: cache, CMOD_SESSION: session } = process.env
 if (command === '--version') console.log(VERSION)
@@ -97,16 +106,21 @@ else if (command === 'serve' && argument === undefined && data !== undefined && 
   await serve(own ?? data, own ?? cache)
 }
 else if (command === 'import') {
+  const args = process.argv.slice(3)
+  if (args.includes('--help')) {
+    console.log(HELP)
+    process.exit(0)
+  }
   process.env['CMOD_MOD'] = plugin.name
-  await connect()
-    .then(chat)
-    .then((post) => runImport(process.argv.slice(3), post, (line) => console.log(line), AT_ONCE))
+  await Promise.resolve(args)
+    .then(importOptions)
+    .then(async (options) => runImport(options, await connect().then(chat), (line) => console.log(line), AT_ONCE, process.stdin.isTTY && process.stdout.isTTY ? ask : undefined))
     .catch((error: unknown) => {
       console.error(`totalrecall import: ${error instanceof Error ? error.message : String(error)}`)
       process.exit(1)
     })
   process.exit(0)
 } else {
-  console.error('Usage: totalrecall serve, which cmod runs with CMOD_DATA and CMOD_CACHE | totalrecall import [since <YYYY-MM-DD>] [tools] [<export>…] [go]')
+  console.error('Usage: totalrecall serve, which cmod runs with CMOD_DATA and CMOD_CACHE | totalrecall import [--since <day>] [--tools] [--yes] [<export>…]')
   process.exit(2)
 }

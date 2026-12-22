@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
 import { Chat } from '../src/chat.ts'
-import { Imports, picked, runImport, sources, summaries, type Cmod, type Listed, type Message } from '../src/import.ts'
+import { importOptions, Imports, picked, runImport, sources, summaries, type Cmod, type Listed, type Message } from '../src/import.ts'
 import { Sessions } from '../src/sessions.ts'
 
 const folders: string[] = []
@@ -268,9 +268,14 @@ const leaving = (gone: Record<string, number>): { cmod: Cmod; reads: string[] } 
   }
 }
 
-const imported = async (cmod: Cmod, args: readonly string[], post?: (path: string) => Promise<unknown>): Promise<{ lines: string[]; keys: string[] }> => {
+const imported = async (
+  cmod: Cmod,
+  args: readonly string[],
+  { answer, post }: { answer?: string; post?: (path: string) => Promise<unknown> } = {},
+): Promise<{ lines: string[]; keys: string[]; asked: string[] }> => {
   const lines: string[] = []
   const keys: string[] = []
+  const asked: string[] = []
   const chat = async (path: string, body: object): Promise<unknown> => {
     if (path === '/imported') return { done: {}, logged: [], total: 0, waiting: 0 }
     if (post !== undefined) return post(path)
@@ -278,8 +283,12 @@ const imported = async (cmod: Cmod, args: readonly string[], post?: (path: strin
     keys.push(...sessions.map(({ key }) => key))
     return { messages: sessions.length }
   }
-  await runImport(args, chat, (line) => lines.push(line), 4, () => sources([], cmod, '/nowhere', {}))
-  return { lines, keys }
+  const ask = answer === undefined ? undefined : async (question: string): Promise<string> => {
+    asked.push(question)
+    return answer
+  }
+  await runImport(importOptions(args), chat, (line) => lines.push(line), 4, ask, () => sources([], cmod, '/nowhere', {}))
+  return { lines, keys, asked }
 }
 
 const LEFT_OUT = 'Left out The gone chat: cmod sessions: no session gone on any of your devices.'
@@ -291,12 +300,55 @@ test('a session that cannot be read is named and left out, and the others are co
 })
 
 test('a session deleted after it was counted is named and left out, and the others are imported', async () => {
-  const { lines, keys } = await imported(leaving({ gone: 2 }).cmod, ['go'])
+  const { lines, keys } = await imported(leaving({ gone: 2 }).cmod, ['--yes'])
   expect(keys).toEqual(['claude-code:first', 'claude-code:last'])
   expect(lines.filter((line) => line === LEFT_OUT)).toHaveLength(1)
 })
 
 test('a chat that does not take the import ends it', async () => {
-  const refused = imported(leaving({}).cmod, ['go'], async () => Promise.reject(new Error('The chat on server does not answer.')))
+  const refused = imported(leaving({}).cmod, ['--yes'], { post: async () => Promise.reject(new Error('The chat on server does not answer.')) })
   await expect(refused).rejects.toThrow('The chat on server does not answer.')
+})
+
+const EVERY = ['claude-code:first', 'claude-code:gone', 'claude-code:last']
+
+test.each(['', 'y', 'Y', 'yes'])('the answer "%s" imports what was listed', async (answer) => {
+  const { keys, asked } = await imported(leaving({}).cmod, [], { answer })
+  expect(asked).toEqual(['Do you want to import them? [Y/n] '])
+  expect(keys).toEqual(EVERY)
+})
+
+test.each(['n', 'no', 'what'])('the answer "%s" imports nothing', async (answer) => {
+  const { lines, keys } = await imported(leaving({}).cmod, [], { answer })
+  expect(keys).toEqual([])
+  expect(lines.at(-1)).toBe('Nothing imported.')
+})
+
+test('--yes imports with no question', async () => {
+  const { keys, asked } = await imported(leaving({}).cmod, ['--yes'], { answer: 'n' })
+  expect(asked).toEqual([])
+  expect(keys).toEqual(EVERY)
+})
+
+test('with nobody to answer, an import lists what it found and names --yes', async () => {
+  const { lines, keys } = await imported(leaving({}).cmod, [])
+  expect(keys).toEqual([])
+  expect(lines).toContain('Claude Code: 3 sessions, 3 new messages')
+  expect(lines.at(-1)).toBe('Nothing imported yet. Add --yes to import them.')
+})
+
+test('the flags and the export files are read in any order', () => {
+  const file = join(temporary(), 'export.zip')
+  writeFileSync(file, '')
+  expect(importOptions([file, '--tools', '--since', '2026-06-01', '--yes'])).toEqual({ since: '2026-06-01', tools: true, isYes: true, exports: [file] })
+  expect(importOptions([])).toEqual({ since: '', tools: false, isYes: false, exports: [] })
+})
+
+test.each([
+  [['go'], 'There is no file named go.'],
+  [['--since', 'June'], '--since takes a day, such as 2026-06-01.'],
+  [['--everything'], "Unknown option '--everything'"],
+])('%j is refused with the usage', (args, reason) => {
+  expect(() => importOptions(args)).toThrow(reason)
+  expect(() => importOptions(args)).toThrow('Usage: totalrecall import')
 })

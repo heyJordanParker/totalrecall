@@ -1,6 +1,7 @@
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync, statSync, writeFileSync, renameSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
+import { parseArgs } from 'node:util'
 import { inflateRawSync } from 'node:zlib'
 import { LINE_BYTES, type Chat, type Entry, type Kind } from './chat.ts'
 import { pages } from '../../src/clip.ts'
@@ -363,15 +364,45 @@ export class Imports {
 
 const counted = (n: number): string => n.toLocaleString('en-US')
 
-const USAGE = 'Usage: totalrecall import [since <YYYY-MM-DD>] [tools] [<Claude or ChatGPT export .zip or conversations.json>…] [go]'
+const USAGE = 'Usage: totalrecall import [--since <day>] [--tools] [--yes] [<export>…]'
 
-export const runImport = async (args: readonly string[], post: (path: string, body: object) => Promise<unknown>, print: (line: string) => void, atWork: number, listed = sources): Promise<void> => {
-  const sinceAt = args.indexOf('since')
-  const since = sinceAt === -1 ? '' : (args[sinceAt + 1] ?? '')
-  if (sinceAt !== -1 && !/^\d{4}-\d{2}-\d{2}$/.test(since)) throw new Error(`since takes a day, such as 2026-06-01. ${USAGE}`)
-  const want: Want = { since, tools: args.includes('tools') }
-  const isGo = args.includes('go')
-  const exports = args.filter((arg, k) => !['go', 'tools', 'since'].includes(arg) && args[k - 1] !== 'since')
+export const HELP = `${USAGE}
+
+Bring past chats into total recall: this computer's Claude Code and Codex sessions,
+and each Claude or ChatGPT export you name, as its .zip or its conversations.json.
+It lists what it found, and asks before it imports.
+
+  --since <day>  Leave out what was said before a day, such as 2026-06-01.
+  --tools        Bring in what Claude's tools did too, beside what was said.
+  --yes          Import without the question.
+  --help         Print this.`
+
+export type ImportOptions = Want & { readonly isYes: boolean; readonly exports: readonly string[] }
+
+const flagsOf = (args: readonly string[]) => {
+  try {
+    return parseArgs({ args: [...args], allowPositionals: true, options: { since: { type: 'string', default: '' }, tools: { type: 'boolean', default: false }, yes: { type: 'boolean', default: false } } })
+  } catch (error) {
+    throw new Error(`${error instanceof Error ? error.message : String(error)}\n${USAGE}`)
+  }
+}
+
+export const importOptions = (args: readonly string[]): ImportOptions => {
+  const { values, positionals } = flagsOf(args)
+  if (args.some((arg) => arg.startsWith('--since')) && !/^\d{4}-\d{2}-\d{2}$/.test(values.since)) throw new Error(`--since takes a day, such as 2026-06-01.\n${USAGE}`)
+  const missing = positionals.find((path) => !existsSync(path))
+  if (missing !== undefined) throw new Error(`There is no file named ${missing}.\n${USAGE}`)
+  return { since: values.since, tools: values.tools, isYes: values.yes, exports: positionals }
+}
+
+export const runImport = async (
+  { isYes, exports, ...want }: ImportOptions,
+  post: (path: string, body: object) => Promise<unknown>,
+  print: (line: string) => void,
+  atWork: number,
+  ask: ((question: string) => Promise<string>) | undefined,
+  listed = sources,
+): Promise<void> => {
   const state = (await post('/imported', {})) as ImportState
   const logged = new Set(state.logged.map((session) => `claude-code:${session}`))
   const found = listed(exports)
@@ -411,8 +442,12 @@ export const runImport = async (args: readonly string[], post: (path: string, bo
     return
   }
   print(`About ${counted(summaries(state.total, sizes))} summaries for the compactor, ${atWork} at once. Turns never wait on them.`)
-  if (!isGo) {
-    print('Run the same command with go to import them.')
+  if (!isYes && ask === undefined) {
+    print('Nothing imported yet. Add --yes to import them.')
+    return
+  }
+  if (!isYes && !/^(y|yes)?$/i.test((await ask!('Do you want to import them? [Y/n] ')).trim())) {
+    print('Nothing imported.')
     return
   }
   wanted.sort((a, b) => a.start.localeCompare(b.start))
