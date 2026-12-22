@@ -4,7 +4,7 @@ import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
 import { page } from './clip.js'
 import { holderOf, TwoChats, type Reach } from './holder.js'
-import type { Block, Device, FilterMetadata, Fold, FoldAnswer, Pulled, Zoom } from './protocol.js'
+import type { Block, Device, FilterMetadata, FoldAnswer, HandedFold, Pulled, Zoom } from './protocol.js'
 import { initialState } from './state.js'
 
 const NAME = 'totalrecall'
@@ -86,7 +86,7 @@ export const totalrecall = defineMod({
           mod.after(RETRY_MS[Math.min(tries, RETRY_MS.length - 1)]!, () => void land(id, answer, tries + 1))
         },
       )
-    const fold = async ({ id, system, content, maxTokens, effort, thinking }: Fold & { readonly id: number }): Promise<void> => {
+    const fold = async ({ id, system, content, maxTokens, effort, thinking }: HandedFold): Promise<void> => {
       working.add(id)
       const result = await model.complete({ model: 'haiku', system: system as never, prompt: [{ role: 'user', content }], maxTokens, effort, thinking }).catch((error: unknown) => {
         mod.log(`a summary could not be asked of the model: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })
@@ -99,14 +99,15 @@ export const totalrecall = defineMod({
     let failedPulls = 0
     const pullFolds = async (): Promise<void> => {
       for (;;) {
-        const pulled = await ask<Pulled>('/fold', { session: String(sessions.current.id), working: [...working] }).then(
+        const pulled = await ask<Pulled>('/fold', { session: String(sessions.current.id), working: [...working], takes: 'all' }).then(
           (next) => ((failedPulls = 0), next),
           (error: unknown) => {
             if (failedPulls === 0) mod.log(`summaries wait for the program, which did not hand one out: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })
             return { waitMs: RETRY_MS[Math.min(failedPulls++, RETRY_MS.length - 1)]! }
           },
         )
-        if ('fold' in pulled) void fold(pulled.fold)
+        if ('folds' in pulled) for (const each of pulled.folds) void fold(each)
+        else if ('fold' in pulled) void fold(pulled.fold)
         else if (pulled.waitMs > 0) {
           mod.after(pulled.waitMs, () => void pullFolds())
           return

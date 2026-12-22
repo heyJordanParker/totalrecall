@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.9.3]
+
+### Fixed
+- Sessions with recall answer sooner while many of them work at once. Every summary that waits now goes out together, up to 64 at a time. They went out one by one, and a turn could wait more than a minute for the ones before it.
+
 ## [0.9.2]
 
 ### Fixed
