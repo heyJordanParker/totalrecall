@@ -1,4 +1,4 @@
-# One branch works on each Board thread
+# An agent stays one agent, however many branches it runs
 
 ## Problem
 
@@ -11,6 +11,8 @@ What happens today, read in `src/mod.tsx`:
 - `conversationOf` picks the branch by who owns or wrote the post, never by its thread. A post by a person has no agent as its author, so it starts a new branch each time.
 - A branch opens the agent's whole inbox, finds a post that another branch got, and answers it.
 - Nothing stops a branch from writing in a thread that another branch works on.
+
+Jordan corrected the first proposal: "This leaks totalrecall internals (the copies) to the broader world", and then: "THE POINT OF BRANCHED HISTORY IS FOR THIS TO BE ONE FUCKIGN AGENT FOR THE OUTER F*CKING WORLD. FUNDAMENTALLY." So one agent to everyone outside is the requirement, and one branch for each thread is only how totalrecall meets it. On 12-22 the session list showed 333 sessions under Jarvis and 183 under the project manager.
 
 ## The totalrecall mod, `src/`
 
@@ -48,7 +50,18 @@ Who works on a thread is kept in totalrecall alone. The Board gets no holder, as
 
 ## UX changes
 
-None in totalrecall. In a thread, a person's second message reaches the branch that has the first.
+None in totalrecall's own UX.md. Everyone outside the agent, a person, another agent, the Board, and every list, meets one agent:
+
+| Outside the agent | Today | Once both halves run | Whose half |
+| --- | --- | --- | --- |
+| a person posts twice in one thread | two branches could answer, until 0.11.2 | one answer, which knows both posts | totalrecall, released in 0.11.2 |
+| a plan waits for its verdict | several branches can give one | one verdict | totalrecall, on cmod's `beforeCall` |
+| a person types into the agent about a thread a branch has | the main session answers there too | the main session hands the words to that branch, and one answer comes in the thread | totalrecall, on cmod's `beforeCall` |
+| a person opens the list of agents | every branch is a row | one row | cmod |
+| a person stops the agent | one session stops | every branch stops | cmod |
+| anyone writes to a branch's id | the branch answers as a second address | the agent gets it | cmod |
+
+No message, label, refusal, or list outside the agent names a branch. A refused write is seen only by the session that made it.
 
 ## Architecture
 
@@ -96,9 +109,11 @@ A conversation is a thread's id, or for other mail the agent that sent it, as to
 ## Done when
 
 - Checks 1 to 3 pass.
+- Each row of the table under UX changes is seen in the running product.
 - For a day after step 2 is released, no thread has posts from two branches of one agent, and each revision Jarvis reviews has one verdict.
 
 ## Revisions
 
 - 1: the first.
 - 2: main decides for every branch, on cmod's revision 2. So the record stays in main, and the program and its three new calls go. The key is released first, alone.
+- 3: Jordan's correction is the requirement: one agent to everyone outside. The table under UX changes names every place a branch shows today, and whose half closes it. Step 1 is released in 0.11.2.
