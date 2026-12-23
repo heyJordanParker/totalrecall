@@ -2,9 +2,9 @@
 
 ## Problem
 
-A person writes to an agent with branches, and totalrecall decides which of its sessions gets the message. For a message about a thread the main session works on, it asks cmod up to twice whether that session has a turn open. On this Mac those calls took 0.3 to 9 seconds on average, by session, since each session last loaded its plugins. Jordan expects a message to be sent within 0.25 seconds.
+A person writes to an agent with branches, and totalrecall decides which of its sessions gets the message. For a message about a thread the main session works on, it asks cmod up to twice whether that session has a turn open. On this Mac those calls took 0.1 to 9 seconds on average, by session, since each session last loaded its plugins. Jordan expects a message to be sent within 0.25 seconds.
 
-This is the only question left that is asked again for each such message. Who sent it, who its agent is, and what recall the agent has are each asked once and kept.
+This is the only question left that is asked again for a post in a Board thread. What recall the agent has, and whether this session is a branch, are each asked once and kept.
 
 It is the smaller part of the wait. In 229 messages to agents without branches, where totalrecall asks nothing for a message, 19% still took it over 0.25 seconds. cmod-claude-code's listener, which only reads the message's text, took over 0.25 seconds for 18% of the same messages. That part is the wait for the session itself, and #th_3knsmjd2x6br holds it.
 
