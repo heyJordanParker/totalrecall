@@ -165,6 +165,9 @@ async function readCmodVersion(files, store) {
 function dataFolder(store, name) {
   return `${store}/data/${checkedName(name)}`;
 }
+function sessionStatePath(data, session) {
+  return `${data}/sessions/${session}.json`;
+}
 function cacheFolder(env, name) {
   return `${xdgFolder(env, "XDG_CACHE_HOME", ".cache")}/${checkedName(name)}`;
 }
@@ -379,7 +382,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "33.8.0";
+var coreVersion = "33.13.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -4035,6 +4038,9 @@ var rpcCodes = {
   cancelled: -32800
 };
 
+// node_modules/@cmodjs/core/references.js
+var monthLength = 30 * 86400000;
+
 // node_modules/@cmodjs/core/runtime/interfaces.js
 var sessionsInterface = "cmod/Sessions";
 var devicesInterface = "cmod/Devices";
@@ -4198,6 +4204,39 @@ function createProviders({ name, call, changed, after, report, held, sessionOf }
 // node_modules/@cmodjs/core/runtime/held.js
 var heldLock = "Lock file is already being held";
 
+// node_modules/@cmodjs/core/runtime/session-files.js
+var writing = new Map;
+function sessionFiles(claude, data) {
+  const read = async (session) => {
+    const text = await claude.fs.read(sessionStatePath(data, session)).catch(ifMissing(undefined));
+    if (text === undefined)
+      return;
+    return JSON.parse(text);
+  };
+  const update = (session, change) => {
+    const path = sessionStatePath(data, session);
+    const turn = async () => {
+      const before = await read(session);
+      const after = change(before);
+      if (after === undefined)
+        return;
+      const copy = `${path}.${globalThis.crypto.randomUUID()}.tmp`;
+      await claude.fs.write(copy, JSON.stringify(after));
+      await claude.fs.rename(copy, path);
+    };
+    const previous = writing.get(path) ?? Promise.resolve();
+    const run = previous.then(turn, turn);
+    writing.set(path, run);
+    return run;
+  };
+  return {
+    read,
+    update,
+    get: async (session, key) => (await read(session))?.values[key],
+    set: (session, key, value) => update(session, (record) => ({ ...record, values: { ...record?.values, [key]: value } }))
+  };
+}
+
 // node_modules/@cmodjs/core/runtime/state.js
 var lifetimes = ["memory", "session", "project", "global"];
 var keptProjects = 20;
@@ -4220,13 +4259,15 @@ function readsOf(run) {
       outer?.add(read);
   }
 }
-function createState({ name, initial, session, root, claude, report, changed: redraw, forkParent }) {
+function createState({ name, initial, session, root, claude, report, changed: redraw, forkParent, data, runningSessions }) {
   const changed = (key) => {
     redraw(key);
     for (const listener of listeners.get(state) ?? [])
       listener();
   };
+  const files = sessionFiles(claude, data);
   const declared = declaredGroups(name, initial);
+  const hasSession = Object.keys(declared.session).length > 0;
   const current = copied(declared);
   let projectRoot = root;
   let sessionId = session;
@@ -4236,10 +4277,12 @@ function createState({ name, initial, session, root, claude, report, changed: re
     turn = Promise.allSettled([run]);
     return run;
   };
-  const ownersKey = (lifetime, key) => lifetime === "project" ? `${name}.${key}.projects.` : sessionKeyOf(name, key, "");
-  const storeKey = (lifetime, key, owner) => lifetime === "global" ? `${name}.${key}` : `${ownersKey(lifetime, key)}${owner}`;
+  const ownersKey = (key) => `${name}.${key}.projects.`;
+  const storeKey = (lifetime, key, owner) => lifetime === "global" ? `${name}.${key}` : lifetime === "project" ? `${ownersKey(key)}${owner}` : sessionKeyOf(name, key, owner);
   const read = (lifetime, key, owner) => claude.store.get(storeKey(lifetime, key, owner));
   const write = async (lifetime, key, value, owner, seen) => {
+    if (lifetime === "session")
+      return files.set(owner, key, value);
     const stored = storeKey(lifetime, key, owner);
     const before = await claude.store.get(stored);
     if (seen.value !== unread && JSON.stringify(before) !== JSON.stringify(seen.value))
@@ -4250,9 +4293,9 @@ function createState({ name, initial, session, root, claude, report, changed: re
         return;
       return claude.store.set(stored, value);
     }
-    await claude.store.delete(storeKey(lifetime, key, owner));
-    await claude.store.set(storeKey(lifetime, key, owner), value);
-    const owners = (await claude.store.keys()).filter((stored) => stored.startsWith(ownersKey(lifetime, key)));
+    await claude.store.delete(stored);
+    await claude.store.set(stored, value);
+    const owners = (await claude.store.keys()).filter((each) => each.startsWith(ownersKey(key)));
     for (const oldest of owners.slice(0, -keptProjects))
       await claude.store.delete(oldest);
   };
@@ -4285,27 +4328,48 @@ function createState({ name, initial, session, root, claude, report, changed: re
   };
   const transcriptsKey = `${name}.$transcripts.`;
   let recordedSession;
-  const forgetEndedSessions = async (current) => {
-    const stored = await claude.store.keys();
-    const ended = async (recorded) => {
-      const transcript = await claude.store.get(recorded);
-      return typeof transcript !== "string" || !await claude.fs.exists(transcript);
-    };
-    const owners = stored.filter((key) => key.startsWith(transcriptsKey) && key !== `${transcriptsKey}${current}`);
-    for (const recorded of owners) {
-      if (!await ended(recorded))
-        continue;
-      const owner = recorded.slice(transcriptsKey.length);
-      for (const value of stored.filter((key) => key.startsWith(`${name}.`) && key.endsWith(`.sessions.${owner}`)))
-        await claude.store.delete(value);
-      await claude.store.delete(recorded);
+  let forgetting = Promise.resolve();
+  const takeOld = async (owner, isMoved, stored) => {
+    const suffix = `.sessions.${owner}`;
+    const transcriptKey = `${transcriptsKey}${owner}`;
+    const keys = (stored ?? await claude.store.keys()).filter((key) => key.startsWith(`${name}.`) && key.endsWith(suffix) || key === transcriptKey).sort((one, other) => Number(one === transcriptKey) - Number(other === transcriptKey));
+    const values = {};
+    let transcript;
+    for (const key of keys) {
+      const value = await claude.store.get(key);
+      if (key.startsWith(transcriptsKey))
+        transcript = value;
+      else
+        values[key.slice(name.length + 1, -suffix.length)] = value;
     }
+    if (keys.length === 0)
+      return;
+    if (isMoved) {
+      await files.update(owner, (record) => record === undefined ? { ...typeof transcript === "string" ? { transcript } : {}, values } : undefined);
+      forgetting = forgetting.then(async () => {
+        for (const key of keys)
+          await claude.store.delete(key).catch(failed);
+      });
+    }
+    return values;
+  };
+  const readSession = async (owner) => (await files.read(owner))?.values ?? takeOld(owner, true);
+  const failed = (error) => report({ id: "state:move", message: "Could not move old values", error });
+  const moveOldSessions = async (current) => {
+    const stored = await claude.store.keys();
+    const owners = stored.flatMap((key) => key.startsWith(transcriptsKey) && key !== `${transcriptsKey}${current}` ? [key.slice(transcriptsKey.length)] : []);
+    if (owners.length === 0)
+      return;
+    const running = await runningSessions();
+    for (const owner of owners.filter((each) => !running.includes(each)).slice(0, 5))
+      await takeOld(owner, true, stored);
   };
   const loadGroups = async (only, next) => {
     const loaded = [];
+    const saved = only.includes("session") && hasSession ? await readSession(next.session) ?? {} : {};
     for (const lifetime of only) {
       for (const key of Object.keys(declared[lifetime]))
-        loaded.push([lifetime, key, lifetime === "memory" ? undefined : await read(lifetime, key, lifetime === "project" ? next.root : next.session)]);
+        loaded.push([lifetime, key, lifetime === "memory" ? undefined : lifetime === "session" ? saved[key] : await read(lifetime, key, next.root)]);
     }
     projectRoot = next.root;
     sessionId = next.session;
@@ -4314,13 +4378,13 @@ function createState({ name, initial, session, root, claude, report, changed: re
     changed();
   };
   const copySession = async (from, to) => {
-    for (const key of Object.keys(declared.session)) {
-      const saved = await read("session", key, from);
-      if (saved !== undefined)
-        await write("session", key, saved, to, { value: unread });
-    }
+    if (!hasSession)
+      return;
+    const saved = (await files.read(from))?.values ?? await takeOld(from, false) ?? {};
+    const values = Object.fromEntries(Object.entries(saved).filter(([key, value]) => value !== undefined && Object.hasOwn(declared.session, key)));
+    if (Object.keys(values).length > 0)
+      await files.update(to, (record) => record === undefined ? { values } : undefined);
   };
-  const hasSaved = async (owner) => (await claude.store.keys()).some((key) => key.startsWith(`${name}.`) && key.endsWith(`.sessions.${owner}`));
   const group = (lifetime) => new Proxy(current[lifetime], {
     get(target, key) {
       if (typeof key === "string")
@@ -4351,7 +4415,7 @@ function createState({ name, initial, session, root, claude, report, changed: re
     },
     changed,
     load: () => inTurn(async () => {
-      if (Object.keys(declared.session).length > 0 && !await hasSaved(sessionId)) {
+      if (hasSession && await readSession(sessionId) === undefined) {
         const parent = await forkParent();
         if (parent !== undefined)
           await copySession(parent, sessionId);
@@ -4360,15 +4424,17 @@ function createState({ name, initial, session, root, claude, report, changed: re
     }),
     moveTo: (nextRoot) => inTurn(async () => nextRoot === projectRoot ? undefined : loadGroups(["project"], { root: nextRoot, session: sessionId })),
     switchSession: (nextSession, source, transcript) => inTurn(async () => {
-      if (Object.keys(declared.session).length > 0 && nextSession !== recordedSession) {
-        await claude.store.set(`${transcriptsKey}${nextSession}`, transcript);
+      if (nextSession !== sessionId && source === "fork")
+        await copySession(sessionId, nextSession);
+      if (hasSession && nextSession !== recordedSession) {
+        if (nextSession !== sessionId)
+          await readSession(nextSession);
+        await files.update(nextSession, (record) => ({ transcript, values: record?.values ?? {} }));
         recordedSession = nextSession;
-        forgetEndedSessions(nextSession).catch((error) => report({ id: "state:sessions", message: "Could not forget the session values of ended sessions", error }));
+        moveOldSessions(nextSession).catch(failed);
       }
       if (nextSession === sessionId)
         return;
-      if (source === "fork")
-        await copySession(sessionId, nextSession);
       return loadGroups(["memory", "session"], { root: projectRoot, session: nextSession });
     }),
     async end() {
@@ -7244,7 +7310,7 @@ async function createMod(definition, runtime) {
     area.changed(key);
     runtime.installer.changed();
   };
-  const modState = createState({ name: definition.name, initial: definition.state ?? {}, session, root, claude, report, changed: stateChanged, forkParent });
+  const modState = createState({ name: definition.name, initial: definition.state ?? {}, session, root, claude, report, changed: stateChanged, forkParent, data: runtime.dataFolder, runningSessions: async () => (await client.sessions.list({ running: true })).map(({ id }) => String(id)) });
   const modOptions = createOptions({ name: definition.name, declared: definition.options ?? {}, fromClaude: runtime.options, claude, report, changed: modState.changed });
   const hookOn = (hook, listener, failed) => router.add(`classic.${hook}`, classicHook(hook, listener, report), failed === undefined ? undefined : classicFailure(failed));
   const expand = (path) => homePrefix.test(path) ? resolvedPath(path, places) : path;
@@ -8027,6 +8093,7 @@ function claudeCodeOf($, isInteractive) {
     fs: {
       read: (path) => $.fs.read(path),
       write: (path, text) => $.fs.write(path, text),
+      rename: (from, to) => $.fs.rename(from, to),
       list: (path) => $.fs.list(path),
       exists: (path) => $.fs.exists(path),
       stat: (path, options) => $.fs.stat(path, options)
@@ -8616,7 +8683,7 @@ async function hashOf(text) {
 function repliesIn(row) {
   return row.split(": ").map((_part, index, parts) => parts.slice(index).join(": "));
 }
-function serveCommandReplies({ claude, router, name, command, registered, isImmediate, toast, markdownIn, keepReplies }) {
+function serveCommandReplies({ claude, router, name, data, command, registered, isImmediate, toast, markdownIn, keepReplies }) {
   const held = new Map;
   const toastId = `command:${command}`;
   let isTurnRunning = false;
@@ -8627,13 +8694,13 @@ function serveCommandReplies({ claude, router, name, command, registered, isImme
     toasted = undefined;
     toast.dismiss(toastId);
   };
-  const storeKey = async () => sessionKeyOf(name, "commandReplies", await claude.session.id());
+  const values = sessionFiles(claude, data);
   const kept = async (row) => {
     const replies = repliesIn(row);
     const reply = replies.find((each) => held.has(each));
     if (reply !== undefined)
       return held.get(reply);
-    const stored = await claude.store.get(await storeKey());
+    const stored = await values.get(await claude.session.id(), "commandReplies");
     if (!isObject(stored))
       return;
     for (const each of replies) {
@@ -8676,11 +8743,11 @@ function serveCommandReplies({ claude, router, name, command, registered, isImme
         return;
       const data = elementData(element, () => -1);
       held.set(text, data);
-      const key = await storeKey();
-      const stored = await claude.store.get(key);
+      const session = await claude.session.id();
+      const stored = await values.get(session, "commandReplies");
       const hash = await hashOf(text);
       const others = Object.entries(isObject(stored) ? stored : {}).filter(([each]) => each !== hash);
-      await claude.store.set(key, Object.fromEntries([...others, [hash, data]].slice(-keptReplies)));
+      await values.set(session, "commandReplies", Object.fromEntries([...others, [hash, data]].slice(-keptReplies)));
     }
   };
 }
@@ -8718,7 +8785,7 @@ function slashCommand(options) {
       report({ id: `command:${name}`, message: `/${name} is not added`, error });
     });
     announce(`/${name}`);
-    const replies = serveCommandReplies({ claude, router, name: mod.name, command: name, registered: () => registered, isImmediate: immediate === true, toast: mod.toast, markdownIn, keepReplies });
+    const replies = serveCommandReplies({ claude, router, name: mod.name, data: mod.dataFolder, command: name, registered: () => registered, isImmediate: immediate === true, toast: mod.toast, markdownIn, keepReplies });
     const answering = router.add("command.run", async (e, next) => {
       if (e.command !== registered)
         return next(e);
@@ -8820,7 +8887,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-RG8WJN/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ZNqroF/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8838,7 +8905,7 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-RG8WJN/release/src/holder.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ZNqroF/release/src/holder.ts
 class TwoChats extends Error {
 }
 var holderOf = async (devices, reach) => {
@@ -8863,10 +8930,10 @@ var holderOf = async (devices, reach) => {
   return first;
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-RG8WJN/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ZNqroF/release/src/state.ts
 var initialState = { session: { conversations: {} } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-RG8WJN/release/src/threads.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ZNqroF/release/src/threads.ts
 var HEARD = /^(inbox\.items|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/;
 var threadOf = (id) => /^th_[a-z2-7]{12}/.exec(id)?.[0] ?? id;
 var threadWrittenBy = ({ method, args: [target] }) => {
@@ -8889,7 +8956,7 @@ var decide = (call, holders, main) => {
   return { refuse: `${holder === main ? "your main session" : "another branch of you"} works on #${thread}. Hand it your words: cmod sessions send ${holder} "<your words>"` };
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-RG8WJN/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ZNqroF/release/src/mod.tsx
 var NAME = "totalrecall";
 var FILTER = "totalrecall/Filter";
 var COMPACT_AT = 0.8;
@@ -9522,7 +9589,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-RG8WJN/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ZNqroF/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
