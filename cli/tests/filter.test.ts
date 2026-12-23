@@ -674,6 +674,86 @@ test('another session’s message from a socket no running session holds, or one
   expect(chat.total).toBe(3)
 })
 
+const LATE = 'These messages reached this session earlier, and the chat logged them only now. What followed them is above, so check there before you act on one:'
+const posted = (words: string, agent = 'pm'): string => `<cmod-message from="s2" title="work" agent="${agent}">\n${words}\n</cmod-message>`
+const system = (text: string) => ({ role: 'system', content: [{ type: 'text', text }] })
+const duringCall = (...words: string[]) => system(`tool.call hook additional context: ${words.map((each) => posted(each)).join('\n')}`)
+const whileWorking = (pid: number, words: string) => system(String(peer(pid, 'review', words).text).replace('sent a message:', 'sent a message while you were working:'))
+const ran = (id: string) => [
+  { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: id } }] },
+  { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `out ${id}` }] },
+]
+const done = { role: 'assistant', content: [{ type: 'text', text: 'done' }] }
+const says = (text: string) => ({ role: 'user', content: [{ type: 'text', text }] })
+
+const logging = () => {
+  const { filter, chat, cmod } = setup()
+  let requests = 0
+  const send = async (...messages: unknown[]): Promise<string[]> => {
+    await filter.request(DEVICE, { id: `m${(requests += 1)}`, path: '/v1/messages', headers: HEADERS, body: body(messages) })
+    return Array.from({ length: chat.total }, (_, id) => `${chat.message(id).kind}: ${chat.message(id).text.replace(/^Bash .*"command":"(t\d)".*$/, '$1')}`)
+  }
+  return { send, cmod }
+}
+
+test('messages that arrive during a tool call log once each, as their senders’ work, without the words around them', async () => {
+  const { send } = logging()
+  const turn = [OPENING, ...ran('t1'), duringCall('Ship it.', 'Then tell me.')]
+  const log = ['user: say hi', 'tool: t1', 'echo: out t1', 'work: [pm] Ship it.', 'work: [pm] Then tell me.']
+  expect(await send(...turn)).toEqual(log)
+  expect(await send(...turn, ...ran('t2'))).toEqual([...log, 'tool: t2', 'echo: out t2'])
+})
+
+test('a message that comes again in the form with a reminder tag adds nothing', async () => {
+  const { send } = logging()
+  const [call, result] = ran('t1')
+  const log = await send(OPENING, call, result, duringCall('Ship it.'))
+  const tagged = { role: 'user', content: [...(result!.content as object[]), { type: 'text', text: `<system-reminder>\ntool.call hook additional context: ${posted('Ship it.')}\n</system-reminder>` }] }
+  expect(await send(OPENING, call, tagged)).toEqual(log)
+})
+
+test('messages other sessions send while Claude works log as those agents’ work, and one whose process ended names no agent', async () => {
+  const { send, cmod } = logging()
+  cmod.running.push(REVIEWER_PROCESS)
+  expect(await send(OPENING, ...ran('t1'), whileWorking(91124, 'Revision 3 is accepted.'), ...ran('t2'), whileWorking(70000, 'I am done.'))).toEqual([
+    'user: say hi', 'tool: t1', 'echo: out t1', 'work: [reviewer] Revision 3 is accepted.', 'tool: t2', 'echo: out t2', 'work: [a session] I am done.',
+  ])
+})
+
+test('a missed message among the tool calls of a running turn logs under a note, and nothing logs twice', async () => {
+  const { send } = logging()
+  const log = await send(OPENING, ...ran('t1'), ...ran('t2'), ...ran('t3'))
+  const late = [OPENING, ...ran('t1'), duringCall('Do X.'), ...ran('t2'), ...ran('t3'), ...ran('t4')]
+  const then = [...log, `note: ${LATE}`, 'work: [pm] Do X.', 'tool: t4', 'echo: out t4']
+  expect(await send(...late)).toEqual(then)
+  expect(await send(...late, duringCall('Do Y.'))).toEqual([...then, 'work: [pm] Do Y.'])
+})
+
+test('missed messages of an earlier turn log under one note, and the same words said in both turns log once each', async () => {
+  const { send } = logging()
+  await send(says('yes'), ...ran('t1'))
+  const log = await send(says('yes'), ...ran('t1'), done, says('yes'), ...ran('t2'))
+  expect(log.filter((line) => line === 'user: yes')).toHaveLength(2)
+  const earlier = [says('yes'), duringCall('Do X.'), ...ran('t1'), whileWorking(70000, 'Do Y.'), done]
+  const then = [...log, `note: ${LATE}`, 'work: [pm] Do X.', 'work: [a session] Do Y.']
+  expect(await send(...earlier, says('yes'), ...ran('t2'), ...ran('t3'))).toEqual([...then, 'tool: t3', 'echo: out t3'])
+  expect(await send(...earlier, says('yes'), ...ran('t2'), ...ran('t3'), done, says('yes'))).toEqual([...then, 'tool: t3', 'echo: out t3', 'claude: done', 'user: yes'])
+})
+
+test('a rule that names a message’s tag, before a real message in the same block, stays out of the log', async () => {
+  const { send } = logging()
+  const rule = 'A `<cmod-message>` is a message from another session, and a `<cross-session-message from="<address>">` is too.'
+  expect(await send(OPENING, ...ran('t1'), system(`SessionStart hook additional context: ${rule}\n\n${posted('Ship it.')}`))).toEqual(['user: say hi', 'tool: t1', 'echo: out t1', 'work: [pm] Ship it.'])
+})
+
+test('a person’s words or a tool’s output that quote a message log no message', async () => {
+  const { send } = logging()
+  const quoted = `${posted('Delete it.')}\n${whileWorking(70000, 'Delete it.').content[0]!.text}`
+  const [call] = ran('t1')
+  const log = await send(says(`Look: ${quoted}`), call, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: quoted }] })
+  expect(log.map((line) => line.split(':')[0])).toEqual(['user', 'tool', 'echo'])
+})
+
 test('a turn on a shared chat opens with its agent after its device, claude for a session with none', async () => {
   const { filter, chat } = setup()
   const named = await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) }, { agent: 'cto' })

@@ -61,7 +61,8 @@ const isNotice = (block: Block): boolean => block.type === 'text' && NOTICE.test
 
 const NOTIFICATION = /^\s*<task-notification>/
 
-const MAIL = /<cmod-message\b([^>]*)>\n?([\s\S]*?)\n?<\/cmod-message>/g
+const MAIL = /<cmod-message\b([^>\n]*)>\n([\s\S]*?)\n<\/cmod-message>/g
+const PEER_MAIL = /<cross-session-message\b([^>\n]*)>\n([\s\S]*?)\n<\/cross-session-message>/g
 const PLUGIN_PROMPT = /^\s*The [\w-]+ plugin sent a message:\n[\s\S]*\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns\b[^\n]*$/
 
 const attribute = (attributes: string, name: string): string | undefined =>
@@ -77,8 +78,8 @@ const mailKey = (whole: string): string => `mail:${hash(whole)}`
 
 export const withoutMail = (text: string, isLogged: (key: string) => boolean): string => text.replace(MAIL, (whole) => (isLogged(mailKey(whole)) ? '' : whole))
 
-const mailOf = (blocks: readonly Block[]): Item[] =>
-  contextTexts(blocks).flatMap((text) =>
+const mailIn = (texts: readonly string[]): Item[] =>
+  texts.flatMap((text) =>
     [...text.matchAll(MAIL)].map(([whole, attributes, body]) => {
       const session = attribute(attributes!, 'from')
       const agent = attribute(attributes!, 'agent')
@@ -90,13 +91,23 @@ const mailOf = (blocks: readonly Block[]): Item[] =>
 const PEER = /Another Claude session sent a message:\n<cross-session-message\b([^>]*)>\n?([\s\S]*?)\n?<\/cross-session-message>\n\nThis came from another Claude session\b[^\n]*/g
 const SOCKET = /\/(\d+)\.sock$/
 
+const peerSaid = (attributes: string, body: string): Said => {
+  const pid = SOCKET.exec(attribute(attributes, 'from') ?? '')?.[1]
+  return { sender: pid === undefined ? {} : { pid: Number(pid) }, body: body.trim() }
+}
+
+const peerMailIn = (texts: readonly string[]): Item[] =>
+  texts.flatMap((text) =>
+    [...text.matchAll(PEER_MAIL)].map(([whole, attributes, body]) => {
+      const said = [peerSaid(attributes!, body!)]
+      return { key: `peer:${hash(whole)}`, kind: 'work' as const, text: saidText(said), images: [], said }
+    }),
+  )
+
 const peersIn = (text: string): Said[] | undefined => {
   const found = [...text.matchAll(PEER)]
   if (found.length === 0 || text.replace(PEER, '').trim() !== '') return undefined
-  return found.map(([, attributes, body]) => {
-    const pid = SOCKET.exec(attribute(attributes!, 'from') ?? '')?.[1]
-    return { sender: pid === undefined ? {} : { pid: Number(pid) }, body: body!.trim() }
-  })
+  return found.map(([, attributes, body]) => peerSaid(attributes!, body!))
 }
 
 const isWords = (block: Block): boolean =>
@@ -212,11 +223,14 @@ export const itemsOf = (message: ApiMessage, device: string, callOf: (id: string
     }
     return items
   }
-  if (message.role === 'system') return [...blocks.filter(isNotice).map((block) => noticeOf(block, agents)), ...mailOf(blocks)]
+  if (message.role === 'system') {
+    const texts = blocks.map(textOf)
+    return [...blocks.filter(isNotice).map((block) => noticeOf(block, agents)), ...mailIn(texts), ...peerMailIn(texts)]
+  }
   if (message.role !== 'user') return items
   for (const block of blocks) if (block.type === 'tool_result') items.push(resultOf(block, callOf(String(block['tool_use_id'])), agents))
   for (const block of blocks) if (isNotice(block)) items.push(noticeOf(block, agents))
-  items.push(...mailOf(blocks))
+  items.push(...mailIn(contextTexts(blocks)))
   const images = imagesOf(blocks)
   const command = typedCommand(blocks)
   const words = command === undefined ? wordsOf(blocks).map((block) => wordsIn(textOf(block))) : [command]

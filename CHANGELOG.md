@@ -6,6 +6,7 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 
 ### Fixed
 - An agent with recall keeps the lists of its Skills, agents, and tools. After a compaction Claude Code sends them once, after Claude's first reply, and every later turn dropped them, so the agent guessed which Skills exist, or skipped them. Now every turn holds each list, with every change since. The branches of one agent share them, so they stay in the prompt cache.
+- A message that reaches an agent while it works is in the chat. Claude read it in the running turn, and no later turn and no other branch did. Messages from cmod and from another session's SendMessage now log once each, under their sender's name. A running session's missed messages are logged at its next request, under a note that says they came earlier.
 
 ## [0.12.10]
 

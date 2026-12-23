@@ -107,6 +107,7 @@ type Front = { readonly shared: Shared | undefined; readonly missing: Block[] }
 type Held<T> = { readonly value: T; readonly last: T; readonly turns: number }
 type Note = { readonly text: string; answers?: number }
 
+const LATE = 'These messages reached this session earlier, and the chat logged them only now. What followed them is above, so check there before you act on one:'
 const RULES_MOVE_AFTER = 2
 const LIST_MOVES_AFTER = 5
 
@@ -213,10 +214,14 @@ export class Filter {
     return changed ? { body: { ...request, ...(tools === undefined ? {} : { tools }), messages } } : {}
   }
 
-  private log(history: string, item: Item): void {
+  private write(history: string, item: Pick<Item, 'kind' | 'text' | 'images'>): void {
     const { agent, isBranched, copyOf } = this.speakers.get(history) ?? {}
     if (isBranched === true && this.branches !== undefined) this.branches.add(history, { kind: item.kind, text: item.text, images: item.images, ...(agent === undefined ? {} : { agent }) }, new Date(), copyOf)
     else this.chat.log(item.kind, item.text, item.images, agent)
+  }
+
+  private log(history: string, item: Item): void {
+    this.write(history, item)
     this.sessions.log(this.source(history), item.key)
   }
 
@@ -224,13 +229,22 @@ export class Filter {
     return this.speakers.get(history)?.copyOf ?? history
   }
 
-  private async logFrom(history: string, items: readonly Item[], from: number, turnAt = items.length): Promise<void> {
+  private async logFrom(history: string, items: readonly Item[], from: number, turnAt = items.length, isLaterRequest = false): Promise<void> {
     const fresh = await Promise.all(items.slice(from).map((item) => this.named(history, item)))
     if (from < items.length && this.matched(history, items) === items.length) return
-    const isRebuilt = from < this.sessions.keys(history).length
+    const recorded = this.sessions.keys(history).slice(from)
+    const isRebuilt = recorded.length > 0
     const logged = this.sessions.logged(this.source(history))
+    const isHeld = fresh.map(({ key }, index) => {
+      const at = recorded.indexOf(key)
+      if (at !== -1) recorded.splice(at, 1)
+      return isRebuilt && (from + index < turnAt ? logged.has(key) : isLaterRequest && at !== -1)
+    })
+    const lastHeld = isHeld.lastIndexOf(true)
+    const firstLate = isHeld.findIndex((held, index) => !held && index < lastHeld)
     fresh.forEach((item, index) => {
-      if (!isRebuilt || from + index >= turnAt || !logged.has(item.key)) this.log(history, item)
+      if (index === firstLate) this.write(history, { kind: 'note', text: LATE, images: [] })
+      if (!isHeld[index]) this.log(history, item)
     })
     this.sessions.keep(history, fresh.map((item) => item.key), from)
   }
@@ -285,7 +299,7 @@ export class Filter {
     const same = this.matched(history, all)
     const isFirstRequest = !messages.slice(start + 1).some((message) => message.role === 'assistant')
     if (!isFirstRequest) {
-      await this.logFrom(history, all, same, before.length)
+      await this.logFrom(history, all, same, before.length, true)
       if (this.passing.has(history)) return undefined
       const turn = this.turns.get(history) ?? { from: this.chat.total }
       this.turns.set(history, turn)
