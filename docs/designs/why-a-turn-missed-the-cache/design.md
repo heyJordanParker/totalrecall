@@ -51,14 +51,17 @@ None.
 
 **What the line says,** for the first of these that holds:
 
-1. No earlier request since the program started.
-2. The turn went through whole, because its messages wait for summaries.
+1. The turn went through whole, because its messages wait for summaries.
+2. No earlier request since the program started.
 3. The model or a setting changed, with its name.
 4. The tools changed: the names added, removed, or changed, or "another order".
 5. A block of the system prompt or of the start changed, with its number and its first 60 characters.
-6. Nothing changed. Then the account or the time explains it, and oneclaude's log has both.
+6. Only Claude Code's billing line changed.
+7. Nothing changed. Then the account or the time explains it, and oneclaude's log has both.
 
-**When it is written:** when the first request of a turn read a smaller share of its tokens than its start is of its bytes. A turn that read its whole start and missed only the view writes no line, because the view moves by design.
+A tool that waits to be loaded is not compared, because it is no part of the cached start.
+
+**When it is written:** when the first request of a turn read a smaller share of its tokens than the system prompt, the tools, and half of its start are of its bytes. The cache reads only up to a mark, and that limit lies halfway between the mark before the start and the one after it. A turn that read its whole start and missed only the view writes no line, because the view moves by design.
 
 **Refused:** keeping the requests themselves. They hold every word of each chat.
 
