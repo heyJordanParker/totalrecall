@@ -6,7 +6,7 @@ An agent needs three lists in every turn: the Skills it can run, the agents it c
 
 In the 24 hours to 2026-12-23T07:20Z, 21,277 requests of 258 sessions ran that way, in 2,959 turns.
 
-Source: #th_5g5ddtir4q6z. The builder of #th_4ozkn2ym2wru found it in kept real requests, and the orchestrator's own turn at 2026-12-23T07:02Z had no list.
+Source: #th_5g5ddtir4q6z. The builder of #th_4ozkn2ym2wru found it in kept real requests.
 
 ## The totalrecall program, `cli/`
 
@@ -82,11 +82,11 @@ The program finds a list by its first words. When they change, it finds none, an
 
 The line is never false. A tool and its list come and go together: Claude Code 2.1.357, asked with each of the three tools denied in turn, sent neither the tool nor its list, and sent both for the other two. The transcripts of the recall sessions that ran in the last 24 hours hold 2,676 turns that came after a turn of their own that ran a tool:
 
-| List | Turns that had it | Turns without it | Of those, in sessions that deny the tool | The line would be true |
-| --- | --- | --- | --- | --- |
-| Skills | 2,661 | 15 | 0 | 15 |
-| Agents | 2,611 | 65 | 50 | 15 |
-| Tools to load | 2,661 | 15 | 0 | 15 |
+| List | Turns with it | Without it | Of those, the tool is denied |
+| --- | --- | --- | --- |
+| Skills | 2,661 | 15 | 0 |
+| Agents | 2,611 | 65 | 50 |
+| Tools to load | 2,661 | 15 | 0 |
 
 The 50 are one session of a project whose settings deny `Agent`, so its requests have no such tool and it gets no line. The 15 are the same turns in all three rows, in 3 sessions that truly had no list. A branch's first turn has no earlier turn of its own, so it gets the line above instead.
 
@@ -107,14 +107,13 @@ The first version decides part of the price, so the same turns ran again with ea
 
 | Moves after | First version as it was | Oldest first | Newest first |
 | --- | --- | --- | --- |
-| 3 turns in a row | $94.94 | $96.69 | $96.61 |
 | **5 turns in a row** | **$91.83** | **$98.36** | **$97.71** |
 | 10 turns in a row | $90.70 | $111.90 | $103.82 |
 | Never | $90.75 | $112.30 | $101.35 |
 
-A bad first version costs $6.53 once after a restart, then the price is the first column's. 3 in a row would save $1.67 of that, and cost $3.11 more in every such 5 hours.
+A bad first version costs $6.53 once after a restart, then the price is the first column's.
 
-Every request then reads the lists from the cache, 1.3 cents each. For the 21,277 requests of that day it is $280 at the API's prices, and about $70 more for what its 2,959 turns write. A session without recall pays for its lists too, because Claude Code sends them in each of its requests.
+Every request then reads the lists from the cache, 1.3 cents each. For the 21,277 requests of that day it is $280 at the API's prices, and about $70 more for what its 2,959 turns write.
 
 ### What was ruled out
 
