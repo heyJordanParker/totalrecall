@@ -23,6 +23,12 @@ I replayed the kept chats from 2026-12-23T01:10Z to 2026-12-23T06:20Z through th
 | Share of the view read from the cache, 0.12.9 | 28% | 45% |
 | The same, with this design | 48% | 72% |
 | Cost against 0.12.9 | 31% less | 43% less |
+| Before 04:13Z, when 0.12.9 went live | 35% less | 41% less |
+| After it | 17% less | 47% less |
+| Price at the API's rates, 0.12.9 | $87.51 | $28.07 |
+| The same, with this design | $60.30 | $16.04 |
+
+That is $39 less in 5 hours and 10 minutes.
 
 The cost counts every character of the start, the view, and what follows the view, at the cache's prices. It is lower for a second reason: 0.12.9 sends a corrected file after the view in every turn, about 15,000 to 20,000 characters, and this design sends most of them once, before it.
 
@@ -137,10 +143,12 @@ A program that restarts has no shared files, so each agent's next turn sets them
 Checked before the release:
 
 - `cd cli && bun test` passes, with the new tests.
-- The replay above, run through the built `Filter` on the same 392 turns, costs at least 25% less than 0.12.9 for the agent with the most branches, and at least 35% less for the second. Both builds run on the same turns, accounts, and versions, so only the change can move the number.
+- The replay above, run through the built `Filter` on the same 392 turns, costs at least 29% less than 0.12.9 for the agent with the most branches, and at least 40% less for the second. The replay of the design gives 31% and 43%, the same on every run, and the room left is for the short lines the build adds after the view. Both builds run on the same turns, accounts, and versions, so only the change can move the number.
 - For each of those turns, the built request holds every instruction file, note, and git status that 0.12.9's request holds, in its last text.
 
 ## Revisions
 
 - 1: the first.
 - 2: the branches share only the files whose text they all hold, and every difference follows the view. It picks no newest start, shares no tools, and counts its cost.
+- 3: three numbers corrected.
+- 4: the price, both parts of the night, and higher bars, from Jarvis's note at #th_4ozkn2ym2wru-41evpj.
