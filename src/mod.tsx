@@ -560,7 +560,7 @@ export const totalrecall = defineMod({
 
     const endBranch = async (): Promise<void> => {
       const waiting = (await sessions.current.mail()).some((mail) => mail.session === sessions.current.id && mail.deliveredAt === undefined && mail.failure === undefined && mail.discarded === undefined)
-      if (!waiting) await sessions.current.end()
+      if (!waiting) await sessions.current.release().catch(() => undefined)
     }
 
     const hasOwnTurnOpen = async (process: Session['process']): Promise<boolean> => {
