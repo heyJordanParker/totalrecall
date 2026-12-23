@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.8]
+
+### Fixed
+- A turn with recall reads more of the chat from the prompt cache, where a token costs a tenth of a new one. The cache mark sat after messages that still waited for their summary, so each summary that arrived made the next turn pay for the view again. The mark now sits after the last summarized line. In a replay of two agents with many branches, the share of the view read from the cache rose from 36% to 46% and from 19% to 23%.
+
 ## [0.12.7]
 
 ### Fixed
