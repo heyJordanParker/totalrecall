@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import { Prompt } from '../node_modules/@cmodjs/core/mod.js'
-import { cleanUp, VIEW, setup } from './kit.js'
+import { acted, cleanUp, VIEW, setup } from './kit.js'
 
 afterEach(cleanUp)
 
@@ -106,11 +106,12 @@ test('a session another session holds the folds for asks again only when the pro
 
 test('a session whose program does not answer asks for folds again after 1, 2, 4, 8, 16, then every 30 seconds, and logs it once until one is answered', async () => {
   const { tested, pulls } = setup({ lostPulls: [true, true, true, true, true, true, true, false, true], folds: [{ waitMs: 20_000 }] })
-  const timers: { ms: number; fire: () => unknown }[] = []
+  let timers: { ms: number; fire: () => unknown }[] = []
   tested.fakes.clock.after = ((ms: number, fire: () => unknown) => {
-    const timer = ms < 1000 ? setTimeout(fire, ms) : undefined
-    if (timer === undefined) timers.push({ ms, fire })
-    return { cancel: () => clearTimeout(timer) }
+    const immediate = ms < 1000 ? setTimeout(fire, ms) : undefined
+    const timer = { ms, fire }
+    if (immediate === undefined) timers.push(timer)
+    return { cancel: () => (clearTimeout(immediate), void (timers = timers.filter((each) => each !== timer))) }
   }) as never
   const logged = (): number => tested.shown.debug.filter((line) => line.includes('summaries wait for the program')).length
   await tested.add({ type: Prompt, text: 'hello' })
@@ -143,36 +144,46 @@ test('a recall session whose program does not answer lets Claude Code compact it
   expect(await tested.raise.beforeContextEnd()).toBeUndefined()
 })
 
-test('a recall session compacts Claude Code’s own copy once it passes 80% of the window', async () => {
+const filling = async () => {
   const { tested, ran } = setup()
   tested.fakes.session.usage = (async () => ({ startedAt: Date.now(), context: { window: 1_000 }, rateLimits: [] })) as never
+  tested.fakes.tool.call = (async () => ({ result: '' })) as never
   await tested.type('/totalrecall')
-  await tested.add({ type: Prompt, text: 'short' })
-  await tested.endTurn()
-  await tested.settle()
+  const turn = async (...prompts: string[]): Promise<void> => {
+    for (const text of prompts) await tested.add({ type: Prompt, text })
+    await tested.endTurn()
+    await tested.settle()
+  }
+  const compacted = (): number => acted(tested, 'compact').length
+  return { tested, ran, turn, compacted }
+}
+
+test('a recall session asks cmod to compact it once it passes 80% of the window, and runs no command of its harness', async () => {
+  const { ran, turn, compacted } = await filling()
+  await turn('short')
+  expect(compacted()).toBe(0)
+  await turn('x'.repeat(4_000))
+  expect(compacted()).toBe(1)
   expect(ran).toEqual([])
+})
+
+test('a turn a person stops past 80% of the window compacts nothing, and the next answered turn compacts the session once', async () => {
+  const { tested, turn, compacted } = await filling()
   await tested.add({ type: Prompt, text: 'x'.repeat(4_000) })
-  await tested.endTurn()
+  await tested.endTurn({ reason: 'stopped' } as never)
   await tested.settle()
-  expect(ran).toEqual(['compact'])
+  expect(compacted()).toBe(0)
+  await turn('go on')
+  expect(compacted()).toBe(1)
 })
 
 test('the /compact turn that ends a full context does not compact the next one again', async () => {
-  const { tested, ran } = setup()
-  tested.fakes.session.usage = (async () => ({ startedAt: Date.now(), context: { window: 1_000 }, rateLimits: [] })) as never
-  await tested.type('/totalrecall')
-  await tested.add({ type: Prompt, text: 'x'.repeat(4_000) })
-  await tested.endTurn()
-  await tested.settle()
-  expect(ran).toEqual(['compact'])
-  await tested.add({ type: Prompt, text: '/compact' })
-  await tested.add({ type: Prompt, text: '<chat>\n0+1|user: hello\n</chat>' })
-  await tested.endTurn()
-  await tested.settle()
+  const { tested, turn, compacted } = await filling()
+  await turn('x'.repeat(4_000))
+  expect(compacted()).toBe(1)
+  await turn('/compact', '<chat>\n0+1|user: hello\n</chat>')
   await tested.compact()
-  expect(ran).toEqual(['compact'])
-  await tested.add({ type: Prompt, text: 'x'.repeat(4_000) })
-  await tested.endTurn()
-  await tested.settle()
-  expect(ran).toEqual(['compact', 'compact'])
+  expect(compacted()).toBe(1)
+  await turn('x'.repeat(4_000))
+  expect(compacted()).toBe(2)
 })

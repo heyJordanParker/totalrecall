@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
-import { Note, Prompt, SessionId, sessions } from '../node_modules/@cmodjs/core/mod.js'
+import { Note, Prompt, SessionId, sessions, type Turn } from '../node_modules/@cmodjs/core/mod.js'
 import type { FakeProvider, TestedMod } from '../node_modules/@cmodjs/core/testing.js'
 import type { TotalrecallState } from '../src/state.js'
 import { cleanUp, records, setup, posted, starts, branched, channelOf } from './kit.js'
@@ -23,6 +23,49 @@ test('a Board post in a thread the branched session wrote in during its running 
   await tested.add({ type: Prompt, text: 'Review php-1' })
   expect(await asked(tested, 'test-session', 'reply', 'php-1', { text: 'NOT ACCEPTED, one gap.' })).toBeUndefined()
   expect(await tested.raise.beforeMail(posted(8, 'php-1', 'Rev 2 closes the gap.', { profile: 'php' }))).toEqual({ type: Note })
+})
+
+const turnQuestions = (tested: Awaited<ReturnType<typeof branched>>['tested']): number =>
+  tested.calls.filter(({ call, args }) => call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:turns').length
+
+const answering = async (turnNow: () => Promise<Turn | undefined>, body: () => Promise<void>): Promise<void> => {
+  const { turn, turns } = sessions.current
+  Object.assign(sessions.current, { turn: turnNow, turns: async () => [await turnNow()] })
+  try {
+    await body()
+  } finally {
+    Object.assign(sessions.current, { turn, turns })
+  }
+}
+
+test('a Board post in a thread the main session works on joins its running turn while cmod answers no question about the turn', async () => {
+  const { tested } = await branched({ state: { session: { conversations: { 'php-1': 'test-session' } } } })
+  await tested.add({ type: Prompt, text: 'Review php-1' })
+  await answering(() => new Promise(() => undefined), async () => {
+    expect(await tested.raise.beforeMail(posted(8, 'php-1', 'Rev 2 closes the gap.'))).toEqual({ type: Note })
+  })
+})
+
+test('a session that loads its plugins in the middle of a turn asks cmod for that turn once, and hears its end', async () => {
+  const { tested } = await branched({ messages: [{ type: Prompt, text: 'Review php-1' }], state: { session: { conversations: { 'php-1': 'test-session' } } } })
+  const before = turnQuestions(tested)
+  expect(await tested.raise.beforeMail(posted(8, 'php-1', 'Rev 2 closes the gap.'))).toEqual({ type: Note })
+  expect(await tested.raise.beforeMail(posted(9, 'php-1', 'Rev 3 as well.'))).toEqual({ type: Note })
+  expect(turnQuestions(tested)).toBe(before + 1)
+  await tested.endTurn()
+  expect(await tested.raise.beforeMail(posted(10, 'php-1', 'Rev 4 is up.'))).toMatchObject({ session: expect.any(String) })
+})
+
+test('a post joins a turn that starts while cmod still answers that none is open', async () => {
+  const { tested } = await branched({ state: { session: { conversations: { 'php-1': 'test-session' } } } })
+  const [isAsked, answer] = [Promise.withResolvers<void>(), Promise.withResolvers<undefined>()]
+  await answering(() => (isAsked.resolve(), answer.promise), async () => {
+    const waiting = tested.raise.beforeMail(posted(8, 'php-1', 'Rev 2 closes the gap.'))
+    await isAsked.promise
+    await tested.add({ type: Prompt, text: 'Review php-1' })
+    answer.resolve(undefined)
+    expect(await waiting).toEqual({ type: Note })
+  })
 })
 
 test('a thread a branch works on stays with it: the branched session’s write there is refused, and the next post reaches the branch', async () => {

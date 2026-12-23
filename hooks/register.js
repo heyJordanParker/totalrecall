@@ -8273,12 +8273,6 @@ var sessions = {
   get: (id) => bound().sessions.get(id),
   search: (text, matcher, options) => bound().sessions.search(text, matcher, options)
 };
-var commands = {
-  list: () => bound().commands.list(),
-  run: (name, args) => bound().commands.run(name, args),
-  beforeRun: (...args) => bound().commands.beforeRun(...args),
-  onRun: (...args) => bound().commands.onRun(...args)
-};
 var agents = {
   list: () => bound().agents.list(),
   get: (name, project) => bound().agents.get(name, project),
@@ -8887,7 +8881,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-pWAkIf/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-LeH26k/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8905,7 +8899,7 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-pWAkIf/release/src/holder.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-LeH26k/release/src/holder.ts
 class TwoChats extends Error {
 }
 var holderOf = async (devices, reach) => {
@@ -8930,10 +8924,10 @@ var holderOf = async (devices, reach) => {
   return first;
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-pWAkIf/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-LeH26k/release/src/state.ts
 var initialState = { session: { conversations: {} } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-pWAkIf/release/src/threads.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-LeH26k/release/src/threads.ts
 var HEARD = /^(inbox\.items|thread|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/;
 var channelKey = (channel) => `#${channel}`;
 var threadOf = (id) => /^th_[a-z2-7]{12}/.exec(id)?.[0] ?? id;
@@ -8962,7 +8956,7 @@ var decide = (call, holders, main, yielding) => {
   return { refuse: `${holder === main ? "your main session" : "another branch of you"} works on #${thread}. Hand it your words: cmod sessions send ${holder} "<your words>"` };
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-pWAkIf/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-LeH26k/release/src/mod.tsx
 var NAME = "totalrecall";
 var FILTER = "totalrecall/Filter";
 var COMPACT_AT = 0.8;
@@ -9438,9 +9432,23 @@ var totalrecall = defineMod({
       hold([decision.takes], call.session);
       return;
     };
+    let heard;
+    const hearTurn = (turn) => {
+      heard = { session: String(sessions.current.id), turn };
+    };
+    sessions.current.onTurnStart(hearTurn);
+    sessions.current.onTurnEnd((ended) => {
+      if (heard?.turn === undefined || heard.turn.prompt.id === ended.prompt.id)
+        hearTurn(undefined);
+    });
     const openTurn = async () => {
-      const [turn] = await sessions.current.turns({ last: 1 });
-      return turn?.closedAt === undefined ? turn : undefined;
+      if (heard?.session === String(sessions.current.id))
+        return heard.turn;
+      const before = heard;
+      const turn = await sessions.current.turn();
+      if (heard === before)
+        hearTurn(turn);
+      return heard?.turn;
     };
     const isOpenSince = async (at) => {
       const turn = at === undefined ? undefined : await openTurn();
@@ -9563,7 +9571,7 @@ var totalrecall = defineMod({
         return;
       }
       release(isMain);
-      if (chat() === null)
+      if (turn.reason === "stopped" || chat() === null)
         return;
       const contexts = (await sessions.current.contexts()).length;
       if (compactedAt === contexts)
@@ -9572,7 +9580,7 @@ var totalrecall = defineMod({
       if (contextWindow.size === undefined || await keptTokens() < contextWindow.size * COMPACT_AT)
         return;
       compactedAt = contexts;
-      await commands.run("compact");
+      await sessions.current.compact();
     });
     mod.use(slashCommand({
       name: "totalrecall",
@@ -9628,7 +9636,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-pWAkIf/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-LeH26k/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
