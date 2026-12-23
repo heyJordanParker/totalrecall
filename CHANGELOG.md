@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.6]
+
+### Fixed
+- A session starts lighter. totalrecall read the saved values of every past session at each start, about 5 seconds of processor time with 800 of them. Each session's values now live in its own file, and a start reads only that one.
+
 ## [0.12.5]
 
 ### Fixed
