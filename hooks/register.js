@@ -8887,7 +8887,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-l8w5eE/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-oTQMFo/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8905,7 +8905,7 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-l8w5eE/release/src/holder.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-oTQMFo/release/src/holder.ts
 class TwoChats extends Error {
 }
 var holderOf = async (devices, reach) => {
@@ -8930,11 +8930,12 @@ var holderOf = async (devices, reach) => {
   return first;
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-l8w5eE/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-oTQMFo/release/src/state.ts
 var initialState = { session: { conversations: {} } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-l8w5eE/release/src/threads.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-oTQMFo/release/src/threads.ts
 var HEARD = /^(inbox\.items|thread|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/;
+var channelKey = (channel) => `#${channel}`;
 var threadOf = (id) => /^th_[a-z2-7]{12}/.exec(id)?.[0] ?? id;
 var threadIn = ({ method, args: [target] }) => {
   if (typeof target === "string")
@@ -8942,7 +8943,7 @@ var threadIn = ({ method, args: [target] }) => {
   const re = target?.re;
   return typeof re === "string" ? threadOf(re) : undefined;
 };
-var decide = (call, holders, main, ended) => {
+var decide = (call, holders, main, yielding) => {
   if (call.method === "inbox.items")
     return { lists: (thread) => (holders[thread] ?? main) === call.session };
   const thread = threadIn(call);
@@ -8951,23 +8952,24 @@ var decide = (call, holders, main, ended) => {
   const holder = holders[thread];
   if (holder === call.session)
     return;
-  const hasEnded = holder !== undefined && holder === ended;
+  const isYielding = holder !== undefined && holder === yielding;
   if (call.method === "thread")
-    return hasEnded ? { takes: thread } : undefined;
+    return isYielding ? { takes: thread } : undefined;
   if (holder === undefined)
     return { takes: thread };
-  if (hasEnded)
-    return { refuse: `Another branch of you worked on #${thread} and has ended. Read it with cmod board read ${thread}, and it is yours. Then write what it still lacks.` };
+  if (isYielding)
+    return { refuse: `Another branch of you worked on #${thread}. Read it with cmod board read ${thread}, and it is yours. Then write what it still lacks.` };
   return { refuse: `${holder === main ? "your main session" : "another branch of you"} works on #${thread}. Hand it your words: cmod sessions send ${holder} "<your words>"` };
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-l8w5eE/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-oTQMFo/release/src/mod.tsx
 var NAME = "totalrecall";
 var FILTER = "totalrecall/Filter";
 var COMPACT_AT = 0.8;
 var REDIRECT_WAITS_MS = 600000;
 var SETTLE_SECONDS = 120;
 var REPLY_WAITS_MS = 1000;
+var PULL_MS = 250;
 var RETRY_MS = [1000, 2000, 4000, 8000, 16000, 30000];
 var MEMORIES = ["global", "user", "project", "local"];
 var LINES = ["linear", "branched"];
@@ -9040,11 +9042,7 @@ var totalrecall = defineMod({
       });
     };
     const working = new Set;
-    const land = async (id, answer, tries = 0) => ask("/line", { id, answer }).then(() => void working.delete(id), (error) => {
-      if (tries === 0)
-        mod.log(`a summary's line did not reach the program, and goes again until it does: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" });
-      mod.after(RETRY_MS[Math.min(tries, RETRY_MS.length - 1)], () => void land(id, answer, tries + 1));
-    });
+    const lines = [];
     const fold = async ({ id, system, content, maxTokens, effort, thinking }) => {
       working.add(id);
       const result = await model.complete({ model: "haiku", system, prompt: [{ role: "user", content }], maxTokens, effort, thinking }).catch((error) => {
@@ -9052,12 +9050,16 @@ var totalrecall = defineMod({
         return;
       });
       const answer = result === undefined ? { isAnswered: false, reason: "refused" } : result.isAnswered ? { isAnswered: true, text: result.text, usage: result.usage } : { isAnswered: false, reason: result.reason, ..."status" in result ? { status: result.status } : {}, usage: result.usage };
-      await land(id, answer);
+      working.delete(id);
+      lines.push({ id, answer });
     };
     let failedPulls = 0;
     const pullFolds = async () => {
       for (;; ) {
-        const pulled = await ask("/fold", { session: String(sessions.current.id), working: [...working] }).then((next) => (failedPulls = 0, next), (error) => {
+        const at = Date.now();
+        const sent = lines.splice(0);
+        const pulled = await ask("/folds", { session: String(sessions.current.id), working: [...working], lines: sent }).then((next) => (failedPulls = 0, next), (error) => {
+          lines.unshift(...sent);
           if (failedPulls === 0)
             mod.log(`summaries wait for the program, which did not hand one out: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" });
           return { waitMs: RETRY_MS[Math.min(failedPulls++, RETRY_MS.length - 1)] };
@@ -9065,8 +9067,10 @@ var totalrecall = defineMod({
         if ("folds" in pulled)
           for (const each of pulled.folds)
             fold(each);
-        else if (pulled.waitMs > 0) {
-          mod.after(pulled.waitMs, () => void pullFolds());
+        const isIdle = working.size === 0 && lines.length === 0;
+        const waitMs = "waitMs" in pulled ? pulled.waitMs : pulled.isMore || isIdle ? 0 : at + PULL_MS - Date.now();
+        if (waitMs > 0) {
+          mod.after(waitMs, () => void pullFolds());
           return;
         }
       }
@@ -9400,20 +9404,27 @@ var totalrecall = defineMod({
       hearsBoard = true;
     };
     const refused = new Set;
-    const endedHolderFor = async (call, attempt) => {
-      const holder = mod.state.session.conversations[threadIn(call) ?? ""];
+    const isOfProject = async (thread, session) => {
+      const found = await board.thread(thread).catch(() => {
+        return;
+      });
+      return found !== undefined && mod.state.session.conversations[channelKey(found.message.channel)] === session;
+    };
+    const yieldingHolderFor = async (call, attempt) => {
+      const thread = threadIn(call) ?? "";
+      const holder = mod.state.session.conversations[thread];
       if (holder === undefined || holder === call.session || isMain(holder))
         return;
       if (call.method === "thread" && !refused.has(attempt))
         return;
-      return await mayRun(holder) ? undefined : holder;
+      return !await mayRun(holder) || await isOfProject(thread, call.session) ? holder : undefined;
     };
     const decideCall = async (call) => {
       if (!await routesBranches())
         return;
       const attempt = `${call.session} ${threadIn(call)}`;
-      const ended = await endedHolderFor(call, attempt);
-      const decision = decide(call, mod.state.session.conversations, String(sessions.current.id), ended);
+      const yielding = await yieldingHolderFor(call, attempt);
+      const decision = decide(call, mod.state.session.conversations, String(sessions.current.id), yielding);
       if (decision === undefined)
         return;
       if ("refuse" in decision) {
@@ -9423,7 +9434,7 @@ var totalrecall = defineMod({
       if ("lists" in decision)
         return { result: await inboxOf(call.args[0], decision.lists) };
       refused.delete(attempt);
-      mod.state.session.conversations = { ...mod.state.session.conversations, [decision.takes]: call.session };
+      hold([decision.takes], call.session);
       return;
     };
     const openTurn = async () => {
@@ -9447,10 +9458,13 @@ var totalrecall = defineMod({
       return found?.agent ?? found?.id ?? session;
     };
     const conversationOf = async (mail) => {
-      const thread = threadOf(mail);
-      if (thread !== undefined)
-        return thread;
+      const channel = eventIn(mail.text)?.message?.channel;
+      if (channel !== undefined)
+        return channelKey(channel);
       return typeof mail.from === "string" ? agentOf(mail.from) : undefined;
+    };
+    const hold = (held, holder) => {
+      mod.state.session.conversations = { ...mod.state.session.conversations, ...Object.fromEntries(held.flatMap((conversation) => conversation === undefined ? [] : [[conversation, holder]])) };
     };
     const contextStart = async () => {
       const [first] = await (await sessions.current.context()).turns();
@@ -9488,17 +9502,18 @@ var totalrecall = defineMod({
         return { session: child };
       const conversation = await conversationOf(mail);
       const branch = conversation === undefined ? undefined : mod.state.session.conversations[conversation];
-      const known = branch === undefined || branch === String(sessions.current.id) ? undefined : SessionId.parse(branch);
-      if (known !== undefined && mail.type === Prompt)
+      const known = branch === undefined ? undefined : SessionId.parse(branch);
+      if (known !== undefined && mail.type === Prompt) {
+        hold([threadOf(mail)], known);
         return { session: known };
+      }
       if (mail.type !== Prompt)
         return known !== undefined && (await sessions.get(known).catch(() => {
           return;
         }))?.isRunning === true ? { session: known } : undefined;
       const id = SessionId.parse(crypto.randomUUID());
       branches.add(id);
-      if (conversation !== undefined)
-        mod.state.session.conversations = { ...mod.state.session.conversations, [conversation]: String(id) };
+      hold([conversation, threadOf(mail)], id);
       startBranch(id, mail, chosen).catch((error) => {
         branches.delete(id);
         release((holder) => holder === String(id));
@@ -9612,7 +9627,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-l8w5eE/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-oTQMFo/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

@@ -5,6 +5,8 @@ export type Decision = { readonly refuse: string } | { readonly takes: string } 
 
 export const HEARD = /^(inbox\.items|thread|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/
 
+export const channelKey = (channel: string): string => `#${channel}`
+
 const threadOf = (id: string): string => /^th_[a-z2-7]{12}/.exec(id)?.[0] ?? id
 
 export const threadIn = ({ method, args: [target] }: BoardCall): string | undefined => {
@@ -13,15 +15,15 @@ export const threadIn = ({ method, args: [target] }: BoardCall): string | undefi
   return typeof re === 'string' ? threadOf(re) : undefined
 }
 
-export const decide = (call: BoardCall, holders: Holders, main: string, ended?: string): Decision => {
+export const decide = (call: BoardCall, holders: Holders, main: string, yielding?: string): Decision => {
   if (call.method === 'inbox.items') return { lists: (thread) => (holders[thread] ?? main) === call.session }
   const thread = threadIn(call)
   if (thread === undefined) return undefined
   const holder = holders[thread]
   if (holder === call.session) return undefined
-  const hasEnded = holder !== undefined && holder === ended
-  if (call.method === 'thread') return hasEnded ? { takes: thread } : undefined
+  const isYielding = holder !== undefined && holder === yielding
+  if (call.method === 'thread') return isYielding ? { takes: thread } : undefined
   if (holder === undefined) return { takes: thread }
-  if (hasEnded) return { refuse: `Another branch of you worked on #${thread} and has ended. Read it with cmod board read ${thread}, and it is yours. Then write what it still lacks.` }
+  if (isYielding) return { refuse: `Another branch of you worked on #${thread}. Read it with cmod board read ${thread}, and it is yours. Then write what it still lacks.` }
   return { refuse: `${holder === main ? 'your main session' : 'another branch of you'} works on #${thread}. Hand it your words: cmod sessions send ${holder} "<your words>"` }
 }

@@ -4,9 +4,9 @@ import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
 import { page } from './clip.js'
 import { holderOf, TwoChats, type Reach } from './holder.js'
-import type { Block, Device, FilterMetadata, FoldAnswer, HandedFold, Pulled, Recall as Shown, Zoom } from './protocol.js'
+import type { Block, Device, FilterMetadata, FoldAnswer, FoldLine, HandedFold, Pulled, Recall as Shown, Zoom } from './protocol.js'
 import { initialState } from './state.js'
-import { decide, HEARD, threadIn } from './threads.js'
+import { channelKey, decide, HEARD, threadIn } from './threads.js'
 
 const NAME = 'totalrecall'
 const FILTER = 'totalrecall/Filter'
@@ -14,6 +14,7 @@ const COMPACT_AT = 0.8
 const REDIRECT_WAITS_MS = 600_000
 const SETTLE_SECONDS = 120
 const REPLY_WAITS_MS = 1000
+const PULL_MS = 250
 const RETRY_MS = [1000, 2000, 4000, 8000, 16_000, 30_000]
 
 const MEMORIES = ['global', 'user', 'project', 'local'] as const
@@ -94,14 +95,7 @@ export const totalrecall = defineMod({
     }
 
     const working = new Set<number>()
-    const land = async (id: number, answer: FoldAnswer, tries = 0): Promise<void> =>
-      ask('/line', { id, answer }).then(
-        () => void working.delete(id),
-        (error: unknown) => {
-          if (tries === 0) mod.log(`a summary's line did not reach the program, and goes again until it does: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })
-          mod.after(RETRY_MS[Math.min(tries, RETRY_MS.length - 1)]!, () => void land(id, answer, tries + 1))
-        },
-      )
+    const lines: FoldLine[] = []
     const fold = async ({ id, system, content, maxTokens, effort, thinking }: HandedFold): Promise<void> => {
       working.add(id)
       const result = await model.complete({ model: 'haiku', system, prompt: [{ role: 'user', content }], maxTokens, effort, thinking }).catch((error: unknown) => {
@@ -110,21 +104,27 @@ export const totalrecall = defineMod({
       })
       const answer: FoldAnswer =
         result === undefined ? { isAnswered: false, reason: 'refused' } : result.isAnswered ? { isAnswered: true, text: result.text, usage: result.usage } : { isAnswered: false, reason: result.reason, ...('status' in result ? { status: result.status } : {}), usage: result.usage }
-      await land(id, answer)
+      working.delete(id)
+      lines.push({ id, answer })
     }
     let failedPulls = 0
     const pullFolds = async (): Promise<void> => {
       for (;;) {
-        const pulled = await ask<Pulled>('/fold', { session: String(sessions.current.id), working: [...working] }).then(
+        const at = Date.now()
+        const sent = lines.splice(0)
+        const pulled = await ask<Pulled>('/folds', { session: String(sessions.current.id), working: [...working], lines: sent }).then(
           (next) => ((failedPulls = 0), next),
           (error: unknown) => {
+            lines.unshift(...sent)
             if (failedPulls === 0) mod.log(`summaries wait for the program, which did not hand one out: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })
             return { waitMs: RETRY_MS[Math.min(failedPulls++, RETRY_MS.length - 1)]! }
           },
         )
         if ('folds' in pulled) for (const each of pulled.folds) void fold(each)
-        else if (pulled.waitMs > 0) {
-          mod.after(pulled.waitMs, () => void pullFolds())
+        const isIdle = working.size === 0 && lines.length === 0
+        const waitMs = 'waitMs' in pulled ? pulled.waitMs : pulled.isMore || isIdle ? 0 : at + PULL_MS - Date.now()
+        if (waitMs > 0) {
+          mod.after(waitMs, () => void pullFolds())
           return
         }
       }
@@ -399,7 +399,7 @@ export const totalrecall = defineMod({
       return typeof mail.from === 'string' && isOpenSince(wroteAt.get(mail.from))
     }
 
-    type BoardEvent = { message?: { text?: unknown; thread?: string } }
+    type BoardEvent = { message?: { text?: unknown; thread?: string; channel?: string } }
     const eventIn = (text: string): BoardEvent | undefined => {
       const event = /^<board-event>([\s\S]*)<\/board-event>\s*$/.exec(text.trim())?.[1]
       return event === undefined ? undefined : (JSON.parse(event) as BoardEvent)
@@ -451,17 +451,22 @@ export const totalrecall = defineMod({
       hearsBoard = true
     }
     const refused = new Set<string>()
-    const endedHolderFor = async (call: BoardCall, attempt: string): Promise<string | undefined> => {
-      const holder = mod.state.session.conversations[threadIn(call) ?? '']
+    const isOfProject = async (thread: string, session: string): Promise<boolean> => {
+      const found = await board.thread(thread).catch(() => undefined)
+      return found !== undefined && mod.state.session.conversations[channelKey(found.message.channel)] === session
+    }
+    const yieldingHolderFor = async (call: BoardCall, attempt: string): Promise<string | undefined> => {
+      const thread = threadIn(call) ?? ''
+      const holder = mod.state.session.conversations[thread]
       if (holder === undefined || holder === call.session || isMain(holder)) return undefined
       if (call.method === 'thread' && !refused.has(attempt)) return undefined
-      return (await mayRun(holder)) ? undefined : holder
+      return !(await mayRun(holder)) || (await isOfProject(thread, call.session)) ? holder : undefined
     }
     const decideCall = async (call: BoardCall): Promise<BoardCallAnswer | undefined> => {
       if (!(await routesBranches())) return undefined
       const attempt = `${call.session} ${threadIn(call)}`
-      const ended = await endedHolderFor(call, attempt)
-      const decision = decide(call, mod.state.session.conversations, String(sessions.current.id), ended)
+      const yielding = await yieldingHolderFor(call, attempt)
+      const decision = decide(call, mod.state.session.conversations, String(sessions.current.id), yielding)
       if (decision === undefined) return undefined
       if ('refuse' in decision) {
         refused.add(attempt)
@@ -469,7 +474,7 @@ export const totalrecall = defineMod({
       }
       if ('lists' in decision) return { result: await inboxOf(call.args[0] as BoardInboxQuery | undefined, decision.lists) }
       refused.delete(attempt)
-      mod.state.session.conversations = { ...mod.state.session.conversations, [decision.takes]: call.session }
+      hold([decision.takes], call.session)
       return undefined
     }
 
@@ -496,9 +501,12 @@ export const totalrecall = defineMod({
     }
 
     const conversationOf = async (mail: Mail): Promise<string | undefined> => {
-      const thread = threadOf(mail)
-      if (thread !== undefined) return thread
+      const channel = eventIn(mail.text)?.message?.channel
+      if (channel !== undefined) return channelKey(channel)
       return typeof mail.from === 'string' ? agentOf(mail.from) : undefined
+    }
+    const hold = (held: readonly (string | undefined)[], holder: string): void => {
+      mod.state.session.conversations = { ...mod.state.session.conversations, ...Object.fromEntries(held.flatMap((conversation) => (conversation === undefined ? [] : [[conversation, holder]]))) }
     }
 
     const contextStart = async (): Promise<string | undefined> => {
@@ -533,12 +541,15 @@ export const totalrecall = defineMod({
       if (child !== undefined) return { session: child }
       const conversation = await conversationOf(mail)
       const branch = conversation === undefined ? undefined : mod.state.session.conversations[conversation]
-      const known = branch === undefined || branch === String(sessions.current.id) ? undefined : SessionId.parse(branch)
-      if (known !== undefined && mail.type === Prompt) return { session: known }
+      const known = branch === undefined ? undefined : SessionId.parse(branch)
+      if (known !== undefined && mail.type === Prompt) {
+        hold([threadOf(mail)], known)
+        return { session: known }
+      }
       if (mail.type !== Prompt) return known !== undefined && (await sessions.get(known).catch(() => undefined))?.isRunning === true ? { session: known } : undefined
       const id = SessionId.parse(crypto.randomUUID())
       branches.add(id)
-      if (conversation !== undefined) mod.state.session.conversations = { ...mod.state.session.conversations, [conversation]: String(id) }
+      hold([conversation, threadOf(mail)], id)
       void startBranch(id, mail, chosen).catch((error: unknown) => {
         branches.delete(id)
         release((holder) => holder === String(id))
