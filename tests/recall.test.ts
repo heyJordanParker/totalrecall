@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { BelowPrompt, Prompt, Reply, SessionId, providers, sessions, ToolCall, ToolResult } from '../node_modules/@cmodjs/core/mod.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
-import { cleanUp, get, setup, CHECKER, metadataOf, shownRecall, MAIL } from './kit.js'
+import { cleanUp, get, setup, CHECKER, metadataOf, released, shownRecall, MAIL } from './kit.js'
 
 afterEach(cleanUp)
 
@@ -275,6 +275,6 @@ test('a branch knows itself from cmod’s record, as a fork of a session of its 
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
   await tested.endTurn()
   await tested.settle()
-  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+  expect(released(tested)).toEqual(['test-session'])
   expect(await tested.raise.beforeMail(MAIL as never)).toBeUndefined()
 })
