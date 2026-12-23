@@ -42,7 +42,7 @@ None.
 
 ## Overlaps
 
-None. Claude Code decides what the lists hold. The program chooses only where they stand.
+None. Claude Code decides what the lists hold.
 
 ## UX changes
 
@@ -50,9 +50,9 @@ None.
 
 ## Architecture
 
-1. **One Precedent?** Yes, UniiChat: one text of the tools before the view.
-2. **Does it still hold?** Yes.
-3. **From first principles:** a turn needs each list as it is now. Claude Code sends the session's whole conversation with every request, so the program works the lists out from it and stores nothing on disk.
+1. **One Precedent?** Yes, UniiChat.
+2. **Does it hold?** Yes.
+3. **From first principles:** a turn needs each list as it is now. Each request holds the session's whole conversation, so the program finds the lists there and stores nothing on disk.
 4. **Does today's Architecture support it?** Yes. `cli/src/instructions.ts` already does this for rule files, and splits the lists out of a start.
 
 ### What a turn will hold
@@ -69,11 +69,12 @@ A list is up to 60,000 characters, and two sessions of one agent often hold two 
 - **One version of each list** stands before the view for all an agent's branches. It starts as the first one the program reads.
 - **It moves to a newer version once 5 turns in a row hold that version.** One branch that still holds an old list does not move it, and an old list never stays. A rule file moves the same way, after 2 in a row. A move writes the view again, and a list has more versions in use at once than the rule files, so it waits for 5.
 - **A session with another version** gets the difference after the view: its lines the shared list lacks, under words that say they replace or join it, and the names it does not have. This is 1,500 to 2,500 characters a turn.
+- **A session without branches** keeps its own lists before the view.
 - **A session Claude Code has sent no list yet** gets one line after the view that says the lists before the chat are not yet its own. Its real lists come later in that same turn.
 
 ### When Claude Code changes the words of a list
 
-The program finds a list by its first words. When they change, it finds none, and says so to the agent and in its log. The person hears nothing of it in a reply, as they can not fix it:
+The program finds a list by its first words. When they change, it finds none, and says so to the agent and in its log. No reply tells the person, who can not fix it:
 
 - **When it speaks.** The request has the tool that needs the list (`Skill`, `Agent`, or `ToolSearch`), the session ran a tool in an earlier turn since its start or last compaction, and the conversation holds no such list. By then Claude Code has sent it.
 - **What the agent reads**, after the view, in every such turn: `This turn has no list of Skills. totalrecall found none in what Claude Code sent.` The list's name changes with the list.
@@ -88,9 +89,7 @@ The line is never false. A tool and its list come and go together: Claude Code 2
 | Agents | 2,611 | 65 | 50 |
 | Tools to load | 2,661 | 15 | 0 |
 
-The 50 are one session of a project whose settings deny `Agent`, so its requests have no such tool and it gets no line. The 15 are the same turns in all three rows, in 3 sessions that truly had no list. A branch's first turn has no earlier turn of its own, so it gets the line above instead.
-
-A session without branches keeps its own lists before the view, with no difference to say.
+The 50 are one session of a project whose settings deny `Agent`, so its requests have no such tool and it gets no line. The 15 are the same turns in all rows, and truly had no list. A branch's first turn has no earlier turn of its own, so it gets the line above instead.
 
 ### What it costs
 
@@ -103,7 +102,7 @@ The same 392 turns as in the design of the shared start, first request of each t
 | **This design** | **$70.97** | **$20.86** | **$91.83** |
 | Each session's own lists before the view | $88.04 | $29.26 | $117.30 |
 
-The first version decides part of the price, so the same turns ran again with each agent's oldest and newest real version first, as another restart would give:
+The first version decides part of the price, so the same turns ran again with each agent's oldest and newest real version first:
 
 | Moves after | First version as it was | Oldest first | Newest first |
 | --- | --- | --- | --- |
@@ -157,4 +156,4 @@ Checked before the release:
 
 - 1: the first.
 - 2: the shared list moves after 5 turns in a row, priced from three first versions, and a list the program can not find is named to the agent and in the log.
-- 3: the line no longer asks the agent to tell the person, totalrecall's own agent acts on it, and false lines are counted for all three lists.
+- 3 and 4: the line no longer asks the agent to tell the person, totalrecall's own agent acts on it, and false lines are counted for all three lists.
