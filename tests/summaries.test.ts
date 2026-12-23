@@ -106,11 +106,12 @@ test('a session another session holds the folds for asks again only when the pro
 
 test('a session whose program does not answer asks for folds again after 1, 2, 4, 8, 16, then every 30 seconds, and logs it once until one is answered', async () => {
   const { tested, pulls } = setup({ lostPulls: [true, true, true, true, true, true, true, false, true], folds: [{ waitMs: 20_000 }] })
-  const timers: { ms: number; fire: () => unknown }[] = []
+  let timers: { ms: number; fire: () => unknown }[] = []
   tested.fakes.clock.after = ((ms: number, fire: () => unknown) => {
-    const timer = ms < 1000 ? setTimeout(fire, ms) : undefined
-    if (timer === undefined) timers.push({ ms, fire })
-    return { cancel: () => clearTimeout(timer) }
+    const immediate = ms < 1000 ? setTimeout(fire, ms) : undefined
+    const timer = { ms, fire }
+    if (immediate === undefined) timers.push(timer)
+    return { cancel: () => (clearTimeout(immediate), void (timers = timers.filter((each) => each !== timer))) }
   }) as never
   const logged = (): number => tested.shown.debug.filter((line) => line.includes('summaries wait for the program')).length
   await tested.add({ type: Prompt, text: 'hello' })

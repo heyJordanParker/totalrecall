@@ -5,6 +5,7 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 ## [0.12.15]
 
 ### Fixed
+- A message to an agent that runs branches reaches its running turn sooner. total recall asked cmod up to twice whether the agent was in a turn, which could take seconds on a busy computer. It now knows that from the session's own turn events.
 - A long session with recall compacts in any harness, not only in Claude Code. total recall typed Claude Code's `/compact`, and now asks cmod to compact the session.
 - `totalrecall import` records each session under the harness that ran it, such as `opencode`. It recorded every session cmod lists as one of Claude Code's. A session you imported before is not imported again.
 
