@@ -20,7 +20,7 @@ Measured on dev-nbg-1, where the pool and the chat are:
 | --- | --- |
 | The program or cmod is down | 129 times in 8 days: 127 for at most 12.2 s, one for 32.7 s, one for 45 minutes |
 | The program starts | 1 s until it holds the chat |
-| The program answers | The longest answer to any call through `cmod serve`, other calls included, was under 23 s in 859 of the 865 minutes it reported since 0.12.5. The other 6 lie between 08:17 and 08:37 local time on 23 December, while `cmod serve` itself was slow. |
+| The program answers | The longest answer to any call through `cmod serve`, other calls included, was under 23 s in 858 of the 865 minutes it reported since 0.12.5. The other 7 lie between 08:17 and 08:37 local time on 23 December, while `cmod serve` itself was slow. |
 | An answer that took 120 s | 36 times in oneclaude's log before 0.12.5, and never since |
 
 30 seconds covers a restart and, apart from it, the slowest answer.
@@ -85,3 +85,4 @@ None.
 ## Revisions
 
 1. The first design.
+2. Counts the slow minutes right: 7, not 6.
