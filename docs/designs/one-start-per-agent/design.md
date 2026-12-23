@@ -28,7 +28,7 @@ The cost counts every character of the start, the view, and what follows the vie
 
 ### What this does not solve
 
-- **A tool one branch loaded by search** joins its tool list, which comes before everything. Sharing the list would save 6% to 15% more. It would show a session tools it never loaded, so it is left out.
+- **A tool one branch loaded by search** joins its tool list, which comes before everything. Sharing the list would save 6% more for the agent with the most branches, and 12% for the second. It would show a session tools it never loaded, so it is left out.
 - **The account.** oneclaude picks it, and each account has its own cache.
 - **A session that Claude Code never told of a change.** It keeps the old text, as it does without recall.
 
@@ -108,8 +108,8 @@ A program that restarts has no shared files, so each agent's next turn sets them
 ### What was ruled out
 
 - **Revision 1, one whole start per agent.** It had to know which start is the newest, and no request says so. It could give a session rules from before a correction.
-- **The whole start after the view.** It costs more than today for the agent with the most branches, because the 39,000 characters of files are written in every turn.
-- **The mods' notes before the view too.** cmod's note holds the time, so it differs in each session. The replay saves nothing more: 28,000 characters less after the view for every ten turns, and more views written.
+- **The whole start after the view.** It saves only 2% and 5%, because the 39,000 characters of files are written in every turn.
+- **The mods' notes before the view too.** cmod's note holds the time, so it differs in each session. Shared where they are equal, they cost the first agent 5% less and the second 5% more, for one more rule.
 
 ### What could go wrong
 
