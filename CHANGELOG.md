@@ -2,6 +2,12 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.5]
+
+### Fixed
+- A turn with recall starts at once. It waited until every message in the chat had its summary, also the ones other agents and branches had just written, for up to two minutes. Now a message with no summary yet shows its first 512 bytes, marked `(not summarized yet: zoom it)`, and the next turn shows its summary.
+- Claude's view of the chat stays within 128,000 bytes, also while thousands of messages wait for their summaries. The oldest of them share lines that Claude opens with `zoom`.
+
 ## [0.12.4]
 
 ### Fixed

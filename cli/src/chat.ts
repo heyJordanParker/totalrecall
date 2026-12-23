@@ -2,7 +2,8 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path'
 import { pages } from '../../src/clip.ts'
 import { Log } from './log.ts'
-import { CHAT, children, COMPACTION, end, first, fit, flat, lineOf, parent, reach, render, slot, viewEnd, type Line, type Lines, type ViewState } from './view.ts'
+import { headBytes } from './prompt.ts'
+import { CHAT, children, COMPACTION, end, first, fit, flat, lineOf, merge, parent, reach, render, slot, UNBUILT, viewEnd, type Line, type Lines, type ViewState } from './view.ts'
 
 export type Kind = 'user' | 'claude' | 'tool' | 'echo' | 'work' | 'note'
 export type Image = { readonly media_type: string; readonly data: string }
@@ -19,6 +20,8 @@ export type Message = {
 export type Entry = { readonly kind: Kind; readonly text: string; readonly date?: string; readonly images?: readonly Image[]; readonly agent?: string }
 
 export const LINE_BYTES = 512
+const START_BYTES = LINE_BYTES + Buffer.byteLength(`… ${UNBUILT}`)
+const STARTS_BYTES = 32_000
 const IMPORTED = 1
 const MOST_EXTRA = 65_535
 const NAMES = 'names.json'
@@ -55,7 +58,6 @@ const at = (sorted: readonly number[], id: number): number => {
 
 export type ChatEvents = {
   ready(line: Line): void
-  changed(): void
 }
 
 export class Chat implements Lines {
@@ -152,7 +154,12 @@ export class Chat implements Lines {
 
   rendered(upto = this.count): string[] {
     const before = (line: Line): readonly Line[] => (end(line) <= upto ? [line] : first(line) >= upto ? [] : children(line).flatMap(before))
-    return this.view.lines.flatMap(before).filter((line) => this.lineSide(line) === 0 || this.isBuilt(line)).map((line) => render(line, this))
+    const lines = this.view.lines.flatMap(before).filter((line) => this.lineSide(line) === 0 || this.isBuilt(line))
+    const size = (line: Line): number => (this.isBuilt(line) ? this.size(line) : line.l === 0 ? START_BYTES : UNBUILT.length)
+    const canFold = (line: Line): boolean => !this.isBuilt(line) && end(line) > this.unbuiltAt(0, 0)
+    const view = { lines, size: lines.reduce((total, line) => total + size(line), 0) }
+    const text = (line: Line): string | undefined => this.text(line) ?? (line.l === 0 ? `${headBytes(flat(this.source(line)), LINE_BYTES)}… ${UNBUILT}` : undefined)
+    return merge(view, { size, isBuilt: canFold }, (total) => total <= CHAT.high).lines.map((line) => render(line, { text }))
   }
 
   source(line: Line): string {
@@ -206,7 +213,6 @@ export class Chat implements Lines {
     this.batch = undefined
     this.tree.write(built.map((node) => ({ record: node, slot: slot(node), extra: Math.min(node.size, MOST_EXTRA) })), now)
     this.fitViews(true)
-    this.listener?.changed()
     return records.map((record) => record.i)
   }
 
@@ -214,7 +220,7 @@ export class Chat implements Lines {
     const before = [this.view, this.compactionView].map(shapeOf)
     reach(this.view, this.count, this)
     reach(this.compactionView, this.seenEnd(), this)
-    fit(this.view, CHAT, this, isAtMessage)
+    fit(this.view, { high: CHAT.high - Math.min(this.unbuilt[0].length * START_BYTES, STARTS_BYTES) }, this, isAtMessage)
     fit(this.compactionView, COMPACTION, this, isAtMessage)
     if (shapeOf(this.view) !== before[0]) this.saveView('view.json', this.view)
     if (shapeOf(this.compactionView) !== before[1]) this.saveView('compaction-view.json', this.compactionView)
@@ -234,7 +240,6 @@ export class Chat implements Lines {
     this.offerParent(line, now)
     if (this.batch !== undefined) return
     this.fitViews(false)
-    this.listener?.changed()
   }
 
   private seenEnd(): number {

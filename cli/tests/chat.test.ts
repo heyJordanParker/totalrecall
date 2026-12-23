@@ -4,14 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Chat, LINE_BYTES } from '../src/chat.ts'
 import { PAGE_CHARACTERS } from '../../src/clip.ts'
-import { end, first, type Line } from '../src/view.ts'
+import { end, first, UNBUILT, type Line } from '../src/view.ts'
 
 const folders: string[] = []
 afterEach(() => {
   for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
 })
 
-const listening = (ready: Line[]) => ({ ready: (line: Line) => void ready.push(line), changed: () => {} })
+const listening = (ready: Line[]) => ({ ready: (line: Line) => void ready.push(line) })
 
 const open = () => {
   const folder = mkdtempSync(join(tmpdir(), 'totalrecall-chat-'))
@@ -174,3 +174,38 @@ test('a view up to a message holds every message before it and none after, also 
   expect(shown.at(-1)).toEqual([upto - 1, 1])
   expect(shown.reduce((total, [, count]) => total + count!, 0)).toBe(upto)
 })
+
+test('a view stays within 128,000 bytes with 2,509 messages waiting for a summary, shows the newest ones’ starts, and has no mark once they are summarized', () => {
+  const { chat, ready } = open()
+  const summarize = (): void => {
+    while (ready.length > 0) chat.build(ready.shift()!, 's'.repeat(470))
+  }
+  const work = (pairs: number) =>
+    Array.from({ length: pairs }, (_, k) => [
+      { kind: 'echo' as const, text: `${k} ${'tool output words '.repeat(100)}` },
+      { kind: 'tool' as const, text: `${k} ${'small call '.repeat(20)}` },
+    ]).flat()
+  const read = () => {
+    const view = chat.rendered().map((line) => {
+      const [, id, n, text] = /^(\d+)\+(\d+)\|(.*)$/.exec(line)!
+      return { l: Math.log2(Number(n)), i: Number(id) / Number(n), text: text! }
+    })
+    covers(view, chat.total)
+    expect(view.reduce((total, { text }) => total + Buffer.byteLength(text), 0)).toBeLessThanOrEqual(128_000)
+    return { view, starts: view.filter(({ text }) => text.endsWith(`… ${UNBUILT}`)).length, folded: view.filter(({ text }) => text === UNBUILT).length }
+  }
+  chat.logBlock(work(600))
+  summarize()
+  chat.logBlock(work(33))
+  expect(read()).toMatchObject({ starts: 33, folded: 0 })
+  chat.logBlock(work(231))
+  expect(read().folded).toBeGreaterThan(0)
+  summarize()
+  expect(read()).toMatchObject({ starts: 0, folded: 0 })
+  for (const pairs of [500, 1_000, 1_009]) {
+    chat.logBlock(work(pairs))
+    expect(read().starts).toBeGreaterThan(100)
+  }
+  expect(chat.unbuiltCount(0)).toBe(2_509)
+  expect(read().view.at(-2)!.text).toStartWith('echo: 1008 tool output words')
+}, 30_000)

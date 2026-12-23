@@ -9,3 +9,7 @@ The program copies UniiChat, as the mod's [Precedent](../src/Precedent.md) says.
 - Deviation: a session pulls the summaries to write, as a Kafka consumer fetches records. One answer
   holds up to a set size, as `fetch.max.bytes` sets, and a first summary over it still goes out
   <- UniiChat calls the model itself, and here a session's login does.
+- Deviation: a turn never waits for a summary. A message without one shows its first 512 bytes,
+  marked as not summarized yet, and the view stays within 128,000 bytes <- UniiChat's chat has one
+  user, and here branches and agents write to one chat at once, so a turn would wait for work that
+  is not its own.

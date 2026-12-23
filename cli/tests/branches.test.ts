@@ -166,7 +166,7 @@ test('a branch named by a long first line carries no space at the end of its nam
   expect(branches.opened('s1')[0]!.line).toStartWith('Branch "[cto] Run the shell command date ten times, each as its own separate Bash call," opened at 01:02.')
 })
 
-test('two branches of one session that wait for a summary at once each log their own messages, once', async () => {
+test('two branches of one session that open while a summary is being written each log their own messages, once', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'totalrecall-branches-'))
   folders.push(folder)
   let land = (): void => {}

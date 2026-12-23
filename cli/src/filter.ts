@@ -296,7 +296,6 @@ export class Filter {
     const turn: OpenTurn = { from: known?.from ?? this.chat.total }
     this.turns.set(history, turn)
     await this.logFrom(history, all, turnFrom, before.length)
-    await this.compactor.whenSummarized(turn.from)
     const view = this.chat.rendered(turn.from)
     if (this.turns.get(history) !== turn) return view
     turn.view = view
