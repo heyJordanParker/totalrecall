@@ -1,9 +1,10 @@
-import { agents, board, defineMod, device, http, longestMs, model, Note, Prompt, provide, providers, Reply, SessionId, sessions, ToolCall, ToolResult, type Agent, type BoardCall, type BoardCallAnswer, type BoardInboxPage, type BoardInboxQuery, type Mail, type Message, type Session, type Turn } from '../node_modules/@cmodjs/core/mod.js'
+import { agents, board, defineMod, device, http, longestMs, model, Note, Prompt, provide, providers, Reply, SessionId, sessions, ToolCall, ToolResult, type Agent, type BoardCall, type BoardCallAnswer, type BoardInboxPage, type BoardInboxQuery, type Mail, type Message, type Session, type Subscription, type Turn } from '../node_modules/@cmodjs/core/mod.js'
 import { program } from '../node_modules/@cmodjs/core/jobs/program.js'
 import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js'
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
 import { page } from './clip.js'
 import { holderOf, TwoChats, type Reach } from './holder.js'
+import { storedHolders, type Found } from './holders.js'
 import type { Block, Device, FilterMetadata, FoldAnswer, FoldLine, HandedFold, Pulled, Recall as Shown, Zoom } from './protocol.js'
 import { initialState } from './state.js'
 import { channelKey, decide, HEARD, threadIn } from './threads.js'
@@ -43,6 +44,7 @@ const mineIn = (filters: readonly Filter[]): Filter | undefined => filters.find(
 const isSame = (one: unknown, other: unknown): boolean => JSON.stringify(one) === JSON.stringify(other)
 const isFor = (filter: Filter | undefined, metadata: FilterMetadata): boolean =>
   filter !== undefined && Object.entries(filterOf(metadata)).every(([key, value]) => isSame(value, filter[key as keyof Filter]))
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 const chatIn = (filter: Filter | undefined): Chat | null => (filter === undefined || filter.metadata === undefined || 'strip' in filter.metadata ? null : (filter.metadata as Chat))
 const shownIn = (chat: Chat | null): Shown | null => (chat === null ? null : { scope: chat.history === 'everything' ? 'global' : (chat.history.split('/')[0] as Memory), isBranched: chat.branched === true })
 
@@ -272,12 +274,13 @@ export const totalrecall = defineMod({
 
     // A pass brings the filter oneclaude saved to the recall this session should have. It ends well only when the two match.
     const pass = async (trigger: string): Promise<void> => {
+      void readAhead().catch((error: unknown) => mod.log(`the next message reads again which branch answers it: ${messageOf(error)}`, { level: 'warning' }))
       const choice = wantedChat().then((wanted) => {
         chosen = wanted
         addTools()
         return wanted
       })
-      const [hasLooked, wanted] = await Promise.all([look().then(() => true, () => false), choice, hearBoard()])
+      const [hasLooked, wanted] = await Promise.all([look().then(() => true, () => false), choice])
       const before = shownIn(chat())
       const metadata: FilterMetadata | undefined = wanted ?? (saved !== undefined || hasTools ? { strip: true } : undefined)
       if (hasLooked && (metadata === undefined || isFor(saved, metadata))) return
@@ -371,10 +374,11 @@ export const totalrecall = defineMod({
       return source.agent === self.agent ? String(self.forkedFrom) : undefined
     }
 
-    const mayRun = async (session: string): Promise<boolean> => {
-      const found = await sessions.get(SessionId.parse(session)).catch(() => undefined)
-      return found === undefined || found.isRunning || found.process?.status === 'starting'
-    }
+    const mayRun = async (session: string, since = new Date().toISOString()): Promise<boolean> =>
+      sessions.get(SessionId.parse(session)).then(
+        (found) => found.isRunning || found.process?.status === 'starting',
+        (error: unknown) => messageOf(error) !== `no session ${session} on any of your devices.` || Date.now() - Date.parse(since) < REDIRECT_WAITS_MS,
+      )
 
     const branches = new Set<string>()
     const isMine = async (session: SessionId | null | undefined): Promise<boolean> => {
@@ -393,10 +397,10 @@ export const totalrecall = defineMod({
 
     const isOwn = (earlier: Mail): boolean => earlier.from === sessions.current.id && earlier.sender === undefined
 
-    const askedHere = async (mail: Mail, answered: readonly Mail[]): Promise<boolean> => {
+    const askedHere = async (mail: Mail, answered: readonly Mail[], held: ReadonlyMap<string, string>): Promise<boolean> => {
       if (typeof mail.replyTo === 'number') return answered.some(isOwn)
       const thread = threadOf(mail)
-      if (thread !== undefined) return mod.state.session.conversations[thread] === String(sessions.current.id) && (await openTurn()) !== undefined
+      if (thread !== undefined) return held.get(thread) === String(sessions.current.id) && (await openTurn()) !== undefined
       return typeof mail.from === 'string' && isOpenSince(wroteAt.get(mail.from))
     }
 
@@ -421,16 +425,48 @@ export const totalrecall = defineMod({
       return undefined
     })
 
-    const release = (isReleased: (holder: string, conversation: string) => boolean): void => {
-      const { conversations } = mod.state.session
-      const kept = Object.entries(conversations).filter(([conversation, holder]) => !isReleased(holder, conversation))
-      if (kept.length < Object.keys(conversations).length) mod.state.session.conversations = Object.fromEntries(kept)
+    const holders = storedHolders()
+    const readHeld = async (main: string): Promise<Map<string, string>> => {
+      const stored = await holders.all(main)
+      const old = Object.entries(mod.state.session.conversations)
+      if (old.length === 0) return new Map(Object.entries(stored))
+      await Promise.all(old.map(async ([name, holder]) => stored[name] === undefined && holders.take(main, name, undefined, holder)))
+      mod.state.session.conversations = {}
+      return new Map(Object.entries(await holders.all(main)))
     }
-    const isMain = (holder: string): boolean => holder === String(sessions.current.id)
+    let kept: { readonly main: string; readonly held: Promise<Map<string, string>> } | undefined
+    const heldHere = (): Promise<Map<string, string>> => {
+      const main = String(sessions.current.id)
+      if (kept?.main === main) return kept.held
+      const held = readHeld(main)
+      kept = { main, held }
+      held.catch(() => {
+        if (kept?.held === held) kept = undefined
+      })
+      return held
+    }
+    const written = (write: Promise<void>, name: string): Promise<void> =>
+      write.catch((error: unknown) => mod.log(`cmod did not store which session works on ${name}: ${messageOf(error)}`, { level: 'warning' }))
+    const hold = async (held: Map<string, string>, names: readonly (string | undefined)[], holder: string): Promise<void> => {
+      const main = String(sessions.current.id)
+      const given = names.filter((name) => name !== undefined)
+      for (const name of given) held.set(name, holder)
+      await Promise.all(given.map((name) => written(holders.give(main, name, holder), name)))
+    }
+    const release = (main: string, held: Map<string, string>, holder: string): void => {
+      for (const [name, each] of held) {
+        if (each !== holder) continue
+        held.delete(name)
+        void written(holders.giveUp(main, name, holder), name)
+      }
+    }
 
-    const routesBranches = async (): Promise<boolean> => {
+    const hasBranches = async (): Promise<boolean> => {
       const { memory, isBranched } = await memoryOf()
-      return memory !== undefined && isBranched && (await branchParent()) === undefined
+      return memory !== undefined && isBranched
+    }
+    const readAhead = async (): Promise<void> => {
+      if ((await hasBranches()) && (await branchParent()) === undefined) await heldHere()
     }
 
     const inboxOf = async (query: BoardInboxQuery | undefined, isListed: (thread: string) => boolean): Promise<BoardInboxPage> => {
@@ -445,39 +481,53 @@ export const totalrecall = defineMod({
       return { ...page, items, older }
     }
 
-    let hearsBoard = false
-    const hearBoard = async (): Promise<void> => {
-      if (!(await routesBranches()) || hearsBoard) return
-      board.beforeCall({ method: HEARD }, decideCall)
-      hearsBoard = true
-    }
     const refused = new Set<string>()
-    const isOfProject = async (thread: string, session: string): Promise<boolean> => {
+    const isOfProject = async (thread: string, main: string, session: string): Promise<boolean> => {
       const found = await board.thread(thread).catch(() => undefined)
-      return found !== undefined && mod.state.session.conversations[channelKey(found.message.channel)] === session
+      return found !== undefined && (await holders.find(main, channelKey(found.message.channel)))?.holder === session
     }
-    const yieldingHolderFor = async (call: BoardCall, attempt: string): Promise<string | undefined> => {
-      const thread = threadIn(call) ?? ''
-      const holder = mod.state.session.conversations[thread]
-      if (holder === undefined || holder === call.session || isMain(holder)) return undefined
-      if (call.method === 'thread' && !refused.has(attempt)) return undefined
-      return !(await mayRun(holder)) || (await isOfProject(thread, call.session)) ? holder : undefined
+    const yieldingHolder = async (thread: string, main: string, session: string, found: Found | undefined): Promise<string | undefined> => {
+      if (found === undefined || found.holder === session || found.holder === main) return undefined
+      return !(await mayRun(found.holder, found.at)) || (await isOfProject(thread, main, session)) ? found.holder : undefined
     }
-    const decideCall = async (call: BoardCall): Promise<BoardCallAnswer | undefined> => {
-      if (!(await routesBranches())) return undefined
-      const attempt = `${call.session} ${threadIn(call)}`
-      const yielding = await yieldingHolderFor(call, attempt)
-      const decision = decide(call, mod.state.session.conversations, String(sessions.current.id), yielding)
-      if (decision === undefined) return undefined
-      if ('refuse' in decision) {
-        refused.add(attempt)
-        return decision
+    const decideHere = async (call: BoardCall): Promise<BoardCallAnswer | undefined> => {
+      const thread = threadIn(call)
+      if (call.method !== 'inbox.items' && (thread === undefined || (call.method === 'thread' && !refused.has(thread)))) return undefined
+      const session = String(sessions.current.id)
+      const main = (await branchParent()) ?? session
+      const held = main === session ? await heldHere() : undefined
+      if (thread === undefined) {
+        const decision = decide(call, await holders.all(main), main)
+        return decision !== undefined && 'lists' in decision ? { result: await inboxOf(call.args[0] as BoardInboxQuery | undefined, decision.lists) } : undefined
       }
-      if ('lists' in decision) return { result: await inboxOf(call.args[0] as BoardInboxQuery | undefined, decision.lists) }
-      refused.delete(attempt)
-      hold([decision.takes], call.session)
-      return undefined
+      return holders.inTurn(main, thread, async () => {
+        for (;;) {
+          const found = await holders.find(main, thread)
+          const decision = decide(call, found === undefined ? {} : { [thread]: found.holder }, main, await yieldingHolder(thread, main, session, found))
+          if (decision !== undefined && 'refuse' in decision) {
+            refused.add(thread)
+            return decision
+          }
+          if (decision === undefined || !('takes' in decision)) return undefined
+          held?.set(thread, session)
+          if (await holders.take(main, thread, found, session)) {
+            refused.delete(thread)
+            return undefined
+          }
+          if (held?.get(thread) === session) held.delete(thread)
+        }
+      })
     }
+    const decideCall = async (call: BoardCall): Promise<BoardCallAnswer | undefined> =>
+      (await hasBranches()) ? decideHere(call).catch((error: unknown) => ({ refuse: `total recall could not read which session works there: ${messageOf(error)}` })) : undefined
+    let hearing: { readonly session: string; readonly calls: Subscription } | undefined
+    const hearBoard = (): void => {
+      const session = String(sessions.current.id)
+      if (hearing?.session === session) return
+      hearing?.calls.remove()
+      hearing = { session, calls: board.beforeCall({ method: HEARD, session: sessions.current.id }, decideCall) }
+    }
+    hearBoard()
 
     let heard: { readonly session: string; readonly turn: Turn | undefined } | undefined
     const hearTurn = (turn: Turn | undefined): void => {
@@ -517,19 +567,15 @@ export const totalrecall = defineMod({
       if (channel !== undefined) return channelKey(channel)
       return typeof mail.from === 'string' ? agentOf(mail.from) : undefined
     }
-    const hold = (held: readonly (string | undefined)[], holder: string): void => {
-      mod.state.session.conversations = { ...mod.state.session.conversations, ...Object.fromEntries(held.flatMap((conversation) => (conversation === undefined ? [] : [[conversation, holder]]))) }
-    }
 
     const contextStart = async (): Promise<string | undefined> => {
       const [first] = await (await sessions.current.context()).turns()
       return first === undefined ? undefined : (await first.messages()).at(-1)?.id
     }
 
-    const startBranch = async (id: SessionId, mail: Mail, { memory, team }: Awaited<ReturnType<typeof memoryOf>>): Promise<void> => {
+    const startBranch = async (id: SessionId, mail: Mail, { memory, team }: Awaited<ReturnType<typeof memoryOf>>, isStored: Promise<void>): Promise<void> => {
       const { agentType } = sessions.current
-      await hearBoard()
-      const [at, agent] = await Promise.all([contextStart(), agentType === undefined ? null : agentNamed(agentType)])
+      const [at, agent] = await Promise.all([contextStart(), agentType === undefined ? null : agentNamed(agentType), isStored])
       await sessions.start({
         id,
         parent: sessions.current.id,
@@ -548,23 +594,24 @@ export const totalrecall = defineMod({
       if (typeof mail.task === 'string') return undefined
       if (mail.from === sessions.current.id || (await isMine(mail.from))) return undefined
       const answered = typeof mail.replyTo === 'number' ? await sessions.current.mail({ id: mail.replyTo }) : []
-      if (await askedHere(mail, answered)) return mail.type === Prompt && (await openTurn()) !== undefined ? { type: Note } : undefined
+      const held = await heldHere()
+      if (await askedHere(mail, answered, held)) return mail.type === Prompt && (await openTurn()) !== undefined ? { type: Note } : undefined
       const child = await childFor(answered)
       if (child !== undefined) return { session: child }
       const conversation = await conversationOf(mail)
-      const branch = conversation === undefined ? undefined : mod.state.session.conversations[conversation]
+      const branch = conversation === undefined ? undefined : held.get(conversation)
       const known = branch === undefined ? undefined : SessionId.parse(branch)
       if (known !== undefined && mail.type === Prompt) {
-        hold([threadOf(mail)], known)
+        void hold(held, [threadOf(mail)], known)
         return { session: known }
       }
       if (mail.type !== Prompt) return known !== undefined && (await sessions.get(known).catch(() => undefined))?.isRunning === true ? { session: known } : undefined
       const id = SessionId.parse(crypto.randomUUID())
       branches.add(id)
-      hold([conversation, threadOf(mail)], id)
-      void startBranch(id, mail, chosen).catch((error: unknown) => {
+      const main = String(sessions.current.id)
+      void startBranch(id, mail, chosen, hold(held, [conversation, threadOf(mail)], id)).catch((error: unknown) => {
         branches.delete(id)
-        release((holder) => holder === String(id))
+        release(main, held, id)
         mod.log(`branch ${id} did not start, so its mail goes back to its sender: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })
       })
       return { session: id }
@@ -605,7 +652,10 @@ export const totalrecall = defineMod({
         if (process !== undefined && turn.openedAt >= process.startedAt && !process.hasBackgroundWork) await endBranch()
         return
       }
-      release(isMain)
+      if (kept !== undefined) {
+        const { main, held } = kept
+        void held.then((names) => release(main, names, main), () => undefined)
+      }
       if (turn.reason === 'stopped' || chat() === null) return
       const contexts = (await sessions.current.contexts()).length
       if (compactedAt === contexts) return
@@ -647,7 +697,10 @@ export const totalrecall = defineMod({
       }),
     )
 
-    sessions.current.onSessionStart(() => reconcile('SessionStart'))
+    sessions.current.onSessionStart(() => {
+      hearBoard()
+      reconcile('SessionStart')
+    })
     void (async () => {
       for await (const event of sessions.current.subscribe()) if (event.kind === 'change' && event.part === 'metadata') reconcile('metadata change')
     })().catch((error: unknown) => mod.log(`stopped hearing metadata changes: ${String(error)}`))
