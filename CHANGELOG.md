@@ -5,6 +5,7 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 ## [0.12.15]
 
 ### Fixed
+- A branch you have open no longer closes under you. A branch ended itself seconds after its answer, also while you read it or typed in it. Now it stays while a pane shows it or it holds text you have not sent, and it ends once you close its last pane. A branch nobody opened still ends after its answer. This needs cmod 33.20.0.
 - A long session with recall compacts in any harness, not only in Claude Code. total recall typed Claude Code's `/compact`, and now asks cmod to compact the session.
 - `totalrecall import` records each session under the harness that ran it, such as `opencode`. It recorded every session cmod lists as one of Claude Code's. A session you imported before is not imported again.
 
