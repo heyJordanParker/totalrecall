@@ -14,7 +14,7 @@ none
 
 ### Precedent
 
-UniiChat, as today. Claude Code's own automatic compaction also runs as part of a turn that goes on, never after a stop.
+UniiChat, as today. Nothing departs from it.
 
 ### API changes
 
