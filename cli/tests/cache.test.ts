@@ -227,7 +227,16 @@ const replay = () => {
     history.push(opening, ...done, { role: 'assistant', content: [answer] })
   }
 
-  return { chat, uses, turn }
+  const branch = async (name: string): Promise<Use> => {
+    const status: Block = { type: 'text', text: `<system-reminder>\n# gitStatus\nOn branch ${name}\n</system-reminder>` }
+    const body = claudeCode([{ role: 'user', content: [status, CONTEXT, { type: 'text', text: `Start ${name}.` }] }])
+    const answer = await filter.request(DEVICE, { id: name, path: '/v1/messages', headers: { 'x-claude-code-session-id': name }, body: { ...body, stream: true } }, { isBranched: true, copyOf: 'main' })
+    const use = anthropic(answer.body as Body)
+    await after(5000)
+    return use
+  }
+
+  return { chat, uses, turn, branch }
 }
 
 const synthetic = (messages: number): Turn[] => {
@@ -268,6 +277,22 @@ test('turns and compactions read at least 95% of their input from the cache, as 
   expect(share(uses.turn)).toBeGreaterThanOrEqual(0.95)
   expect(share(uses.compaction)).toBeGreaterThanOrEqual(0.95)
   expect(written(uses.compaction)).toBeLessThanOrEqual(0.05)
+}, 900e3)
+
+test('a new branch reads the view another branch of its agent sent, though each has its own git status', async () => {
+  const { chat, turn, branch } = replay()
+  let turns = Promise.resolve()
+  for (const each of synthetic(300)) later(each.at, () => (turns = turns.then(() => turn(each))))
+  await settle()
+  await turns
+  const view = chat.rendered().join('\n').length
+  const asked = [branch('one').then(async (first) => [first, await branch('two')] as const)]
+  await settle()
+  const [[first, second]] = (await Promise.all(asked)) as [readonly [Use, Use]]
+  setSystemTime()
+  console.log(`view: ${view}; first branch: ${first.read} read; second: ${second.read} read, ${second.write} written`)
+  expect(first.read).toBeLessThan(view)
+  expect(second.read - first.read).toBeGreaterThan(0.95 * view)
 }, 900e3)
 
 test('an import’s summaries read at least 95% of their input from the cache', async () => {

@@ -14,3 +14,5 @@ The program copies UniiChat, as the mod's [Precedent](../src/Precedent.md) says.
   whole block before the first such line, as UniiChat's ends the last summarized one <- UniiChat's chat has one
   user, and here branches and agents write to one chat at once, so a turn would wait for work that
   is not its own.
+- Deviation: the instruction files before the view are the text an agent's branches share, and what
+  only one session holds follows the view <- UniiChat has one session, and writes its one text itself.

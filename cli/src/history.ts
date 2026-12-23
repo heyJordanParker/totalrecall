@@ -73,13 +73,17 @@ const contextTexts = (blocks: readonly Block[]): string[] =>
     return isContext(block) ? [textOf(block)] : []
   })
 
+const mailKey = (whole: string): string => `mail:${hash(whole)}`
+
+export const withoutMail = (text: string, isLogged: (key: string) => boolean): string => text.replace(MAIL, (whole) => (isLogged(mailKey(whole)) ? '' : whole))
+
 const mailOf = (blocks: readonly Block[]): Item[] =>
   contextTexts(blocks).flatMap((text) =>
     [...text.matchAll(MAIL)].map(([whole, attributes, body]) => {
       const session = attribute(attributes!, 'from')
       const agent = attribute(attributes!, 'agent')
       const said = [{ sender: { ...(session === undefined ? {} : { session }), ...(agent === undefined ? {} : { agent }) }, body: body! }]
-      return { key: `mail:${hash(whole)}`, kind: 'work' as const, text: saidText(said), images: [], said }
+      return { key: mailKey(whole), kind: 'work' as const, text: saidText(said), images: [], said }
     }),
   )
 

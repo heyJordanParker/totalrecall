@@ -2,7 +2,7 @@ import type { Branches } from './branches.ts'
 import type { Chat } from './chat.ts'
 import type { Compactor } from './compactor.ts'
 import { blocksOf, instructionsAt, isCompaction, isContext, itemsOf, opensContext, saidText, senderName, turnStart, type ApiMessage, type Item, type Sender } from './history.ts'
-import { changedSince } from './instructions.ts'
+import { areSame, arranged, rulesOf, type Rules } from './instructions.ts'
 import { Accumulator, type Block, type StreamEvent } from './pool.ts'
 import { SYSTEM } from './prompt.ts'
 import { CACHE, chatBlocks, mark, markedEnd, unmarked, type CacheMark, type Place } from './render.ts'
@@ -25,6 +25,8 @@ type Body = { system?: string | Block[]; tools?: Tool[]; messages?: ApiMessage[]
 type Pending = { readonly history: string; readonly device: string; readonly reply: Accumulator; readonly at: number; usage?: FoldUsage | undefined }
 type ReplyEvent = StreamEvent & { content?: Block[]; usage?: FoldUsage; message?: { usage?: FoldUsage } }
 type Span = { readonly from: number; readonly to: number }
+
+const hasBranches = (speaker: Speaker | undefined): boolean => speaker?.isBranched === true || speaker?.copyOf !== undefined
 
 const isOwn = (tool: unknown): boolean => tool === OWN_TOOLS.zoom || tool === OWN_TOOLS.date
 
@@ -99,12 +101,14 @@ const joined = (messages: ApiMessage[]): ApiMessage[] => {
   return out
 }
 
-type OpenTurn = { readonly from: number; view?: string[] }
+type OpenTurn = { readonly from: number; view?: string[]; shared?: Rules | undefined }
+type Shared = { readonly rules: Rules; readonly last: Rules }
 type Note = { readonly text: string; answers?: number }
 
 export class Filter {
   private readonly pending = new Map<string, Pending>()
   private readonly turns = new Map<string, OpenTurn>()
+  private readonly shared = new Map<string, Shared>()
   private readonly joining = new Map<string, Span>()
   private readonly passing = new Set<string>()
   private readonly speakers = new Map<string, Speaker>()
@@ -132,7 +136,7 @@ export class Filter {
     const answer = await answering.finally(() => {
       if (isMain && this.answering.get(session) === answering) this.answering.delete(session)
     })
-    if (!isMain || !(speaker.isBranched === true || speaker.copyOf !== undefined)) return answer
+    if (!isMain || !hasBranches(speaker)) return answer
     return { ...answer, headers: { ...answer.headers, [CACHE_KEY]: `totalrecall-${speaker.copyOf ?? session}` } }
   }
 
@@ -154,12 +158,16 @@ export class Filter {
       return {}
     }
     if (path === COUNT_TOKENS) {
-      return this.passing.has(history) ? {} : { body: this.rewrite(request, this.turns.get(history)?.view ?? this.chat.rendered(), device, speaker.agent, this.turnBranches.get(history) ?? '', this.turnOpened.get(history)?.notes ?? []) }
+      const turn = this.turns.get(history)
+      return this.passing.has(history) ? {} : { body: this.rewrite(request, turn?.view ?? this.chat.rendered(), device, speaker.agent, this.turnBranches.get(history) ?? '', this.turnOpened.get(history)?.notes ?? [], history, turn?.shared) }
     }
     if (path !== MESSAGES) return {}
     const view = await this.ingest(history, device, request.messages)
     this.pending.set(id, { history, device, reply: new Accumulator(), at: this.sessions.keys(history).length })
-    return view === undefined ? {} : { body: this.rewrite(request, view, device, speaker.agent, this.turnBranches.get(history) ?? '', this.opened(history)) }
+    if (view === undefined) return {}
+    const turn = this.turns.get(history)
+    if (turn !== undefined) turn.shared ??= this.sharedRules(history, request.messages)
+    return { body: this.rewrite(request, view, device, speaker.agent, this.turnBranches.get(history) ?? '', this.opened(history), history, turn?.shared) }
   }
 
   async response({ id, body, endOfStream }: FilteredResponse): Promise<void> {
@@ -305,6 +313,16 @@ export class Filter {
     return view
   }
 
+  private sharedRules(history: string, messages: readonly ApiMessage[]): Rules | undefined {
+    const mine = hasBranches(this.speakers.get(history)) ? rulesOf(messages, instructionsAt(messages), turnStart(messages)) : undefined
+    if (mine === undefined) return undefined
+    const main = this.source(history)
+    const shared = this.shared.get(main)
+    const rules = shared === undefined || (areSame(mine, shared.last) && !areSame(mine, shared.rules)) ? mine : shared.rules
+    this.shared.set(main, { rules, last: mine })
+    return rules
+  }
+
   private opened(history: string): Note[] {
     const turn = this.turnOpened.get(history)
     if (turn === undefined) return []
@@ -316,7 +334,7 @@ export class Filter {
     return turn.notes
   }
 
-  private rewrite(request: Body, viewLines: string[], device: string, agent: string | undefined, branches: string, notes: Note[]): Body {
+  private rewrite(request: Body, viewLines: string[], device: string, agent: string | undefined, branches: string, notes: Note[], history: string, shared: Rules | undefined): Body {
     const messages = request.messages!
     const view = chatBlocks(viewLines)
     const start = turnStart(messages)
@@ -324,7 +342,7 @@ export class Filter {
     const opening = blocksOf(messages[at]!)
     const opensWithSystem = messages[at + 1]?.role === 'system'
     const preamble = opensWithSystem ? blocksOf(messages[at + 1]!) : []
-    const instructions = instructionsOf(messages, at)
+    const { before, after } = arranged(instructionsOf(messages, at), messages, at, start, shared, (key) => this.sessions.logged(this.source(history)).has(key))
     const state = preamble.filter((block) => STATE_BLOCKS.has(block.type))
     for (let index = 0; index < start; index += 1) {
       if (index === at || (opensWithSystem && index === at + 1)) continue
@@ -335,10 +353,10 @@ export class Filter {
     }
     const turn = start === at ? opening.filter((block) => !isContext(block) && !opensContext(block)) : blocksOf(messages[start]!)
     const rest = messages.slice(start === at && opensWithSystem ? at + 2 : start + 1)
-    const places: Place[] = instructions.length === 0 ? [] : [{ message: 0, block: instructions.length - 1 }]
-    if (view.marked >= 0) places.push({ message: 0, block: instructions.length + view.marked })
+    const places: Place[] = before.length === 0 ? [] : [{ message: 0, block: before.length - 1 }]
+    if (view.marked >= 0) places.push({ message: 0, block: before.length + view.marked })
     const here = { type: 'text', text: `device: ${device}${agent === undefined ? '' : `\nagent: ${agent}`}${branches}` }
-    const out: { role: string; content: Block[] }[] = [{ role: 'user', content: [...instructions, ...view.blocks, ...changedSince(messages, at, start), here, ...turn] }]
+    const out: { role: string; content: Block[] }[] = [{ role: 'user', content: [...before, ...view.blocks, ...after, here, ...turn] }]
     for (const message of joined(rest)) {
       const previous = out.at(-1)!
       if (previous.role === message.role && message.role !== 'assistant') previous.content.push(...blocksOf(message))

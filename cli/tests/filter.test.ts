@@ -240,6 +240,168 @@ test('a rule corrected in an earlier turn follows the view in every later turn, 
   expect(await opening(correction)).toEqual([...plain.slice(0, 4), correction, ...plain.slice(4)])
 })
 
+type Told = { readonly files?: Record<string, string>; readonly context?: readonly string[]; readonly hooks?: string }
+const TONE = '/rules/tone.md'
+const TESTS = '/rules/tests.md'
+const RULES = { [TONE]: 'Be brief.', [TESTS]: 'Run every test.' }
+const LISTS = 'The following deferred tools are now available via ToolSearch.\nWebFetch\n\nAvailable agent types for the Agent tool:\n- tester: Runs the app.\n\nThe following skills are available for use with the Skill tool:\n\n- commit: Commits.\n\nWhile auto mode is active:\n\nKeep going.'
+const REPLACES = 'These instruction files differ from their copies before the chat, and each replaces its copy there:'
+const reminder = (text: string): Block => ({ type: 'text', text: `<system-reminder>\n${text}\n</system-reminder>` })
+const ruleFile = (path: string, text: string): string => `Contents of ${path} (the person's instructions for all projects):\n\n${text}`
+const pointer = (path: string): string => `Contents of ${path}: the copy before the chat, which replaces every earlier one.`
+const filesOf = (files: Record<string, string>): string[] => Object.entries(files).map(([path, text]) => ruleFile(path, text))
+const shownFiles = (files: Record<string, string>): string => reminder(['The instructions are shown below.', ...filesOf(files)].join('\n\n'))['text'] as string
+const resent = (...parts: string[]): Block => reminder(['Each replaces its earlier copy:', ...parts].join('\n\n'))
+const modNote = (text: string): string => `<style_mod>\n${text}\n</style_mod>`
+const typed = (text: string, ...context: Block[]) => ({ role: 'user', content: [...context, { type: 'text', text }] })
+const ANSWERED = { role: 'assistant', content: [{ type: 'text', text: 'ok' }] }
+const started = ({ files = RULES, context = [], hooks = 'SessionStart hook additional context: memory' }: Told = {}) => [
+  typed('say hi', { type: 'text', text: shownFiles(files) }, ...context.map(reminder)),
+  { role: 'system', content: [{ type: 'text', text: hooks }] },
+  ANSWERED,
+]
+
+const branching = () => {
+  const { filter } = setup()
+  let requests = 0
+  return async (session: string, messages: readonly unknown[], copyOf: string | undefined = 'main', isBranched = true) => {
+    const speaker = { isBranched, ...(copyOf === undefined || copyOf === session ? {} : { copyOf }) }
+    const answer = await filter.request(DEVICE, { id: `b${(requests += 1)}`, path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-session-id': session }, body: body([...messages]) }, speaker)
+    const content = (answer.body as { messages: { content: Block[] }[] }).messages[0]!.content
+    const texts = content.map((block) => String(block['text']))
+    const [opens, ends] = [texts.findIndex((text) => text.startsWith('<chat>\n')), texts.findIndex((text) => text.endsWith('</chat>'))]
+    return { front: texts.slice(0, opens), after: texts.slice(ends + 1, texts.findIndex((text) => text.startsWith('device: '))), marked: content.slice(0, opens).map((block) => block['cache_control'] !== undefined) }
+  }
+}
+
+test('branches with the same rules send the same text before the view, and each reads its own git status, hooks, and notes after it', async () => {
+  const ask = branching()
+  const own = (name: string): Told => ({ context: [`# gitStatus\nOn branch ${name}`, `Note from the style plugin, not from the user:\n${modNote(`This session is ${name}.`)}`], hooks: `SessionStart hook additional context: ${name}` })
+  const first = await ask('main', [...started(own('main')), typed('next')])
+  const second = await ask('b', [...started(own('b')), typed('next')])
+  expect(first.front).toEqual([shownFiles(RULES)])
+  expect(first.marked).toEqual([true])
+  expect(second.front).toEqual(first.front)
+  expect(second.after).toEqual([...own('b').context!.map((text) => String(reminder(text)['text'])), 'SessionStart hook additional context: b'])
+})
+
+test('a branch that got a correction and one that started with it send the same text before the view', async () => {
+  const ask = branching()
+  const fresh = await ask('main', [...started({ hooks: '' }), typed('next')])
+  const corrected = await ask('b', [...started({ files: { ...RULES, [TONE]: 'Be formal.' }, hooks: '' }), typed('fix it', resent(ruleFile(TONE, RULES[TONE]!))), ANSWERED, typed('next')])
+  expect(corrected.front).toEqual(fresh.front)
+  expect(corrected.after.join('')).toContain(pointer(TONE))
+  expect([...corrected.front, ...corrected.after].join('')).not.toContain('Be formal.')
+})
+
+test('a rule file sent again under a new path is shared as the start’s files are, in the order another branch holds them', async () => {
+  const ask = branching()
+  const fresh = await ask('main', [...started({ files: { '/mod/2/tone.md': 'Be brief.', [TESTS]: 'Run every test.' }, hooks: '' }), typed('next')])
+  const moved = await ask('b', [...started({ files: { '/mod/1/tone.md': 'Be brief.', [TESTS]: 'Run every test.' }, hooks: '' }), typed('fix it', resent(ruleFile('/mod/2/tone.md', 'Be brief.'), 'Instructions no longer present: /mod/1/tone.md')), ANSWERED, typed('next')])
+  expect(moved.front).toEqual(fresh.front)
+  expect(moved.after).toEqual([resent(pointer('/mod/2/tone.md'), 'Instructions no longer present: /mod/1/tone.md')['text'] as string])
+})
+
+test('a branch whose file has another text reads it after the view, and is told which shared file it does not have', async () => {
+  const ask = branching()
+  await ask('main', [...started({ hooks: '' }), typed('next')])
+  const other = await ask('b', [...started({ files: { [TONE]: 'Be formal.' }, hooks: '' }), typed('next')])
+  expect(other.front).toEqual([shownFiles(RULES)])
+  expect(other.after).toEqual([reminder([REPLACES, ruleFile(TONE, 'Be formal.'), `Instructions no longer present: ${TESTS}`].join('\n\n'))['text'] as string])
+})
+
+test('a file corrected to another text than the shared one is there once, where Claude Code sent it', async () => {
+  const ask = branching()
+  await ask('main', [...started({ hooks: '' }), typed('next')])
+  const correction = resent(ruleFile(TONE, 'Be plain.'))
+  const other = await ask('b', [...started({ hooks: '' }), typed('fix it', correction), ANSWERED, typed('next')])
+  expect(other.after).toEqual([correction['text'] as string])
+})
+
+test('a corrected file that is now shared leaves one line in its place between two notes', async () => {
+  const ask = branching()
+  await ask('main', [...started({ hooks: '' }), typed('next')])
+  const messages = [...started({ files: { ...RULES, [TONE]: 'Be formal.' }, hooks: '' }), typed('one', reminder(modNote('Rule one.'))), ANSWERED, typed('two', resent(ruleFile(TONE, RULES[TONE]!))), ANSWERED, typed('three', reminder(modNote('Rule two.'))), ANSWERED, typed('next')]
+  expect((await ask('b', messages)).after).toEqual([reminder(modNote('Rule one.')), resent(pointer(TONE)), reminder(modNote('Rule two.'))].map((block) => String(block['text'])))
+})
+
+test('a folder’s CLAUDE.md that Claude read is never shared', async () => {
+  const ask = branching()
+  const folder = reminder('Contents of /work/api/CLAUDE.md:\n\nThe API answers in JSON.')
+  const read = [...started({ hooks: '' }), typed('fix it', folder), ANSWERED, typed('next')]
+  for (const session of ['main', 'b', 'c']) {
+    const sent = await ask(session, read)
+    expect(sent.front).toEqual([shownFiles(RULES)])
+    expect(sent.after).toEqual([folder['text'] as string])
+  }
+})
+
+test('one turn with other rules leaves the shared files as they are, and a second one in a row changes them', async () => {
+  const ask = branching()
+  const old = [...started({ hooks: '' }), typed('next')]
+  const corrected = { ...RULES, [TONE]: 'Be plain.' }
+  const newer = [...started({ files: corrected, hooks: '' }), typed('next')]
+  const fronts: string[][] = []
+  for (const [session, messages] of [['main', old], ['b', newer], ['main2', old], ['c', newer], ['d', newer], ['e', old]] as const) fronts.push((await ask(session, messages)).front)
+  expect(fronts).toEqual([RULES, RULES, RULES, RULES, corrected, corrected].map((files) => [shownFiles(files)]))
+})
+
+test('every request of a turn keeps the shared files the turn began with', async () => {
+  const ask = branching()
+  const newer = started({ files: { ...RULES, [TONE]: 'Be plain.' }, hooks: '' })
+  const turn = [...started({ hooks: '' }), typed('next')]
+  const first = await ask('main', turn)
+  await ask('b', [...newer, typed('next')])
+  await ask('c', [...newer, typed('next')])
+  const second = await ask('main', [...turn, { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a.txt' }] }])
+  expect(second).toEqual(first)
+})
+
+test('the branches of one agent never share files with another agent’s', async () => {
+  const ask = branching()
+  const other = { [TONE]: 'Be formal.' }
+  await ask('main', [...started({ hooks: '' }), typed('next')])
+  expect(await ask('b', [...started({ files: other, hooks: '' }), typed('next')], 'other')).toMatchObject({ front: [shownFiles(other)], after: [] })
+})
+
+test('the lists of tools, agents, and skills in a start stay before the view, and what a hook said around them follows it', async () => {
+  const ask = branching()
+  const hooks = (name: string): string => `SessionStart hook additional context: ${name}\n\n${LISTS}\n\nUserPromptSubmit hook additional context: ${name} again`
+  const first = await ask('main', [...started({ hooks: hooks('main') }), typed('next')])
+  const second = await ask('b', [...started({ hooks: hooks('b') }), typed('next')])
+  expect(first.front).toEqual([shownFiles(RULES), LISTS])
+  expect(first.marked).toEqual([false, true])
+  expect(second.front).toEqual(first.front)
+  expect(second.after).toEqual(['SessionStart hook additional context: b\n\nUserPromptSubmit hook additional context: b again'])
+})
+
+test('a message in a start is there in the turn it opened, and later turns read it in the chat, unless the chat never logged it', async () => {
+  const ask = branching()
+  const mail = 'Note from the cmod plugin, not from the user:\n<cmod-message from="s2" title="api" agent="api">\nShip it.\n</cmod-message>'
+  const unlogged = 'Note from the cmod plugin, not from the user:\n<board-event>{"text":"Posted."}</board-event>'
+  const messages = started({ context: [mail, unlogged], hooks: '' })
+  expect((await ask('main', messages.slice(0, 2))).after).toEqual([mail, unlogged].map((text) => String(reminder(text)['text'])))
+  expect((await ask('main', [...messages, typed('next')])).after).toEqual([String(reminder(unlogged)['text'])])
+})
+
+test('a main session’s start is the same before, during, and after a branch', async () => {
+  const ask = branching()
+  const main = [...started({ context: ['# gitStatus\nOn branch main'] }), typed('next')]
+  const before = await ask('main', main)
+  await ask('b', [...started(), typed('one')])
+  const during = await ask('main', [...main, ANSWERED, typed('more')])
+  await ask('b', [...started(), typed('one'), ANSWERED, typed('two')])
+  const after = await ask('main', [...main, ANSWERED, typed('more'), ANSWERED, typed('last')])
+  expect([during, after]).toEqual([before, before])
+})
+
+test('a session without branches keeps its whole start before the view', async () => {
+  const ask = branching()
+  const status = '# gitStatus\nOn branch main'
+  const alone = await ask('alone', [...started({ context: [status] }), typed('next')], 'alone', false)
+  expect(alone).toMatchObject({ front: [shownFiles(RULES), String(reminder(status)['text']), 'SessionStart hook additional context: memory'], after: [] })
+})
+
 test('a whole 4-line block carries the cache mark, and the open block the end tag', async () => {
   const { filter, chat } = setup()
   for (let k = 0; k < 6; k += 1) chat.log('user', `message ${k}`)

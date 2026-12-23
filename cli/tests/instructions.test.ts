@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { ApiMessage } from '../src/history.ts'
-import { changedSince } from '../src/instructions.ts'
+import { arranged } from '../src/instructions.ts'
 import type { Block } from '../src/pool.ts'
 
 const text = (value: string): Block => ({ type: 'text', text: value })
@@ -22,9 +22,11 @@ const START = [
   ANSWER,
 ]
 
+const changedSince = (messages: ApiMessage[], start: number): Block[] => arranged([], messages, 0, start, undefined, () => false).after
+
 const changed = (...later: ApiMessage[]): unknown[] => {
   const messages = [...START, ...later, user(text('Go on.'))]
-  return changedSince(messages, 0, messages.length - 1).map((block) => block['text'])
+  return changedSince(messages, messages.length - 1).map((block) => block['text'])
 }
 const kept = (value: string): string => `<system-reminder>\n${value}\n</system-reminder>`
 
@@ -111,6 +113,6 @@ test('an auto memory index in a correction stays out', () => {
 
 test('a correction in the running turn is left to the turn, which holds it already', () => {
   const messages = [...START, user(reminder(`${REPLACES}\n\n${file(TONE, 'Be brief.')}`), text('Fix it.'))]
-  expect(changedSince(messages, 0, START.length)).toEqual([])
-  expect(changedSince(START, 0, 0)).toEqual([])
+  expect(changedSince(messages, START.length)).toEqual([])
+  expect(changedSince(START, 0)).toEqual([])
 })
