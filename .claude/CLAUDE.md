@@ -5,7 +5,7 @@ totalrecall makes every Claude Code session the person turns it on in share one 
 # Facts
 
 - `node_modules/@cmodjs/core/docs/` holds the docs of the installed `@cmodjs/core`. Read the part's doc, from `index.md`, before cmod work.
-- `tsc` reads `.claude-plugin/types/`, which `cmod check` writes, so run it first.
+- `bun run check` is every check, before each push. `tsc` reads `.claude-plugin/types/`, which `cmod check` writes.
 - The design follows UniiChat's code (https://github.com/VictorTaelin/uniichat) wherever Claude Code allows: `Memory.ts` (the tree, the views, the compactor's order), `Import.ts`, and `prompt.txt`.
 - `src/` is the mod, and `cli/` is the `totalrecall` program, built with `bun build --compile`. cmod runs `totalrecall serve` as an `isService` program on every machine, and one of them holds the chat, in its `CMOD_DATA`.
 - `cmod try . --home ~` runs a throwaway session of this checkout on the live oneclaude. `cmod link` loads it in every new session.

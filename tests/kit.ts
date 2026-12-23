@@ -1,0 +1,153 @@
+import { setSystemTime } from 'bun:test'
+import { DeviceId, SessionId, providers, sessions } from '../node_modules/@cmodjs/core/mod.js'
+import { testMod, type FakeProvider, type TestedMod } from '../node_modules/@cmodjs/core/testing.js'
+import type { TotalrecallState } from '../src/state.js'
+import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
+import { totalrecall } from '../src/mod.js'
+
+export const VIEW = '<chat>\n0+1|user: hello\n</chat>'
+export type Oneclaude = { refusal?: string; refused: number; calls: number; saved: object[]; taken: object[]; stall?: 'before it saves' | 'once it saved'; silence?: 'never answers' | 'fails'; stalled: ((error: Error) => void)[] }
+type Agent = { name: string; settings: Record<string, string> }
+export const get = sessions.get
+
+export const cleanUp = (): void => {
+  setSystemTime()
+  sessions.get = get
+}
+
+export const AGENT = 'ag_architect'
+
+export const records = (fields: Record<string, Record<string, unknown>>): void => {
+  const before = sessions.get
+  sessions.get = (async (id: SessionId) => {
+    const added = fields[String(id)]
+    if (added === undefined) return before.call(sessions, id)
+    const found = await before.call(sessions, id).catch(() => ({ id, metadata: {} }))
+    return new Proxy(found, { get: (record, key) => (typeof key === 'string' && key in added ? added[key] : Reflect.get(record, key)) })
+  }) as typeof sessions.get
+}
+
+const asBranchOf = (source: string): void => records({ 'test-session': { forkedFrom: SessionId.parse(source), agent: AGENT }, [source]: { agent: AGENT } })
+
+export const setup = (options: { folds?: object[]; lostPulls?: boolean[]; lostLines?: number; setUpAt?: string; onDevice?: { id: string; name: string }; alsoOn?: { id: string; name: string };  isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string; saved?: object; taken?: object } = {}) => {
+  if (options.branchOf !== undefined) asBranchOf(options.branchOf)
+  setSystemTime(new Date(options.setUpAt ?? '2025-12-31T00:00:00.000Z'))
+  const filters: { method: string; input: object }[] = []
+  const asked: { method: string; args: unknown[]; device: string }[] = []
+  const folds = [...(options.folds ?? [])]
+  const lostPulls = [...(options.lostPulls ?? [])]
+  const pulls: string[] = []
+  const working: unknown[] = []
+  let lostLines = options.lostLines ?? 0
+  const lines: { id: unknown; answer: unknown }[] = []
+  const device = options.onDevice?.name ?? 'mac-studio'
+  const answers: Record<string, (body: Record<string, unknown>) => { args: unknown[]; answer: unknown }> = {
+    '/zoom': ({ history, zoom }) => ({ args: [history, zoom], answer: [{ type: 'text', text: '0+1|user: hello' }] }),
+    '/date': ({ history, id }) => ({ args: [history, id], answer: 'Friday' }),
+    '/view': ({ history, session }) => ({ args: [history, session], answer: VIEW }),
+    '/agent': ({ history, name }) => ({ args: [history, name], answer: name === 'Check the ads' ? CHECKER : null }),
+  }
+  const copy = {
+    program: 'totalrecall',
+    ...(options.onDevice === undefined ? {} : { device: options.onDevice }),
+    fetch: ({ path, body }: { path: string; body?: string }) => {
+      const input = JSON.parse(body ?? '{}') as Record<string, unknown>
+      if (path === '/holds') return { status: 200, text: JSON.stringify({ holds: true, home: null }) }
+      if (path === '/fold') {
+        pulls.push(String(input['session']))
+        working.push(input['working'])
+        if (lostPulls.shift() === true) return { status: 502, text: 'The connection closed.' }
+        return { status: 200, text: JSON.stringify(folds.shift() ?? { waitMs: 30_000 }) }
+      }
+      if (path === '/line') {
+        if (lostLines-- > 0) return { status: 502, text: 'The connection closed.' }
+        lines.push({ id: input['id'], answer: input['answer'] })
+        return { status: 200, text: '{}' }
+      }
+      const answered = answers[path]?.(JSON.parse(body ?? '{}') as Record<string, unknown>)
+      if (answered === undefined) return { status: 404, text: 'No such route.' }
+      asked.push({ method: path.slice(1), args: answered.args, device })
+      return { status: 200, text: JSON.stringify(answered.answer) }
+    },
+  }
+  const ran: string[] = []
+  const oneclaude: Oneclaude = { refused: 0, calls: 0, saved: options.saved === undefined ? [] : [options.saved], taken: options.taken === undefined ? [] : [options.taken], stalled: [] }
+  const change = (): void => (tested.providers as unknown as { tell(event: string, payload: object): void }[])[0]!.tell('Change', {})
+  const pool = {
+    take: (): void => {
+      oneclaude.taken = oneclaude.saved
+      change()
+    },
+    refuse: (reason: string): void => {
+      oneclaude.saved = oneclaude.taken
+      change()
+      for (const stalled of oneclaude.stalled.splice(0)) stalled(new Error(reason))
+    },
+    passDeadline: (): void => {
+      for (const stalled of oneclaude.stalled.splice(0)) stalled(new Error('oneclaude.addFilter passed its 30 s deadline'))
+    },
+  }
+  const agents = options.agents ?? []
+  const files = Object.fromEntries(agents.map((agent) => [`/test/home/.agents/agents/${agent.name}.md`, `---\nname: ${agent.name}\ndescription: ${agent.name}\n${Object.entries(agent.settings).map(([key, value]) => `${key}: ${value}\n`).join('')}---\nYou are the ${agent.name}.\n`]))
+  const tested = testMod(totalrecall, {
+    files,
+    ...(options.state === undefined ? {} : { state: options.state }),
+    ...(options.status === undefined ? (options.sessions === undefined ? {} : { sessions: options.sessions as never }) : { sessions: [{ id: 'test-session', isRunning: true, process: { pid: 4242, startedAt: options.processStartedAt ?? '2026-12-11T09:00:00.000Z', status: options.status, hasBackgroundWork: options.hasBackgroundWork ?? false }, ...(options.metadata === undefined ? {} : { metadata: options.metadata }), ...(options.messages === undefined ? {} : { messages: options.messages }) }, ...(options.sessions ?? [])] as never }),
+    ...(options.mail === undefined ? {} : { mail: options.mail as never }),
+    providers: [{ name: 'oneclaude/Filters', mod: 'oneclaude', methods: { state: async () => (oneclaude.silence === undefined ? { saved: oneclaude.saved, taken: oneclaude.taken } : oneclaude.silence === 'fails' ? Promise.reject(new Error('oneclaude stopped.')) : new Promise(() => {})) } }, ...(options.providers ?? [])] as never,
+    ...(options.isServing === false ? {} : { programs: (options.alsoOn === undefined ? [copy] : [copy, { ...copy, device: options.alsoOn }]) as never }),
+    dependencies: {
+      oneclaude: {
+        addFilter: async (input: object) => {
+          oneclaude.calls += 1
+          if (oneclaude.refusal !== undefined) {
+            oneclaude.refused += 1
+            throw new Error(oneclaude.refusal)
+          }
+          if (oneclaude.stall !== 'before it saves') {
+            filters.push({ method: 'addFilter', input: structuredClone(input) })
+            oneclaude.saved = [input]
+          }
+          if (oneclaude.stall !== undefined) {
+            if (oneclaude.stall === 'once it saved') change()
+            return new Promise<void>((_, reject) => void oneclaude.stalled.push(reject))
+          }
+          pool.take()
+        },
+      } as never,
+    },
+  })
+  tested.fakes.device.read = async () => ({ id: DeviceId.parse('3043f03e21e649498c090b10de6b410d'), name: 'mac-studio', os: 'darwin', arch: 'arm64' })
+  tested.fakes.process.spawn = (() => {
+    const output = (async function* () {
+      yield { stream: 'stdout', text: 'held\n' }
+    })()
+    return Object.assign(output, { result: Promise.resolve({ code: 0, signal: null }) })
+  }) as never
+  tested.fakes.command.run = (async ({ command }: { command: string }) => {
+    ran.push(command)
+    return {}
+  }) as never
+  tested.fakes.session.usage = (async () => ({ startedAt: Date.now(), context: { window: 1_000_000, breakdown: { agents: agents.map((agent) => ({ agentType: agent.name, source: 'userSettings' })) } }, rateLimits: [] })) as never
+  return { tested, filters, asked, ran, oneclaude, pool, pulls, working, lines }
+}
+
+export const CHECKER = '5f0c8a52-7d4e-4c3b-9a61-2e8d4f1b7c90'
+export const metadataOf = (filters: { method: string; input: object }[]): Record<string, unknown> => (filters.at(-1)!.input as { metadata: Record<string, unknown> }).metadata
+export const shownRecall = async (): Promise<unknown> => (await providers('totalrecall/Recall'))[0]!.state()
+export const MAIL = { id: 7, session: 'test-session', from: 'reviewer', fromTitle: 'reviewer', type: 'prompt', text: 'Ship the release notes\nThen tell me.', via: [], asUser: false, sentAt: '2026-12-11T10:00:00.000Z' }
+export const boardMail = (id: number, event: object) => ({ ...MAIL, id, from: null, fromTitle: null, text: `<board-event>${JSON.stringify(event)}</board-event>` }) as never
+export const PERSON = { actor: 'person', principal: 'person' }
+
+export const posted = (id: number, thread: string, text: string, by: object = PERSON) =>
+  boardMail(id, { type: 'message.posted', payload: { by }, message: { id: `${thread}-${id}`, thread, re: thread, text } })
+
+export const starts = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>): number =>
+  tested.calls.filter(({ call, args }) => call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:start').length
+
+export const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; state?: { session: TotalrecallState['session'] } } = {}) => {
+  const set = setup({ ...given, status: 'ready', agents: [{ name: 'architect', settings: { recall: 'user', history: 'branched' } }] })
+  await claudeCodeOf(set.tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
+  await set.tested.settle()
+  return set
+}

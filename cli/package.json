@@ -5,7 +5,7 @@
   "scripts": {
     "build": "for machine in ${CMOD_MACHINES:-darwin-arm64 darwin-x64 linux-arm64 linux-x64}; do bun build --compile --minify --target=bun-$machine src/main.ts --outfile dist/totalrecall-$machine || exit 1; done",
     "check": "tsc --noEmit",
-    "test": "bun test"
+    "test": "bun test --parallel=4"
   },
   "cmod": {
     "build": "bun run build",

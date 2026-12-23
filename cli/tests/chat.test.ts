@@ -208,4 +208,4 @@ test('a view stays within 128,000 bytes with 2,509 messages waiting for a summar
   }
   expect(chat.unbuiltCount(0)).toBe(2_509)
   expect(read().view.at(-2)!.text).toStartWith('echo: 1008 tool output words')
-}, 30_000)
+})
