@@ -10,6 +10,7 @@ The program copies UniiChat, as the mod's [Precedent](../src/Precedent.md) says.
   holds up to a set size, as `fetch.max.bytes` sets, and a first summary over it still goes out
   <- UniiChat calls the model itself, and here a session's login does.
 - Deviation: a turn never waits for a summary. A message without one shows its first 512 bytes,
-  marked as not summarized yet, and the view stays within 128,000 bytes <- UniiChat's chat has one
+  marked as not summarized yet, and the view stays within 128,000 bytes. The cache mark ends the last
+  whole block before the first such line, as UniiChat's ends the last summarized one <- UniiChat's chat has one
   user, and here branches and agents write to one chat at once, so a turn would wait for work that
   is not its own.

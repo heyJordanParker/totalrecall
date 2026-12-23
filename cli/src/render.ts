@@ -1,4 +1,5 @@
 import type { Block } from './pool.ts'
+import { UNBUILT } from './view.ts'
 
 export type CacheMark = { readonly type: 'ephemeral'; readonly ttl?: '5m' | '1h' }
 
@@ -14,7 +15,9 @@ export const chatBlocks = (lines: readonly string[]): ChatBlocks => {
   }
   const rest = lines.slice(4 * whole)
   blocks.push({ type: 'text', text: `${whole === 0 ? '<chat>\n' : ''}${rest.map((line) => `${line}\n`).join('')}</chat>` })
-  return { blocks, marked: whole - 1 }
+  const open = lines.findIndex((line) => line.endsWith(UNBUILT))
+  const settled = open < 0 ? lines.length : open
+  return { blocks, marked: Math.floor(settled / 4) - 1 }
 }
 
 export const unmarked = (block: Block): Block => {
