@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.7]
+
+### Fixed
+- A branch that has ended is no longer started again only to post words another branch finished. A branch with something to say in its thread now reads that thread, takes it over, and writes there itself. In one busy evening, up to 8% of all branch runs did little but carry such words. A branch still at work keeps its thread.
+
 ## [0.12.6]
 
 ### Fixed

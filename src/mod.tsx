@@ -6,7 +6,7 @@ import { page } from './clip.js'
 import { holderOf, TwoChats, type Reach } from './holder.js'
 import type { Block, Device, FilterMetadata, FoldAnswer, HandedFold, Pulled, Recall as Shown, Zoom } from './protocol.js'
 import { initialState } from './state.js'
-import { decide, HEARD } from './threads.js'
+import { decide, HEARD, threadIn } from './threads.js'
 
 const NAME = 'totalrecall'
 const FILTER = 'totalrecall/Filter'
@@ -370,13 +370,15 @@ export const totalrecall = defineMod({
       return source.agent === self.agent ? String(self.forkedFrom) : undefined
     }
 
+    const mayRun = async (session: string): Promise<boolean> => {
+      const found = await sessions.get(SessionId.parse(session)).catch(() => undefined)
+      return found === undefined || found.isRunning || found.process?.status === 'starting'
+    }
+
     const branches = new Set<string>()
     const isMine = async (session: SessionId | null | undefined): Promise<boolean> => {
       if (typeof session !== 'string' || session === sessions.current.id) return false
-      if (branches.has(session)) {
-        const found = await sessions.get(session).catch(() => undefined)
-        return found === undefined || found.isRunning || found.process?.status === 'starting'
-      }
+      if (branches.has(session)) return mayRun(session)
       const lineage = await lineageOf(session)
       if (lineage === undefined) return false
       if (lineage.parent !== sessions.current.id && (lineage.forkedFrom !== sessions.current.id || lineage.agent !== (await lineageOf(String(sessions.current.id)))?.agent)) return false
@@ -448,11 +450,25 @@ export const totalrecall = defineMod({
       board.beforeCall({ method: HEARD }, decideCall)
       hearsBoard = true
     }
+    const refused = new Set<string>()
+    const endedHolderFor = async (call: BoardCall, attempt: string): Promise<string | undefined> => {
+      const holder = mod.state.session.conversations[threadIn(call) ?? '']
+      if (holder === undefined || holder === call.session || isMain(holder)) return undefined
+      if (call.method === 'thread' && !refused.has(attempt)) return undefined
+      return (await mayRun(holder)) ? undefined : holder
+    }
     const decideCall = async (call: BoardCall): Promise<BoardCallAnswer | undefined> => {
       if (!(await routesBranches())) return undefined
-      const decision = decide(call, mod.state.session.conversations, String(sessions.current.id))
-      if (decision === undefined || 'refuse' in decision) return decision
+      const attempt = `${call.session} ${threadIn(call)}`
+      const ended = await endedHolderFor(call, attempt)
+      const decision = decide(call, mod.state.session.conversations, String(sessions.current.id), ended)
+      if (decision === undefined) return undefined
+      if ('refuse' in decision) {
+        refused.add(attempt)
+        return decision
+      }
       if ('lists' in decision) return { result: await inboxOf(call.args[0] as BoardInboxQuery | undefined, decision.lists) }
+      refused.delete(attempt)
       mod.state.session.conversations = { ...mod.state.session.conversations, [decision.takes]: call.session }
       return undefined
     }

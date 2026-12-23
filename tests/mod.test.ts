@@ -851,6 +851,75 @@ test('one of two branches that write in a free thread at once gets it, and the o
   expect(tested.state.session.conversations).toEqual({ 'php-1': 'one' })
 })
 
+const read = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>, session: string): Promise<unknown> => asked(tested, session, 'thread', 'php-1')
+const labelThenReply = async (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>, session: string): Promise<unknown[]> => [
+  await asked(tested, session, 'label', 'php-1', { set: { verdict: 'rejected' } }),
+  await asked(tested, session, 'reply', 'php-1', { text: 'NOT ACCEPTED any more.' }),
+]
+const heldBy = (one: object) =>
+  branched({ providers: [BOARD], sessions: [{ id: 'one', ...one }, { id: 'two', isRunning: true }, { id: 'three', isRunning: true }], state: { session: { conversations: { 'php-1': 'one' } } } })
+const ENDED = { isRunning: false }
+const READ_FIRST = { refuse: 'Another branch of you worked on #php-1 and has ended. Read it with cmod board read php-1, and it is yours. Then write what it still lacks.' }
+const HAND_OVER = { refuse: 'another branch of you works on #php-1. Hand it your words: cmod sessions send one "<your words>"' }
+
+test('a label and a reply in the thread of an ended branch are both refused until the branch that writes them reads the thread', async () => {
+  const { tested } = await heldBy(ENDED)
+  expect(await labelThenReply(tested, 'two')).toEqual([READ_FIRST, READ_FIRST])
+  expect(await read(tested, 'two')).toBeUndefined()
+  expect(await labelThenReply(tested, 'two')).toEqual([undefined, undefined])
+})
+
+test('the next post in the thread of an ended branch reaches the branch that took the thread', async () => {
+  const { tested } = await heldBy(ENDED)
+  await labelThenReply(tested, 'two')
+  await read(tested, 'two')
+  expect(await tested.raise.beforeMail(posted(8, 'php-1', 'Answer me.'))).toEqual({ session: SessionId.parse('two') })
+  expect(starts(tested)).toBe(0)
+})
+
+test('the branched session takes the thread of an ended branch by reading it too, and gives it up when its turn ends', async () => {
+  const { tested } = await heldBy(ENDED)
+  await tested.add({ type: Prompt, text: 'Review php-1' })
+  expect(await labelThenReply(tested, 'test-session')).toEqual([READ_FIRST, READ_FIRST])
+  await read(tested, 'test-session')
+  expect(await labelThenReply(tested, 'test-session')).toEqual([undefined, undefined])
+  await tested.endTurn()
+  await tested.settle()
+  expect(tested.state.session.conversations).toEqual({})
+})
+
+test('a branch that reads the thread of an ended branch with no refused write there leaves the thread as it is', async () => {
+  const { tested } = await heldBy(ENDED)
+  await labelThenReply(tested, 'two')
+  expect(await read(tested, 'three')).toBeUndefined()
+  expect(tested.state.session.conversations).toEqual({ 'php-1': 'one' })
+})
+
+test.each([['runs', { isRunning: true }], ['is starting', { isRunning: false, process: { status: 'starting' } }]])('a write in the thread of a branch that %s is refused with the command that hands it the words, also after a read', async (_, one) => {
+  const { tested } = await heldBy(ENDED)
+  records({ one })
+  expect(await labelThenReply(tested, 'two')).toEqual([HAND_OVER, HAND_OVER])
+  await read(tested, 'two')
+  expect(await labelThenReply(tested, 'two')).toEqual([HAND_OVER, HAND_OVER])
+})
+
+test('one of two refused branches that read the thread of an ended branch at once gets it, and the other’s next write is refused', async () => {
+  const { tested } = await heldBy(ENDED)
+  await Promise.all([labelThenReply(tested, 'two'), labelThenReply(tested, 'three')])
+  await Promise.all([read(tested, 'two'), read(tested, 'three')])
+  const handOver = { refuse: HAND_OVER.refuse.replace('send one', 'send two') }
+  expect([await labelThenReply(tested, 'two'), await labelThenReply(tested, 'three')]).toEqual([[undefined, undefined], [handOver, handOver]])
+})
+
+test('a branch cmod gives no answer about keeps its thread, as one that runs does', async () => {
+  const { tested } = await heldBy(ENDED)
+  await labelThenReply(tested, 'two')
+  sessions.get = (async () => Promise.reject(new Error('cmod does not answer'))) as typeof sessions.get
+  await read(tested, 'two')
+  expect(await labelThenReply(tested, 'two')).toEqual([HAND_OVER, HAND_OVER])
+  expect(tested.state.session.conversations).toEqual({ 'php-1': 'one' })
+})
+
 test('a branch’s inbox lists the threads it works on, from every page, and the branched session’s the ones no branch works on', async () => {
   const pages: Record<string, object> = { first: { items: [{ id: 'php-1' }, { id: 'free' }], older: '2' }, '2': { items: [{ id: 'php-2' }, { id: 'php-3' }], older: null } }
   const inboxItems = async (_session: string, query?: { before?: string }) => pages[query?.before ?? 'first']
