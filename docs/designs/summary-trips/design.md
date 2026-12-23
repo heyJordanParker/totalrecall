@@ -18,7 +18,7 @@ What a hand-out spends its time on, in a session with up to 60 model calls runni
 | Reading a hand-out of up to 60 summaries, from a server on this Mac | 18 ms | 181 ms |
 | Starting its model calls | 0 ms | 1 ms |
 
-The address had not changed. The mod asks for it before every hand-out and before every line it sends, about 9 times a second in the trace. So it is most of what the mod itself adds to a trip, and it grows whenever `cmod serve` is busy: the project's trace of #time:2026-12-22T21:06Z had it at 1.3 s on average.
+The address had not changed. The mod asks for it before every hand-out and before every line it sends, 7 to 8 times a second in the trace. So it is most of what the mod itself adds to a trip, and it grows whenever `cmod serve` is busy: jarvis measured 1.3 s on average for the same session in the minute to #time:2026-12-22T21:06Z.
 
 One more wait is the program's own. A summary waits until another summary with the same cached start is written, even when nearly all of that start is in the cache already.
 
@@ -147,3 +147,4 @@ Before the release, on a test copy with its own chat on dev-nbg-1, and a session
 ## Revisions
 
 - 1: the part taken out of revision 2 of [summary-pull-size](../summary-pull-size/design.md), with the address timed at a full hand-out, no shorter second ask, and imports kept as they are.
+- 2: two numbers in the Problem corrected.
