@@ -2,6 +2,12 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.18]
+
+### Fixed
+- A session without branches keeps the start of its prompt through a `/compact`, so the next turns read it from the cache. The message that started the turn stood before your instruction files, and the lists of tools and Skills came one turn late, so the whole prompt was written again, twice.
+- The program's log says why a turn missed the prompt cache also for the first turn after a restart, and how long ago the last one was.
+
 ## [0.12.17]
 
 ### Fixed
