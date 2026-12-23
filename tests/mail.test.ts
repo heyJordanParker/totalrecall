@@ -305,9 +305,12 @@ test('three threads of one channel that three branches held before are answered 
   expect(starts(tested)).toBe(1)
 })
 
-test('a child’s report reaches its branched session as a note, which starts no turn', async () => {
+test('a task’s report stays the prompt cmod sends, so it starts a turn in the branched session that started the task, idle or at work', async () => {
   const { tested } = await branched()
-  expect(await tested.raise.beforeMail({ ...MAIL, from: 'child', task: 'child', text: 'Task child (Ship the release notes) [answered]:\nShipped.' } as never)).toEqual({ type: Note })
+  const report = { ...MAIL, from: 'child', task: 'child', text: 'Task child (Ship the release notes) [answered]:\nShipped.' } as never
+  expect(await tested.raise.beforeMail(report)).toBeUndefined()
+  await tested.add({ type: Prompt, text: 'What ships next?' })
+  expect(await tested.raise.beforeMail(report)).toBeUndefined()
 })
 
 test('a note no agent sent, such as cmod’s bounce, stays in the branched session and starts no branch', async () => {

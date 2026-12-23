@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.14]
+
+### Fixed
+- An agent that runs branches gets the answer of each task it started. The answer came as a note, which waited until something else started a turn in the agent's main session, and its new prompts all go to branches. Now the answer starts a turn, as in every other agent.
+
 ## [0.12.13]
 
 ### Fixed
