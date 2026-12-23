@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.10]
+
+### Fixed
+- The branches of one agent pay for the same view of the chat once. Each branch sent its own git status, hooks' text, and mods' notes before the view, so the prompt cache could not give it the view another branch had already sent. Now the instruction files the branches share come first, and what belongs to one branch follows the view. Every branch still reads everything it was told. A session without branches is as before.
+
 ## [0.12.9]
 
 ### Fixed
