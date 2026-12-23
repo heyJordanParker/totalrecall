@@ -10,6 +10,7 @@ import { CACHE, chatBlocks, mark, markedEnd, unmarked, type CacheMark, type Plac
 import type { Senders } from './senders.ts'
 import type { Sessions } from './sessions.ts'
 import type { Tally } from './tally.ts'
+import type { Front, Note, OpenTurn } from './turn.ts'
 import type { FilteredRequest, FilteredResponse, FoldUsage, RequestAnswer } from '../../src/protocol.ts'
 
 export const PLUGIN = 'totalrecall'
@@ -23,7 +24,7 @@ const CACHE_KEY = 'x-oneclaude-cache-key'
 
 export type Tool = { name: string; cache_control?: unknown; [field: string]: unknown }
 type Body = { system?: string | Block[]; tools?: Tool[]; messages?: ApiMessage[]; metadata?: unknown; [field: string]: unknown }
-type Pending = { readonly history: string; readonly device: string; readonly reply: Accumulator; readonly at: number; usage?: FoldUsage | undefined }
+type Pending = { readonly history: string; readonly device: string; readonly reply: Accumulator; readonly at: number; readonly turn: OpenTurn | undefined; usage?: FoldUsage | undefined }
 type ReplyEvent = StreamEvent & { content?: Block[]; usage?: FoldUsage; message?: { usage?: FoldUsage } }
 type Span = { readonly from: number; readonly to: number }
 
@@ -102,10 +103,7 @@ const joined = (messages: ApiMessage[]): ApiMessage[] => {
   return out
 }
 
-type OpenTurn = { readonly from: number; view?: string[]; front?: Front }
-type Front = { readonly shared: Shared | undefined; readonly missing: Block[] }
 type Held<T> = { readonly value: T; readonly last: T; readonly turns: number }
-type Note = { readonly text: string; answers?: number }
 
 const LATE = 'These messages reached this session earlier, and the chat logged them only now. What followed them is above, so check there before you act on one:'
 const RULES_MOVE_AFTER = 2
@@ -128,8 +126,6 @@ export class Filter {
   private readonly speakers = new Map<string, Speaker>()
   private readonly requested = new Map<string, { readonly computer: string; readonly at: number; readonly previous?: number }>()
   private readonly answering = new Map<string, Promise<unknown>>()
-  private readonly turnBranches = new Map<string, string>()
-  private readonly turnOpened = new Map<string, { readonly seen: Set<string>; readonly notes: Note[] }>()
 
   constructor(
     private readonly chat: Chat,
@@ -173,15 +169,19 @@ export class Filter {
     }
     if (path === COUNT_TOKENS) {
       const turn = this.turns.get(history)
-      return this.passing.has(history) ? {} : { body: this.rewrite(request, turn?.view ?? this.chat.rendered(), device, speaker.agent, this.turnBranches.get(history) ?? '', this.turnOpened.get(history)?.notes ?? [], history, turn?.front) }
+      return this.passing.has(history) ? {} : { body: this.rewrite(request, turn?.view ?? this.chat.rendered(), device, speaker.agent, turn?.branches ?? '', turn?.notes ?? [], history, turn?.front) }
     }
     if (path !== MESSAGES) return {}
-    const view = await this.ingest(history, device, request.messages)
-    this.pending.set(id, { history, device, reply: new Accumulator(), at: this.sessions.keys(history).length })
-    if (view === undefined) return {}
-    const turn = this.turns.get(history)
-    if (turn !== undefined) turn.front ??= this.front(history, request)
-    return { body: this.rewrite(request, view, device, speaker.agent, this.turnBranches.get(history) ?? '', this.opened(history), history, turn?.front) }
+    const turn = await this.ingest(history, device, request.messages)
+    this.pending.set(id, { history, device, reply: new Accumulator(), at: this.sessions.keys(history).length, turn })
+    if (turn === undefined) return {}
+    turn.front ??= this.front(history, request)
+    const rewritten = this.rewrite(request, turn.view, device, speaker.agent, turn.branches, this.opened(history, turn), history, turn.front)
+    if (this.turns.get(history) === turn && turn.savedNotes !== turn.notes.length) {
+      turn.savedNotes = turn.notes.length
+      this.sessions.keepTurn(history, turn)
+    }
+    return { body: rewritten }
   }
 
   async response({ id, body, endOfStream }: FilteredResponse): Promise<void> {
@@ -283,32 +283,33 @@ export class Filter {
   }
 
   private logReply(pending: Pending): void {
+    const isLast = !pending.reply.content.some((block) => block.type === 'tool_use')
+    if (isLast && pending.turn !== undefined && this.turns.get(pending.history) === pending.turn) this.sessions.keepTurn(pending.history, undefined)
     const items = itemsOf({ role: 'assistant', content: pending.reply.content }, pending.device, () => undefined, this.chat)
     const kept = this.sessions.keys(pending.history)
     if (items.every((item, index) => kept[pending.at + index] === item.key)) return
     for (const item of items) this.log(pending.history, item)
     this.sessions.keep(pending.history, items.map((item) => item.key), kept.length)
-    if (!pending.reply.content.some((block) => block.type === 'tool_use')) this.branches?.land(pending.history)
+    if (isLast) this.branches?.land(pending.history)
   }
 
-  private async ingest(history: string, device: string, messages: ApiMessage[]): Promise<string[] | undefined> {
+  private async ingest(history: string, device: string, messages: ApiMessage[]): Promise<OpenTurn | undefined> {
     const start = turnStart(messages)
     const items = this.itemsIn(device, messages)
     const before = items.slice(0, start).flat()
     const all = [...before, ...items.slice(start).flat()]
     const same = this.matched(history, all)
+    const opening = items[start]?.[0]?.key
     const isFirstRequest = !messages.slice(start + 1).some((message) => message.role === 'assistant')
     if (!isFirstRequest) {
       await this.logFrom(history, all, same, before.length, true)
       if (this.passing.has(history)) return undefined
-      const turn = this.turns.get(history) ?? { from: this.chat.total }
-      this.turns.set(history, turn)
-      return (turn.view ??= this.chat.rendered(turn.from))
+      return this.running(history, opening) ?? this.open(history, opening)
     }
-    const known = same > before.length ? this.turns.get(history) : undefined
-    if (known?.view !== undefined) {
+    const known = same > before.length ? this.running(history, opening) : undefined
+    if (known !== undefined) {
       await this.logFrom(history, all, same, before.length)
-      return this.passing.has(history) ? undefined : known.view
+      return this.passing.has(history) ? undefined : known
     }
     const logged = Math.min(same, before.length)
     if (logged < before.length && this.wasImported(history)) {
@@ -329,15 +330,30 @@ export class Filter {
     this.joining.delete(history)
     this.passing.delete(history)
     this.branches?.land(history)
-    const turn: OpenTurn = { from: known?.from ?? this.chat.total }
-    this.turns.set(history, turn)
+    const turn = this.open(history, opening)
     await this.logFrom(history, all, turnFrom, before.length)
-    const view = this.chat.rendered(turn.from)
-    if (this.turns.get(history) !== turn) return view
-    turn.view = view
-    this.turnBranches.set(history, this.branches?.shown(history) ?? '')
-    this.turnOpened.set(history, { seen: new Set(this.branches?.opened(history).map(({ session }) => session)), notes: [] })
-    return view
+    return turn
+  }
+
+  private running(history: string, opening: string | undefined): OpenTurn | undefined {
+    const turn = this.turns.get(history)
+    if (turn !== undefined) return turn
+    const saved = this.sessions.turn(history)
+    if (saved === undefined || saved.opening !== opening) return undefined
+    this.turns.set(history, saved)
+    return saved
+  }
+
+  private open(history: string, opening: string | undefined): OpenTurn {
+    const turn: OpenTurn = {
+      opening,
+      view: this.chat.rendered(),
+      branches: this.branches?.shown(history) ?? '',
+      seen: this.branches?.opened(history).map(({ session }) => session) ?? [],
+      notes: [],
+    }
+    this.turns.set(history, turn)
+    return turn
   }
 
   private front(history: string, request: Body): Front {
@@ -372,12 +388,10 @@ export class Filter {
     return names.length === 0 ? [] : [reminder(names.map((name) => `This turn has no list of ${name}. totalrecall found none in what Claude Code sent.`))]
   }
 
-  private opened(history: string): Note[] {
-    const turn = this.turnOpened.get(history)
-    if (turn === undefined) return []
+  private opened(history: string, turn: OpenTurn): Note[] {
     for (const { session, line } of this.branches?.opened(history) ?? []) {
-      if (turn.seen.has(session)) continue
-      turn.seen.add(session)
+      if (turn.seen.includes(session)) continue
+      turn.seen.push(session)
       turn.notes.push({ text: line })
     }
     return turn.notes

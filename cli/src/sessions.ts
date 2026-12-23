@@ -1,5 +1,6 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { turnFrom, turnText, type OpenTurn } from './turn.ts'
 
 const linesIn = (path: string): string[] | undefined => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter((line) => line !== '') : undefined)
 
@@ -11,7 +12,7 @@ export class Sessions {
     mkdirSync(folder, { recursive: true })
   }
 
-  private path(history: string, kind: 'keys' | 'logged' = 'keys'): string {
+  private path(history: string, kind: 'keys' | 'logged' | 'turn' = 'keys'): string {
     return join(this.folder, `${encodeURIComponent(history)}.${kind}`)
   }
 
@@ -61,5 +62,17 @@ export class Sessions {
     }
     kept.splice(from, kept.length - from, ...keys)
     writeFileSync(this.path(history), kept.map((key) => `${key}\n`).join(''))
+  }
+
+  turn(history: string): OpenTurn | undefined {
+    const path = this.path(history, 'turn')
+    return existsSync(path) ? turnFrom(readFileSync(path, 'utf8')) : undefined
+  }
+
+  keepTurn(history: string, turn: OpenTurn | undefined): void {
+    const path = this.path(history, 'turn')
+    if (turn === undefined) return rmSync(path, { force: true })
+    writeFileSync(`${path}.tmp`, turnText(turn))
+    renameSync(`${path}.tmp`, path)
   }
 }

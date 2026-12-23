@@ -163,18 +163,6 @@ test('imported messages wait on their own side, so live messages never wait behi
   covers(chat.view.lines, 4)
 })
 
-test('a view up to a message holds every message before it and none after, also where one line covers both sides', () => {
-  const { chat, ready } = open()
-  for (let k = 0; k < 280; k += 1) chat.log('user', `${k} ${'x'.repeat(480)}`)
-  while (ready.length > 0) chat.build(ready.shift()!, 's'.repeat(300))
-  chat.log('user', 'last')
-  const split = chat.view.lines.find((line) => line.l > 0)!
-  const upto = first(split) + 1
-  const shown = chat.rendered(upto).map((line) => /^(\d+)\+(\d+)\|/.exec(line)!.slice(1).map(Number))
-  expect(shown.at(-1)).toEqual([upto - 1, 1])
-  expect(shown.reduce((total, [, count]) => total + count!, 0)).toBe(upto)
-})
-
 test('a view stays within 128,000 bytes with 2,509 messages waiting for a summary, shows the newest ones’ starts, and has no mark once they are summarized', () => {
   const { chat, ready } = open()
   const summarize = (): void => {

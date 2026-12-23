@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { pages } from '../../src/clip.ts'
 import { Log } from './log.ts'
 import { headBytes } from './prompt.ts'
-import { CHAT, children, COMPACTION, end, first, fit, flat, lineOf, merge, parent, reach, render, slot, UNBUILT, viewEnd, type Line, type Lines, type ViewState } from './view.ts'
+import { CHAT, children, COMPACTION, end, fit, flat, lineOf, merge, parent, reach, render, slot, UNBUILT, viewEnd, type Line, type Lines, type ViewState } from './view.ts'
 
 export type Kind = 'user' | 'claude' | 'tool' | 'echo' | 'work' | 'note'
 export type Image = { readonly media_type: string; readonly data: string }
@@ -152,9 +152,8 @@ export class Chat implements Lines {
     return this.unbuilt[side].length
   }
 
-  rendered(upto = this.count): string[] {
-    const before = (line: Line): readonly Line[] => (end(line) <= upto ? [line] : first(line) >= upto ? [] : children(line).flatMap(before))
-    const lines = this.view.lines.flatMap(before).filter((line) => this.lineSide(line) === 0 || this.isBuilt(line))
+  rendered(): string[] {
+    const lines = this.view.lines.filter((line) => this.lineSide(line) === 0 || this.isBuilt(line))
     const size = (line: Line): number => (this.isBuilt(line) ? this.size(line) : line.l === 0 ? START_BYTES : UNBUILT.length)
     const canFold = (line: Line): boolean => !this.isBuilt(line) && end(line) > this.unbuiltAt(0, 0)
     const view = { lines, size: lines.reduce((total, line) => total + size(line), 0) }
