@@ -17,7 +17,7 @@ export const lineOf = (at: number): Line => {
   return { l, i: ((at + 1) / 2 ** l - 1) / 2 }
 }
 
-const UNBUILT = '(not summarized yet: zoom it)'
+export const UNBUILT = '(not summarized yet: zoom it)'
 
 export type Lines = {
   text(line: Line): string | undefined
@@ -36,7 +36,7 @@ export const COMPACTION: Sawtooth = { high: 32_000 }
 
 export type ViewState = { lines: Line[]; size: number; isMerging: boolean }
 
-export const viewEnd = ({ lines }: ViewState): number => (lines.length === 0 ? 0 : end(lines.at(-1)!))
+export const viewEnd = ({ lines }: Pick<ViewState, 'lines'>): number => (lines.length === 0 ? 0 : end(lines.at(-1)!))
 
 const covering = (lines: readonly Line[], id: number): number => {
   let low = 0
@@ -61,7 +61,7 @@ type Pair = { readonly due: number; readonly k: number; readonly a: Line; readon
 
 const isAbove = (x: Pair, y: Pair): boolean => x.due > y.due || (x.due === y.due && x.k < y.k)
 
-export const merge = (view: ViewState, lines: Lines, isEnough: (size: number, length: number) => boolean): { lines: Line[]; size: number } => {
+export const merge = (view: Pick<ViewState, 'lines' | 'size'>, lines: Pick<Lines, 'size' | 'isBuilt'>, isEnough: (size: number, length: number) => boolean): { lines: Line[]; size: number } => {
   const total = viewEnd(view)
   const at: (Line | undefined)[] = [...view.lines]
   const next = at.map((_, k) => k + 1)

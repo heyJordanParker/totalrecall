@@ -452,7 +452,7 @@ test('a notice that arrives between tool calls stays in the running turn', async
   expect(sent.messages[0]!.content.at(-1)!['text']).toBe('say hi')
 })
 
-test('a long message waits for its summary before the next turn reads the view', async () => {
+test('a long message is summarized once, and the next turn reads its summary', async () => {
   const { filter, calls, chat } = setup(['user: asked for a long thing'])
   const long = { role: 'user', content: [{ type: 'text', text: 'x'.repeat(2_000) }] }
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([long]) })
@@ -469,32 +469,21 @@ test('a long message waits for its summary before the next turn reads the view',
   expect(chat.text({ l: 0, i: 0 })).toBe('user: asked for a long thing')
 })
 
-test('a turn gets its view only after every earlier message is summarized, however long that takes', async () => {
-  const folder = mkdtempSync(join(tmpdir(), 'totalrecall-'))
-  folders.push(folder)
-  let release: () => void = () => {}
-  const released = new Promise<void>((resolve) => (release = resolve))
-  const model: Model = async () => (await released, said('user: asked for a long thing'))
-  const chat = new Chat(folder)
-  const compactor = new Compactor(chat, model, briefly)
-  chat.listen(compactor)
-  const filter = new Filter(chat, compactor, new Sessions(join(folder, 'sessions')), NO_CMOD)
-  const long = { role: 'user', content: [{ type: 'text', text: 'x'.repeat(2_000) }] }
-  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([long]) })
-  const next = body([long, { role: 'assistant', content: [{ type: 'text', text: 'ok' }] }, { role: 'user', content: [{ type: 'text', text: 'next' }] }])
-  jest.useFakeTimers()
-  let isAnswered = false
-  const answer = filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: next }).then((sent) => ((isAnswered = true), sent))
-  jest.advanceTimersByTime(24 * 3_600_000)
-  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
-  jest.useRealTimers()
-  expect(isAnswered).toBe(false)
-  release()
-  const opening = ((await answer).body as { messages: { content: Block[] }[] }).messages[0]!.content
-  expect(opening[0]!['text']).toBe('<chat>\n0+1|user: asked for a long thing\n1+1|claude: ok\n</chat>')
+const MARK_UNBUILT = '(not summarized yet: zoom it)'
+
+test('a turn that opens while 264 messages have no summary gets its view at once, with the start of each', async () => {
+  const { filter, chat } = setup(Array.from({ length: 264 }, () => new Promise<FoldAnswer>(() => {})))
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) })
+  reply(filter, 'r1', 'ok')
+  chat.logBlock(Array.from({ length: 264 }, (_, k) => ({ kind: 'echo' as const, text: `${k} ${'é'.repeat(600)}` })))
+  const next = body([OPENING, { role: 'assistant', content: [{ type: 'text', text: 'ok' }] }, { role: 'user', content: [{ type: 'text', text: 'next' }] }])
+  const answer = await Promise.race([filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: next }), Bun.sleep(1_000)])
+  const view = (answer as { body: { messages: { content: Block[] }[] } }).body.messages[0]!.content.map((block) => String(block['text'])).join('')
+  expect(view).toContain(`265+1|echo: 263 ${'é'.repeat(251)}… ${MARK_UNBUILT}\n</chat>`)
+  expect(view).toContain('0+1|user: say hi\n1+1|claude: ok\n')
 })
 
-test('a request that gave up waiting for a summary logs nothing once the summary comes, so no message is logged twice', async () => {
+test('a summary that comes in the middle of a turn makes no message of it log twice', async () => {
   let land = (_: FoldAnswer): void => {}
   const { filter, chat } = setup([new Promise((resolve) => (land = resolve))])
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) })
@@ -515,11 +504,17 @@ test('a request that gave up waiting for a summary logs nothing once the summary
   expect(logged.filter((text) => text === 'the notes')).toHaveLength(1)
 })
 
-test('a summary the pool is too busy for is tried again by itself, so the next turn never waits it out', async () => {
+test('a summary the pool is too busy for is tried again by itself, and the next turn reads it', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'totalrecall-'))
   folders.push(folder)
   let isFailing = true
-  const model: Model = async () => (isFailing ? { isAnswered: false, reason: 'api-error', status: 529 } : said('user: asked for a long thing'))
+  let answered = (): void => {}
+  const tried = new Promise<void>((resolve) => (answered = resolve))
+  const model: Model = async () => {
+    if (isFailing) return { isAnswered: false, reason: 'api-error', status: 529 }
+    answered()
+    return said('user: asked for a long thing')
+  }
   const chat = new Chat(folder)
   const compactor = new Compactor(chat, model, briefly)
   chat.listen(compactor)
@@ -529,14 +524,14 @@ test('a summary the pool is too busy for is tried again by itself, so the next t
   await Bun.sleep(50)
   expect(chat.text({ l: 0, i: 0 })).toBeUndefined()
   isFailing = false
-  const started = Date.now()
+  await tried
+  await briefly()
   const answer = await filter.request(DEVICE, {
     id: 'r2',
     path: '/v1/messages',
     headers: HEADERS,
     body: body([long, { role: 'assistant', content: [{ type: 'text', text: 'ok' }] }, { role: 'user', content: [{ type: 'text', text: 'next' }] }]),
   })
-  expect(Date.now() - started).toBeLessThan(1_000)
   const opening = (answer.body as { messages: { content: Block[] }[] }).messages[0]!.content
   expect(opening[0]!['text']).toBe('<chat>\n0+1|user: asked for a long thing\n1+1|claude: ok\n</chat>')
 })
@@ -868,42 +863,39 @@ const user = (text: string) => ({ role: 'user', content: [{ type: 'text', text }
 const claude = (text: string) => ({ role: 'assistant', content: [{ type: 'text', text }] })
 const step = (id: string) => [{ role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: id } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `out ${id}` }] }]
 const EARLIER = [OPENING, claude('x'.repeat(600))]
-const WAITING = [...EARLIER, user('read the notes')]
+const OPENED = [...EARLIER, user('read the notes')]
 
-const waitingTurn = async (words = WAITING.at(-1)!) => {
+const openedTurn = async (words = OPENED.at(-1)!) => {
   let land = (_: FoldAnswer): void => {}
   const set = setup([new Promise((resolve) => (land = resolve))])
   const ask = (id: string, messages: unknown[]) => set.filter.request(DEVICE, { id, path: '/v1/messages', headers: HEADERS, body: body(messages) })
   await ask('r1', [OPENING])
   reply(set.filter, 'r1', 'x'.repeat(600))
-  const waited = ask('r2', [...EARLIER, words])
-  await briefly()
+  await ask('r2', [...EARLIER, words])
   const times = (...texts: string[]): number[] => texts.map((text) => Array.from({ length: set.chat.total }, (_, id) => set.chat.message(id).text).filter((each) => each === text).length)
-  return { ask, times, summarize: () => (land(said('claude: a summary')), waited) }
+  return { ask, times, summarize: () => (land(said('claude: a summary')), briefly()) }
 }
 const openingOf = (answer: { body?: unknown }): string => JSON.stringify((answer.body as { messages: object[] }).messages[0])
 
-test('a request Claude Code sends again while the first still waits is logged once, and reads the summary', async () => {
-  const { ask, times, summarize } = await waitingTurn()
-  const again = ask('r3', WAITING)
-  await briefly()
+test('a request Claude Code sends again is logged once, and reads the view its turn opened with', async () => {
+  const { ask, times, summarize } = await openedTurn()
   await summarize()
-  expect(openingOf(await again)).toContain('a summary')
-  await ask('r4', [...WAITING, ...step('t1')])
+  expect(openingOf(await ask('r3', OPENED))).toContain(`… ${MARK_UNBUILT}`)
+  await ask('r4', [...OPENED, ...step('t1')])
   expect(times('read the notes', 'out t1')).toEqual([1, 1])
 })
 
-test('a compaction that comes while a request that gave up still waits leaves each message logged once', async () => {
-  const { ask, times, summarize } = await waitingTurn()
-  const done = [...WAITING, claude('they say hello')]
+test('a compaction that comes while a summary is being written leaves each message logged once', async () => {
+  const { ask, times, summarize } = await openedTurn()
+  const done = [...OPENED, claude('they say hello')]
   await ask('r3', [...done, user('Your task is to create a detailed summary of the conversation so far, paying close attention.')])
   await summarize()
   await ask('r4', [...done, user('go on')])
   expect(times('read the notes', 'they say hello', 'go on')).toEqual([1, 1, 1])
 })
 
-test('a rewind past a request that gave up its wait loses no message', async () => {
-  const { ask, times, summarize } = await waitingTurn()
+test('a rewind while a summary is being written loses no message', async () => {
+  const { ask, times, summarize } = await openedTurn()
   const rewound = ask('r3', [...EARLIER, user('something else')])
   await briefly()
   await summarize()
@@ -911,23 +903,21 @@ test('a rewind past a request that gave up its wait loses no message', async () 
   expect(times('read the notes', 'something else')).toEqual([1, 1])
 })
 
-test('the later requests of a turn whose first one gave up its wait read the summaries once they come', async () => {
-  const { ask, summarize } = await waitingTurn()
-  await ask('r3', [...WAITING, ...step('t1')])
+test('every request of a turn reads the start of an earlier message with no summary and none of the turn’s own, and the next turn reads the summary', async () => {
+  const { ask, summarize } = await openedTurn()
+  const start = `0+1|user: say hi\\n1+1|claude: ${'x'.repeat(504)}… ${MARK_UNBUILT}\\n</chat>`
+  expect(openingOf(await ask('r3', [...OPENED, ...step('t1')]))).toContain(start)
   await summarize()
-  expect(openingOf(await ask('r4', [...WAITING, ...step('t1'), ...step('t2')]))).toContain('a summary')
+  const done = [...OPENED, ...step('t1'), ...step('t2')]
+  expect(openingOf(await ask('r4', done))).toContain(start)
+  const next = openingOf(await ask('r5', [...done, claude('they say hello'), user('go on')]))
+  expect(next).toContain('1+1|claude: a summary\\n2+1|user: read the notes')
+  expect(next).not.toContain(MARK_UNBUILT)
 })
 
-test('while a turn’s first request waits, its later requests read every earlier message, with the missing summary marked and none of the turn’s own', async () => {
-  const { ask, summarize } = await waitingTurn()
-  const opening = openingOf(await ask('r3', [...WAITING, ...step('t1')]))
-  expect(opening).toContain('0+1|user: say hi\\n1+1|(not summarized yet: zoom it)\\n</chat>')
-  await summarize()
-})
-
-test('a request of an earlier turn that ends its wait late leaves the newer turn’s view as it is', async () => {
-  const { ask, summarize } = await waitingTurn()
-  const next = [...WAITING, claude('they say hello'), user('go on')]
+test('a summary of an earlier turn that comes late leaves the newer turn’s view as it is', async () => {
+  const { ask, summarize } = await openedTurn()
+  const next = [...OPENED, claude('they say hello'), user('go on')]
   const opening = ask('r3', next)
   await briefly()
   await summarize()
@@ -946,8 +936,8 @@ test('a Skill the person types after an earlier turn opens a turn of its own', a
 })
 
 const RECAP = user('The user stepped away and is coming back. Recap in under 40 words')
-test('a recap that gave up its wait never makes the turn after it log twice', async () => {
-  const { ask, times, summarize } = await waitingTurn(RECAP)
+test('a recap while a summary is being written never makes the turn after it log twice', async () => {
+  const { ask, times, summarize } = await openedTurn(RECAP)
   const next = [...EARLIER, user('go on')]
   const opening = ask('r3', next)
   await briefly()
@@ -957,8 +947,8 @@ test('a recap that gave up its wait never makes the turn after it log twice', as
   await ask('r5', [...next, ...step('t1'), ...step('t2')])
   expect(times('go on', 'out t1', 'out t2', String(RECAP.content[0]!.text))).toEqual([1, 1, 1, 1])
 })
-test('a turn that works on after a rewind past a request that gave up its wait logs each message once', async () => {
-  const { ask, times, summarize } = await waitingTurn()
+test('a turn that works on after a rewind while a summary is being written logs each message once', async () => {
+  const { ask, times, summarize } = await openedTurn()
   const next = [...EARLIER, user('something else')]
   const opening = ask('r3', next)
   await briefly()
@@ -979,7 +969,7 @@ test('a recap that got its answer in time costs the next turn no repeat', async 
   expect(new Set(texts).size).toBe(texts.length)
 })
 
-test('a program killed while a request waits for a summary holds that request’s message once, before and after the session’s next one', async () => {
+test('a program killed while a summary is being written holds the last request’s message once, before and after the session’s next one', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'totalrecall-'))
   folders.push(folder)
   const start = (model: Model) => {

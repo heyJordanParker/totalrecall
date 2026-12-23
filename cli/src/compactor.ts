@@ -14,7 +14,6 @@ const MAX_TOKENS = 32_000
 const LASTING_STATUSES = new Set([400, 413])
 
 type Side = 0 | 1
-type Waiter = { readonly before: number; readonly resolve: () => void }
 
 const ctx = ({ l, i }: Line): number => (l === 0 ? i : (i + 1) * 2 ** l)
 
@@ -32,7 +31,6 @@ const insert = (sorted: number[], id: number): void => {
 export class Compactor implements ChatEvents {
   private readonly queues: [number[][], number[][]] = [[], []]
   private readonly running = new Map<number, Side>()
-  private readonly waiters: Waiter[] = []
   private readonly writing = new Map<string, Promise<void>>()
   private isPumping = false
   private isPumpedAgain = false
@@ -48,20 +46,8 @@ export class Compactor implements ChatEvents {
     this.pump()
   }
 
-  changed(): void {
-    for (const waiter of this.waiters.splice(0)) {
-      if (this.chat.unbuiltAt(0, 0) >= waiter.before) waiter.resolve()
-      else this.waiters.push(waiter)
-    }
-  }
-
   isSummarized(from: number, to: number): boolean {
     return !this.chat.hasUnbuilt(0, from, to)
-  }
-
-  whenSummarized(before: number): Promise<void> {
-    if (this.chat.unbuiltAt(0, 0) >= before) return Promise.resolve()
-    return new Promise((resolve) => this.waiters.push({ before, resolve }))
   }
 
   private runningOn(side: Side): number {
