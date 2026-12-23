@@ -1,8 +1,14 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import type { Tool } from './filter.ts'
 import { turnFrom, turnText, type OpenTurn } from './turn.ts'
 
 const linesIn = (path: string): string[] | undefined => (existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter((line) => line !== '') : undefined)
+
+const replace = (path: string, text: string): void => {
+  writeFileSync(`${path}.tmp`, text)
+  renameSync(`${path}.tmp`, path)
+}
 
 export class Sessions {
   private readonly seen = new Map<string, string[]>()
@@ -12,7 +18,7 @@ export class Sessions {
     mkdirSync(folder, { recursive: true })
   }
 
-  private path(history: string, kind: 'keys' | 'logged' | 'turn' = 'keys'): string {
+  private path(history: string, kind: 'keys' | 'logged' | 'turn' | 'tools' = 'keys'): string {
     return join(this.folder, `${encodeURIComponent(history)}.${kind}`)
   }
 
@@ -72,7 +78,14 @@ export class Sessions {
   keepTurn(history: string, turn: OpenTurn | undefined): void {
     const path = this.path(history, 'turn')
     if (turn === undefined) return rmSync(path, { force: true })
-    writeFileSync(`${path}.tmp`, turnText(turn))
-    renameSync(`${path}.tmp`, path)
+    replace(path, turnText(turn))
+  }
+
+  tools(history: string): Tool[] {
+    return (linesIn(this.path(history, 'tools')) ?? []).map((line) => JSON.parse(line) as Tool)
+  }
+
+  keepTools(history: string, tools: readonly Tool[]): void {
+    replace(this.path(history, 'tools'), tools.map((tool) => `${JSON.stringify(tool)}\n`).join(''))
   }
 }

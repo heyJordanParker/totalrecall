@@ -1,29 +1,32 @@
+import type { Tool } from './filter.ts'
 import type { Shared } from './instructions.ts'
 import { LISTS } from './lists.ts'
 import type { Block } from './pool.ts'
 
-export type Front = { readonly shared: Shared | undefined; readonly missing: Block[] }
+export type Front = { readonly shared: Shared | undefined; readonly missing: Block[]; readonly loaded: readonly Tool[] | undefined }
 export type Note = { readonly text: string; answers?: number }
 export type OpenTurn = { readonly opening: string | undefined; readonly view: string[]; readonly branches: string; readonly seen: string[]; front?: Front; readonly notes: Note[]; savedNotes?: number }
 
 type SavedShared = { readonly words: string; readonly files: [string, string][]; readonly lists: [string, string][] }
-type SavedTurn = Omit<OpenTurn, 'front'> & { readonly missing: Block[]; readonly shared?: SavedShared }
+type SavedTurn = Omit<OpenTurn, 'front'> & { readonly missing: Block[]; readonly shared?: SavedShared; readonly loaded?: readonly Tool[] }
 
 export const turnText = ({ front, ...turn }: OpenTurn): string => {
   const shared = front?.shared
   return JSON.stringify({
     ...turn,
     missing: front?.missing ?? [],
+    loaded: front?.loaded,
     ...(shared === undefined ? {} : { shared: { words: shared.rules.words, files: [...shared.rules.files], lists: [...shared.lists].map(([list, text]) => [list.name, text]) } }),
   })
 }
 
 export const turnFrom = (text: string): OpenTurn => {
-  const { missing, shared, ...turn } = JSON.parse(text) as SavedTurn
+  const { missing, shared, loaded, ...turn } = JSON.parse(text) as SavedTurn
   return {
     ...turn,
     front: {
       missing,
+      loaded,
       shared: shared === undefined ? undefined : { rules: { words: shared.words, files: new Map(shared.files) }, lists: new Map(shared.lists.map(([name, sent]) => [LISTS.find((list) => list.name === name)!, sent])) },
     },
   }

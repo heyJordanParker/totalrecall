@@ -33,10 +33,22 @@ test('a turn that missed the cache names the first part of its request that chan
   expect(reasonOf(request({ tools: [{ name: 'Bash', description: 'Runs it.' }, { name: 'CronCreate' }, { name: 'CronList' }] }))).toBe('tools changed: added CronCreate, CronList; removed Read; changed Bash')
   expect(reasonOf(request({ tools: [...TOOLS].reverse() }))).toBe('tools changed: another order')
   expect(reasonOf(request({ system: [SYSTEM[0]!, SYSTEM[1]!, text('Fold the chat well.')] }, START('Be plain.')))).toBe('system block 2 changed: Fold the chat well.')
-  expect(reasonOf(request({}, START('Be plain.')))).toBe("start block 1 changed: Contents of /rules/tone.md (the person's instructions for al")
+  expect(reasonOf(request({}, START('Be plain.')))).toBe("start block 1 changed: Contents of /rules/tone.md (the person's instructions for al: Be plain.")
   expect(reasonOf(request({}, START().slice(0, 1)))).toBe('start block 2 is gone: The following skills are available: commit. xxxxxxxxxxxxxxxx')
   expect(reasonOf(request())).toBe('nothing before the view changed')
   expect(reasonOf(request({ messages: [{ role: 'user', content: [text('go on')] }] }), true)).toBe('it went through whole, as its messages wait for their summaries')
+})
+
+test('a block that changed is named by how it opens and by the first line that changed', () => {
+  const lines = (tenth: string): string => ['# Environment', ...Array.from({ length: 8 }, (_, line) => `Fact ${line + 1}.`), tenth, 'The last fact.'].join('\n\n')
+  const reason = (before: string, now: string): string | undefined => {
+    const diagnostics = new Diagnostics()
+    diagnostics.asked('main', request({ system: [text(before)] }), true, false)
+    return diagnostics.asked('main', request({ system: [text(now)] }), true, false)?.reason
+  }
+  expect(reason(lines('It is Tuesday.'), lines('It is Wednesday.'))).toStartWith('system block 1 changed: # Environment Fact 1. ')
+  expect(reason(lines('It is Tuesday.'), lines('It is Wednesday.'))).toEndWith(': It is Wednesday.')
+  expect(reason(`${lines('It is Tuesday.')}\n\nOne more.`, lines('It is Tuesday.'))).toEndWith(': One more. is gone')
 })
 
 test('a tool that waits to be loaded is no part of what the cache holds', () => {

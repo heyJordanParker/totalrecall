@@ -197,14 +197,93 @@ test('tools Claude Code added before the turn join the request’s tools, ahead 
   const sent = answer.body as { tools: Tool[]; messages: { role: string; content: Block[] }[] }
   expect(sent.tools).toEqual([
     ...TOOLS,
-    { name: 'mcp__inbox__propose', description: 'mcp__inbox__propose', input_schema: { type: 'object' } },
     deferred('mcp__inbox__report'),
-    { name: 'mcp__inbox__plan', description: 'mcp__inbox__plan', input_schema: { type: 'object' } },
     docs,
+    { name: 'mcp__inbox__plan', description: 'mcp__inbox__plan', input_schema: { type: 'object' } },
+    { name: 'mcp__inbox__propose', description: 'mcp__inbox__propose', input_schema: { type: 'object' } },
   ])
   expect(sent.messages.map((message) => message.role)).toEqual(['user'])
   expect(sent.messages[0]!.content.at(-1)!['text']).toBe('next')
   expectValidRoles(sent.messages)
+})
+
+const CRON: Tool = { name: 'CronList', description: 'Lists the jobs.', input_schema: { type: 'object' } }
+const waiting = (tool: Tool): Tool => ({ ...tool, defer_loading: true })
+const asks = (text: string) => ({ role: 'user', content: [{ type: 'text', text }] })
+const ANSWER = { role: 'assistant', content: [{ type: 'text', text: 'ok' }] }
+const loading = (name: string) => [
+  { role: 'assistant', content: [{ type: 'tool_use', id: `load ${name}`, name: 'ToolSearch', input: { query: name } }] },
+  { role: 'user', content: [{ type: 'tool_result', tool_use_id: `load ${name}`, content: [{ type: 'tool_reference', tool_name: name }] }] },
+]
+const taken = (name: string) => ({ role: 'system', content: [{ type: 'tool_removal', tool: { type: 'tool_reference', name } }] })
+
+const toolsSent = (folder = setup().folder) => {
+  const chat = new Chat(folder)
+  const filter = new Filter(chat, new Compactor(chat, async () => said('user: a summary'), briefly), new Sessions(join(folder, 'sessions')), NO_CMOD)
+  let requests = 0
+  const ask = async (session: string, messages: readonly unknown[], tools: Tool[] = TOOLS): Promise<Tool[]> => {
+    const speaker = { isBranched: true, ...(session === 'main' ? {} : { copyOf: 'main' }) }
+    const answer = await filter.request(DEVICE, { id: `t${(requests += 1)}`, path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-session-id': session }, body: { ...body([...messages]), tools } }, speaker)
+    return (answer.body as { tools: Tool[] }).tools
+  }
+  return { folder, ask }
+}
+
+test('a tool an agent loaded stays in its list of tools after a /compact, which drops the search that loaded it', async () => {
+  const { ask } = toolsSent()
+  const before = await ask('main', [OPENING, ...loading('CronList'), ANSWER, asks('next')], [...TOOLS, waiting(CRON)])
+  expect(before).toEqual([...TOOLS, CRON])
+  expect(await ask('main', [asks('go on')])).toEqual(before)
+})
+
+test('a tool one branch loaded is in the next turn of its main session and of another branch, whole', async () => {
+  const { ask } = toolsSent()
+  expect(await ask('main', [OPENING])).toEqual(TOOLS)
+  await ask('a', [OPENING, ...loading('CronList'), ANSWER, asks('next')], [...TOOLS, waiting(CRON)])
+  expect(await ask('main', [OPENING, ANSWER, asks('next')])).toEqual([...TOOLS, CRON])
+  expect(await ask('b', [OPENING])).toEqual([...TOOLS, CRON])
+})
+
+test('loaded tools stay in the order of their first load, whichever session loaded them', async () => {
+  const { ask } = toolsSent()
+  const plan: Tool = { name: 'mcp__inbox__plan', description: 'Plans.', input_schema: { type: 'object' } }
+  const tools = [...TOOLS, waiting(plan), waiting(CRON)]
+  await ask('main', [OPENING, ...loading('CronList'), ANSWER, asks('next')], tools)
+  expect(await ask('a', [OPENING, ...loading(plan.name), ...loading('CronList'), ANSWER, asks('next')], tools)).toEqual([...TOOLS, CRON, plan])
+})
+
+test('a restarted program sends the same list of loaded tools', async () => {
+  const { folder, ask } = toolsSent()
+  const before = await ask('main', [OPENING, ...loading('CronList'), ANSWER, asks('next')], [...TOOLS, waiting(CRON)])
+  expect(await toolsSent(folder).ask('main', [asks('go on')])).toEqual(before)
+})
+
+test('two branches with two definitions of one tool send the same list, which takes the new one after five turns in a row with it', async () => {
+  const { ask } = toolsSent()
+  const newer = { ...CRON, description: 'Lists every job.' }
+  const turn = (session: string, tool: Tool) => ask(session, [OPENING, ...loading('CronList'), ANSWER, asks('next')], [...TOOLS, waiting(tool)])
+  for (const [session, tool] of [['a', CRON], ['b', newer], ['a', CRON], ['b', newer]] as const) expect(await turn(session, tool)).toEqual([...TOOLS, CRON])
+  for (let turns = 2; turns < 5; turns += 1) expect(await turn(`n${turns}`, newer)).toEqual([...TOOLS, CRON])
+  expect(await turn('n5', newer)).toEqual([...TOOLS, newer])
+})
+
+test('a tool Claude Code took away in one session is out of that session’s list only', async () => {
+  const { ask } = toolsSent()
+  const messages = [OPENING, ...loading('CronList'), ANSWER, asks('next')]
+  await ask('main', messages, [...TOOLS, waiting(CRON)])
+  expect(await ask('a', [...messages.slice(0, 3), taken('CronList'), ANSWER, asks('next')], [...TOOLS, waiting(CRON)])).toEqual([...TOOLS, waiting(CRON)])
+  expect(await ask('a', [OPENING, ...loading('CronList'), taken('CronList'), ANSWER, asks('go on')])).toEqual(TOOLS)
+  expect(await ask('b', [OPENING])).toEqual([...TOOLS, CRON])
+})
+
+test('a turn keeps its list of tools to its end, though another branch loads a tool meanwhile and the program restarts', async () => {
+  const { folder, ask } = toolsSent()
+  const step = [{ role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a.txt' }] }]
+  await ask('main', [OPENING])
+  await ask('a', [OPENING, ...loading('CronList'), ANSWER, asks('next')], [...TOOLS, waiting(CRON)])
+  expect(await ask('main', [OPENING, ...step])).toEqual(TOOLS)
+  expect(await toolsSent(folder).ask('main', [OPENING, ...step])).toEqual(TOOLS)
+  expect(await ask('main', [OPENING, ...step, ANSWER, asks('next')])).toEqual([...TOOLS, CRON])
 })
 
 test('every request of a turn reads the same view, so the cache holds', async () => {

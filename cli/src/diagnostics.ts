@@ -4,7 +4,7 @@ import { blocksOf } from './history.ts'
 import { FILES } from './instructions.ts'
 import type { Block } from './pool.ts'
 
-type Piece = { readonly block: number; readonly opens: string; readonly hash: string }
+type Piece = { readonly block: number; readonly opens: string; readonly lines: readonly string[]; readonly hash: string }
 type Parts = { readonly settings: ReadonlyMap<string, string>; readonly tools: ReadonlyMap<string, string>; readonly system: readonly Piece[]; readonly start: readonly Piece[]; readonly billing: string }
 type Last = { at: number; readonly parts: Parts }
 export type Asked = { readonly reason: string; readonly sinceMs: number | undefined; readonly startShare: number }
@@ -17,10 +17,12 @@ const hashOf = (value: unknown): string => Bun.hash(JSON.stringify(value) ?? '')
 const textOf = (block: Block): string => (block.type === 'text' ? String(block['text']) : JSON.stringify(block))
 const sizeOf = (blocks: readonly Block[]): number => blocks.reduce((total, block) => total + (block.type === 'image' ? 0 : textOf(block).length), 0)
 
+const cutOff = (text: string): string => text.replace(/\s+/g, ' ').trimStart().slice(0, OPENS_CHARACTERS).trimEnd()
+
 const piecesOf = (blocks: readonly Block[]): Piece[] =>
   blocks.flatMap((block, index) => {
     const text = textOf(block)
-    return text.split(FILES).map((piece) => ({ block: index + 1, opens: piece.replace(REMINDER, '').replace(/\s+/g, ' ').slice(0, OPENS_CHARACTERS).trimEnd(), hash: hashOf(piece) }))
+    return text.split(FILES).map((piece) => ({ block: index + 1, opens: cutOff(piece.replace(REMINDER, '')), lines: piece.split('\n').filter((line) => line.trim() !== ''), hash: hashOf(piece) }))
   })
 
 const isBilling = (block: Block): boolean => textOf(block).startsWith(BILLING)
@@ -28,8 +30,11 @@ const isBilling = (block: Block): boolean => textOf(block).startsWith(BILLING)
 const changedPiece = (name: string, before: readonly Piece[], now: readonly Piece[]): string | undefined => {
   const at = Array.from({ length: Math.max(before.length, now.length) }).findIndex((_, index) => before[index]?.hash !== now[index]?.hash)
   if (at === -1) return undefined
-  const piece = now[at]
-  return piece === undefined ? `${name} block ${before[at]!.block} is gone: ${before[at]!.opens}` : `${name} block ${piece.block} changed: ${piece.opens}`
+  const [last, piece] = [before[at], now[at]]
+  if (piece === undefined) return `${name} block ${last!.block} is gone: ${last!.opens}`
+  const line = last === undefined ? -1 : Array.from({ length: Math.max(last.lines.length, piece.lines.length) }).findIndex((_, index) => last.lines[index] !== piece.lines[index])
+  const changedLine = line < 0 ? '' : piece.lines[line] === undefined ? `${cutOff(last!.lines[line]!)} is gone` : cutOff(piece.lines[line])
+  return `${name} block ${piece.block} changed: ${piece.opens}${changedLine === '' || piece.opens.startsWith(changedLine) ? '' : `: ${changedLine}`}`
 }
 
 const changedTools = (before: ReadonlyMap<string, string>, now: ReadonlyMap<string, string>): string | undefined => {

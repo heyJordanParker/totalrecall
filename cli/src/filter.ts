@@ -62,17 +62,33 @@ const loadedTools = (block: Block): Block[] => {
     .map((part) => ({ type: 'tool_addition', tool: { type: 'tool_reference', name: part['tool_name'] ?? part['name'] } }))
 }
 
-const toolsWith = (request: Body, changes: readonly Block[]): Tool[] => {
-  const tools = new Map(request.tools!.map(({ cache_control: _dropped, ...tool }) => [tool.name, tool as Tool]))
+const shown = ({ cache_control: _marked, defer_loading: _deferred, ...tool }: Tool): Tool => tool as Tool
+
+const stateOf = (messages: readonly ApiMessage[], at: number, start: number): Block[] =>
+  messages.flatMap((message, index) =>
+    index !== at && (index < start || (index === at + 1 && message.role === 'system')) ? blocksOf(message).flatMap((block) => (STATE_BLOCKS.has(block.type) ? [block] : block.type === 'tool_result' ? loadedTools(block) : [])) : [],
+  )
+
+const loadsOf = (request: Body, changes: readonly Block[]): Map<string, Tool | undefined> => {
+  const loads = new Map<string, Tool | undefined>()
   for (const change of changes) {
     const named = change['tool'] as { definition?: Tool; name?: string } | undefined
     const name = named?.definition?.name ?? named?.name
-    const tool = named?.definition ?? (name === undefined ? undefined : tools.get(name))
-    if (name === undefined || tool === undefined) continue
-    const { defer_loading: _deferred, ...shown } = tool
-    tools.set(name, change.type === 'tool_addition' ? (shown as Tool) : ({ ...shown, defer_loading: true } as Tool))
+    if (name === undefined) continue
+    const tool = named?.definition ?? loads.get(name) ?? request.tools!.find((each) => each.name === name)
+    if (change.type === 'tool_removal') loads.set(name, undefined)
+    else if (tool === undefined) loads.delete(name)
+    else loads.set(name, shown(tool))
   }
-  return [...tools.values()]
+  return loads
+}
+
+const toolsWith = (request: Body, loads: ReadonlyMap<string, Tool | undefined>, loaded: readonly Tool[]): Tool[] => {
+  const isTaken = (name: string): boolean => loads.has(name) && loads.get(name) === undefined
+  const behind = loaded.filter(({ name }) => !isTaken(name))
+  const names = new Set(behind.map(({ name }) => name))
+  const ahead = request.tools!.filter(({ name }) => !names.has(name)).map(({ cache_control: _marked, ...tool }) => ({ ...tool, ...(isTaken(tool.name) ? { defer_loading: true } : {}) }) as Tool)
+  return [...ahead, ...behind]
 }
 
 const instructionsOf = (messages: readonly ApiMessage[], at: number): Block[] => {
@@ -122,6 +138,7 @@ export class Filter {
   private readonly turns = new Map<string, OpenTurn>()
   private readonly sharedRules = new Map<string, Held<Rules>>()
   private readonly sharedLists = new Map<string, Map<List, Held<string>>>()
+  private readonly loaded = new Map<string, Map<string, Held<Tool>>>()
   private readonly inherited = new Map<string, number>()
   private readonly unlisted = new Set<string>()
   private readonly joining = new Map<string, Span>()
@@ -370,7 +387,21 @@ export class Filter {
     const messages = request.messages!
     const [at, start] = [instructionsAt(messages), turnStart(messages)]
     const lists = listsOf(messages, at, start)
-    return { shared: this.sharedBy(history, rulesOf(messages, at, start), lists), missing: this.missing(history, request, lists, toolsRun(messages, at, start)) }
+    return { shared: this.sharedBy(history, rulesOf(messages, at, start), lists), missing: this.missing(history, request, lists, toolsRun(messages, at, start)), loaded: this.loadedBy(history, request, loadsOf(request, stateOf(messages, at, start))) }
+  }
+
+  private loadedBy(history: string, request: Body, loads: ReadonlyMap<string, Tool | undefined>): Tool[] {
+    const main = this.source(history)
+    const kept = this.loaded.get(main) ?? new Map(this.sessions.tools(main).map((tool) => [tool.name, { value: tool, last: tool, turns: 1 }]))
+    this.loaded.set(main, kept)
+    const before = [...kept.values()].map(({ value }) => value)
+    for (const name of new Set([...kept.keys(), ...loads.keys()])) {
+      const sent = loads.get(name) ?? (kept.has(name) ? request.tools!.find((tool) => tool.name === name) : undefined)
+      if (sent !== undefined) kept.set(name, held(kept.get(name), shown(sent), LIST_MOVES_AFTER, (one, other) => JSON.stringify(one) === JSON.stringify(other)))
+    }
+    const now = [...kept.values()].map(({ value }) => value)
+    if (now.length !== before.length || now.some((tool, index) => tool !== before[index])) this.sessions.keepTools(main, now)
+    return now
   }
 
   private sharedBy(history: string, mine: Rules | undefined, lists: ReadonlyMap<List, string>): Shared | undefined {
@@ -414,16 +445,8 @@ export class Filter {
     const at = instructionsAt(messages)
     const opening = blocksOf(messages[at]!)
     const opensWithSystem = messages[at + 1]?.role === 'system'
-    const preamble = opensWithSystem ? blocksOf(messages[at + 1]!) : []
     const { before, after } = arranged(instructionsOf(messages, at), messages, at, start, front?.shared, (key) => this.sessions.logged(this.source(history)).has(key))
-    const state = preamble.filter((block) => STATE_BLOCKS.has(block.type))
-    for (let index = 0; index < start; index += 1) {
-      if (index === at || (opensWithSystem && index === at + 1)) continue
-      for (const block of blocksOf(messages[index]!)) {
-        if (STATE_BLOCKS.has(block.type)) state.push(block)
-        else if (block.type === 'tool_result') state.push(...loadedTools(block))
-      }
-    }
+    const loads = loadsOf(request, stateOf(messages, at, start))
     const turn = start === at ? opening.filter((block) => !isContext(block) && !opensContext(block)) : blocksOf(messages[start]!)
     const rest = messages.slice(start === at && opensWithSystem ? at + 2 : start + 1)
     const places: Place[] = before.length === 0 ? [] : [{ message: 0, block: before.length - 1 }]
@@ -441,6 +464,6 @@ export class Filter {
     }
     places.push({ message: out.length - 1, block: out.at(-1)!.content.length - 1 })
     const cache = cacheOf(request)
-    return { ...request, system: markedEnd(withPrompt(request.system, SYSTEM), cache), tools: toolsWith(request, state), messages: mark(out, places, cache) }
+    return { ...request, system: markedEnd(withPrompt(request.system, SYSTEM), cache), tools: toolsWith(request, loads, front?.loaded ?? [...loads.values()].filter((tool) => tool !== undefined)), messages: mark(out, places, cache) }
   }
 }
