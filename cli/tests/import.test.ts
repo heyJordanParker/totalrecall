@@ -35,8 +35,8 @@ const at = (second: number): string => `2026-06-01T10:00:0${second}.000Z`
 
 const claudeSession = cmodOf(
   [
-    { id: 's1', project: '/work', lastAt: at(5), device },
-    { id: 'elsewhere', project: '/work', lastAt: at(5), device: { id: 'd2', name: 'server' } },
+    { id: 's1', harness: 'claude-code', project: '/work', lastAt: at(5), device },
+    { id: 'elsewhere', harness: 'claude-code', project: '/work', lastAt: at(5), device: { id: 'd2', name: 'server' } },
   ],
   {
     s1: [
@@ -66,6 +66,14 @@ test('a Claude Code session on this computer imports the person’s words, Claud
   expect(picked(found[0]!, { since: '2026-07-01', tools: false }, undefined)).toEqual([])
 })
 
+test('a session of another harness keeps the name cmod gives that harness, in its key, its note, and the list', async () => {
+  const cmod = cmodOf([{ id: 'o1', harness: 'opencode', project: '/work', lastAt: at(2), device }], { o1: [{ type: 'prompt', at: at(1), text: 'fix the build' }] })
+  const [source] = sources([], cmod, '/nowhere', {})
+  expect(source!.key).toBe('opencode:o1')
+  expect(picked(source!, ALL, undefined)[0]!.text).toStartWith('opencode session in /work on mac, from ')
+  expect((await imported(cmod, [])).lines).toContain('opencode: 1 sessions, 1 new messages')
+})
+
 test('a Claude Code session with nothing past its last import is never read again', () => {
   let reads = 0
   const counting: Cmod = { ...claudeSession, messages: (session) => ((reads += 1), claudeSession.messages(session)) }
@@ -79,7 +87,7 @@ test('an imported subagent’s report is its work, with no pointer to a chat the
   const when = '2026-06-03T10:00:00.000Z'
   const [source] = sources(
     [],
-    cmodOf([{ id: 's2', project: '/work', lastAt: when, device }], {
+    cmodOf([{ id: 's2', harness: 'claude-code', project: '/work', lastAt: when, device }], {
       s2: [
         { type: 'prompt', at: when, text: 'check the ads' },
         { type: 'toolCall', at: when, callId: 't1', name: 'Agent', input: { description: 'Check the ads' } },
@@ -96,7 +104,7 @@ test('a background subagent’s later report is named by its Agent call', () => 
   const when = '2026-06-03T10:00:00.000Z'
   const [source] = sources(
     [],
-    cmodOf([{ id: 's3', project: '/work', lastAt: when, device }], {
+    cmodOf([{ id: 's3', harness: 'claude-code', project: '/work', lastAt: when, device }], {
       s3: [
         { type: 'prompt', at: when, text: 'check the ads' },
         { type: 'toolCall', at: when, callId: 't1', name: 'Agent', input: { description: 'Check the ads' } },
@@ -118,7 +126,7 @@ test('a tool result keeps the tools a search loaded and the images Claude read',
   const when = '2026-06-03T10:00:00.000Z'
   const [source] = sources(
     [],
-    cmodOf([{ id: 's4', project: '/work', lastAt: when, device }], {
+    cmodOf([{ id: 's4', harness: 'claude-code', project: '/work', lastAt: when, device }], {
       s4: [
         { type: 'prompt', at: when, text: 'look' },
         { type: 'toolResult', at: when, callId: 't1', name: 'ToolSearch', output: '', loadedTools: ['mcp__dent__schema'] },
@@ -135,7 +143,7 @@ test('a Skill the person typed imports as their words, and a command Claude Code
   const when = '2026-06-03T10:00:00.000Z'
   const [source] = sources(
     [],
-    cmodOf([{ id: 's5', project: '/work', lastAt: when, device }], {
+    cmodOf([{ id: 's5', harness: 'claude-code', project: '/work', lastAt: when, device }], {
       s5: [
         { type: 'command', at: when, name: '/reload-plugins', args: '' },
         { type: 'command', at: when, name: '/prompt-audit', args: 'agents/ponytail.md' },
@@ -242,6 +250,8 @@ test('an import adds only what is new, never a session total recall logged, and 
   expect(imports.add([{ key: 'claude-code:old', entries: [note, first, second] }])).toBe(2)
   expect([0, 1, 2, 3].map((id) => chat.message(id).text)).toEqual([note.text, 'first', note.text, 'second'])
   const again = new Imports(chat, sessions, join(folder, 'chat', 'imported.json'))
+  expect(again.add([{ key: 'opencode:live', entries: [note, first] }])).toBe(0)
+  expect(['old', 'live'].map((session) => again.has(session))).toEqual([true, false])
   expect(again.state()).toEqual({ done: { 'claude-code:old': '2026-06-01T10:00:02.000Z' }, logged: ['live'], total: 4, waiting: 0 })
 })
 
@@ -253,7 +263,7 @@ test('the estimate counts a summary for each node whose source is over 512 bytes
 
 const leaving = (gone: Record<string, number>): { cmod: Cmod; reads: string[] } => {
   const reads: string[] = []
-  const listed = ['first', 'gone', 'last'].map((id) => ({ id, title: `The ${id} chat`, project: '/work', lastAt: at(5), device }))
+  const listed = ['first', 'gone', 'last'].map((id) => ({ id, harness: 'claude-code', title: `The ${id} chat`, project: '/work', lastAt: at(5), device }))
   return {
     reads,
     cmod: {

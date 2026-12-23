@@ -142,6 +142,13 @@ export const posted = (id: number, thread: string, text: string, by: object = PE
 export const starts = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>): number =>
   tested.calls.filter(({ call, args }) => call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:start').length
 
+export const acted = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>, act: string): string[] =>
+  tested.calls.flatMap(({ call, args }) => {
+    if (call !== 'cmod.call') return []
+    const { method, input } = args[0] as { method: string; input: { action: string; session: string } }
+    return method === 'cmod:act' && input.action === act ? [input.session] : []
+  })
+
 export const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; state?: { session: TotalrecallState['session'] } } = {}) => {
   const set = setup({ ...given, status: 'ready', agents: [{ name: 'architect', settings: { recall: 'user', history: 'branched' } }] })
   await claudeCodeOf(set.tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
