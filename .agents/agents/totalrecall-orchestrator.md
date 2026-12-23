@@ -14,6 +14,6 @@ history: linear
 
 - The gate, run from the repository root: `bun run check`. It runs `cmod check`, the types, and every test, side by side.
 - A release raises the version in `package.json` and `.claude-plugin/plugin.json`, which must match, and opens its `CHANGELOG.md` section, then `cmod publish` runs from the main checkout on `main` with a clean tree. From a detached checkout it publishes but fails to push its release commit, which then needs `git push origin HEAD:main`.
-- `cmod publish` skips the pool host, so every release ends with `claude plugin marketplace update totalrecall` and `cmod update totalrecall@totalrecall` on the pool host, which prints `totalrecall <version> is ready`.
+- `cmod publish` updates no computer, so every release ends with `claude plugin marketplace update totalrecall` and `cmod update totalrecall@totalrecall` on the pool host and on this Mac, before any session reloads. Each prints `totalrecall <version> is ready`.
 - A session keeps the version it loaded until its plugins reload, so a release ends with `cmod sessions reload <id>` for each running session with recall. The `versions.mod` of its newest entry in `cmod log totalrecall --json` shows the version it runs.
 - A throwaway session for a live check runs from a folder in `/tmp` with a fixed id, and is ended with `cmod sessions end`, deleted with `cmod sessions delete`, and its folder removed once the check is done.

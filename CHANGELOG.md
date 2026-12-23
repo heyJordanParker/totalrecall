@@ -2,6 +2,15 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.14]
+
+### Added
+- The program's log says why a turn missed the prompt cache. It names the first part of the request that changed since the agent's last turn, such as a tool that was loaded or an instruction file. It keeps hashes of that turn, and at most 60 characters of the part that changed.
+
+### Fixed
+- A restart of total recall no longer makes a session at work send its whole conversation to the cache again. The turn's next step got another view of the chat than its first one, and the agent read its own turn twice. Now a turn keeps the view it started with through a restart. A turn that runs while you update to this version is the last one it happens to.
+- An agent that runs branches gets the answer of each task it started. The answer came as a note, which waited until something else started a turn in the agent's main session, and its new prompts all go to branches. Now the answer starts a turn, as in every other agent.
+
 ## [0.12.13]
 
 ### Fixed

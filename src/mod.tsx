@@ -534,7 +534,7 @@ export const totalrecall = defineMod({
       if (mail.asUser || mail.via.length > 0) return undefined
       const chosen = await memoryOf()
       if (chosen.memory === undefined || !chosen.isBranched || (await branchParent()) !== undefined) return undefined
-      if (typeof mail.task === 'string') return mail.type === Prompt ? { type: Note } : undefined
+      if (typeof mail.task === 'string') return undefined
       if (mail.from === sessions.current.id || (await isMine(mail.from))) return undefined
       const answered = typeof mail.replyTo === 'number' ? await sessions.current.mail({ id: mail.replyTo }) : []
       if (await askedHere(mail, answered)) return mail.type === Prompt && (await openTurn()) !== undefined ? { type: Note } : undefined
