@@ -264,9 +264,9 @@ const started = ({ files = RULES, context = [], hooks = 'SessionStart hook addit
 const branching = () => {
   const { filter } = setup()
   let requests = 0
-  return async (session: string, messages: readonly unknown[], copyOf: string | undefined = 'main', isBranched = true) => {
+  return async (session: string, messages: readonly unknown[], copyOf: string | undefined = 'main', isBranched = true, tools = TOOLS) => {
     const speaker = { isBranched, ...(copyOf === undefined || copyOf === session ? {} : { copyOf }) }
-    const answer = await filter.request(DEVICE, { id: `b${(requests += 1)}`, path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-session-id': session }, body: body([...messages]) }, speaker)
+    const answer = await filter.request(DEVICE, { id: `b${(requests += 1)}`, path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-session-id': session }, body: { ...body([...messages]), tools } }, speaker)
     const content = (answer.body as { messages: { content: Block[] }[] }).messages[0]!.content
     const texts = content.map((block) => String(block['text']))
     const [opens, ends] = [texts.findIndex((text) => text.startsWith('<chat>\n')), texts.findIndex((text) => text.endsWith('</chat>'))]
@@ -369,10 +369,10 @@ test('the lists of tools, agents, and skills in a start stay before the view, an
   const hooks = (name: string): string => `SessionStart hook additional context: ${name}\n\n${LISTS}\n\nUserPromptSubmit hook additional context: ${name} again`
   const first = await ask('main', [...started({ hooks: hooks('main') }), typed('next')])
   const second = await ask('b', [...started({ hooks: hooks('b') }), typed('next')])
-  expect(first.front).toEqual([shownFiles(RULES), LISTS])
-  expect(first.marked).toEqual([false, true])
+  expect(first.front).toEqual([shownFiles(RULES), ...LISTS.split('\n\nWhile ')[0]!.split(/\n\n(?=Available|The following)/).map((list) => String(reminder(list)['text']))])
+  expect(first.marked).toEqual([false, false, false, true])
   expect(second.front).toEqual(first.front)
-  expect(second.after).toEqual(['SessionStart hook additional context: b\n\nUserPromptSubmit hook additional context: b again'])
+  expect(second.after).toEqual(['SessionStart hook additional context: b\n\nWhile auto mode is active:\n\nKeep going.\n\nUserPromptSubmit hook additional context: b again'])
 })
 
 test('a message in a start is there in the turn it opened, and later turns read it in the chat, unless the chat never logged it', async () => {
@@ -400,6 +400,118 @@ test('a session without branches keeps its whole start before the view', async (
   const status = '# gitStatus\nOn branch main'
   const alone = await ask('alone', [...started({ context: [status] }), typed('next')], 'alone', false)
   expect(alone).toMatchObject({ front: [shownFiles(RULES), String(reminder(status)['text']), 'SessionStart hook additional context: memory'], after: [] })
+})
+
+const skillList = (...entries: string[]): string => `The following skills are available for use with the Skill tool:\n\n${entries.map((entry) => `- ${entry}`).join('\n')}`
+const agentList = (...entries: string[]): string => `Available agent types for the Agent tool:\n${entries.map((entry) => `- ${entry}`).join('\n')}`
+const toolList = (...names: string[]): string => `The following deferred tools are now available via ToolSearch. Load them first:\n${names.join('\n')}`
+const serverList = (...entries: string[]): string => `# MCP Server Instructions\n\nThe following MCP servers have provided instructions:\n\n${entries.map((entry) => `## ${entry}`).join('\n\n')}`
+const EVERY = [toolList('WebFetch', 'CronList: Lists jobs.'), agentList('tester: Runs the app.'), serverList('docs\nRead first.\n\nThen write.', 'mail\nSend it.'), skillList('commit: Commits.\n Every time.', 'build: Builds.')]
+const RAN = [{ role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a.txt' }] }]
+const sentLater = (...texts: string[]) => [...RAN, { role: 'system', content: [{ type: 'text', text: texts.join('\n\n') }] }, ANSWERED]
+const begun = (...rest: unknown[]) => [...started({ hooks: '' }).slice(0, 2), ...rest, typed('next')]
+const shown = (...parts: string[]): string => String(reminder(parts.join('\n\n'))['text'])
+const joins = (name: string, ...entries: string[]): string => `In this session, these entries replace or join the list of ${name} before the chat:\n\n${entries.join('\n')}`
+const lacks = (name: string, ...names: string[]): string => `In this session, the list of ${name} before the chat has none of these: ${names.join(', ')}`
+
+test('the lists Claude Code sends after its first reply stand before the view in the next turn, each once', async () => {
+  const ask = branching()
+  const sent = await ask('main', begun(...sentLater('# Environment\nmacOS', ...EVERY, 'While auto mode is active:\n\nKeep going.')))
+  expect(sent.front).toEqual([shownFiles(RULES), ...EVERY.map((list) => shown(list))])
+  expect(sent.marked).toEqual([false, false, false, false, true])
+  expect(sent.after).toEqual([])
+})
+
+test('lists that came at the end of a tool’s result, a reminder for each, stand before the view as well', async () => {
+  const ask = branching()
+  const result = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: ['a.txt', ...[EVERY[0]!, EVERY[3]!].map((text) => shown(text))].join('\n\n') }] }
+  const opening = started({ hooks: '' })[0]
+  expect((await ask('main', [opening, RAN[0], result, ANSWERED, typed('next')])).front).toEqual([shownFiles(RULES), shown(EVERY[0]!), shown(EVERY[3]!)])
+})
+
+test('a session without branches has its own lists before the view, and their changes after it', async () => {
+  const ask = branching()
+  await ask('main', begun(...sentLater(skillList('other: Is another’s.'))))
+  const change = 'The following skills are available for use with the Skill tool:\n\n- review: Reviews.'
+  const alone = await ask('alone', begun(...sentLater(...EVERY), ...sentLater(change)), 'alone', false)
+  expect(alone.front.slice(-4)).toEqual(EVERY.map((list) => shown(list)))
+  expect(alone.after).toEqual([shown(change)])
+})
+
+test('each later change of a list follows the view, in its place among the changed rules', async () => {
+  const ask = branching()
+  const gone = 'The following deferred tools are no longer available. Do not search for them:\nWebFetch'
+  const back = '1 deferred tool is available again in this session: WebFetch.'
+  const more = 'New agent types are now available for the Agent tool:\n- builder: Builds.'
+  const left = 'The following MCP servers have disconnected. Their instructions above no longer apply:\nmail'
+  const correction = resent(ruleFile(TONE, 'Be plain.'))
+  const failed = 'The following MCP servers are configured but failed to connect:\nbilling (410)'
+  const sent = await ask('main', begun(...sentLater(...EVERY), ...sentLater(gone, failed, left), typed('fix it', correction), ANSWERED, ...sentLater(modNote('Rule one.'), back, more)))
+  expect(sent.front).toHaveLength(5)
+  expect(sent.after).toEqual([shown(gone, left), resent(pointer(TONE))['text'] as string, shown(modNote('Rule one.'), back, more)])
+})
+
+test('branches with other versions of a list send the same text before the view, and each reads its own entries and what it lacks', async () => {
+  const ask = branching()
+  const first = await ask('main', begun(...sentLater(...EVERY)))
+  const second = await ask('b', begun(...sentLater(toolList('WebFetch', 'Monitor'), EVERY[1]!, serverList('docs\nRead last.', 'mail\nSend it.'), skillList('commit: Commits.\n Every time.', 'review: Reviews.'))))
+  expect(second.front).toEqual(first.front)
+  expect(second.after).toEqual([shown(joins('tools to load', 'Monitor'), lacks('tools to load', 'CronList'), joins('MCP server instructions', '## docs\nRead last.'), joins('Skills', '- review: Reviews.'), lacks('Skills', 'build'))])
+})
+
+test('a branch that has no list yet is told that the lists before the chat are another session’s', async () => {
+  const ask = branching()
+  await ask('main', begun(...sentLater(EVERY[3]!)))
+  const fresh = await ask('b', begun(ANSWERED))
+  expect(fresh.front).toEqual([shownFiles(RULES), shown(EVERY[3]!)])
+  expect(fresh.after).toEqual([shown("The list of Skills before the chat is another session's. This session's own comes in this turn, once Claude Code sends it.")])
+})
+
+test('a version that 5 turns in a row hold becomes the shared list, and 4 turns do not move it', async () => {
+  const ask = branching()
+  const [old, newer] = [skillList('commit: Commits.'), skillList('commit: Commits well.')]
+  const fronts: string[] = []
+  for (const [k, list] of [old, newer, newer, newer, newer, old, newer, newer, newer, newer, newer, old].entries()) fronts.push((await ask(`s${k}`, begun(...sentLater(list)))).front[1]!)
+  expect(fronts).toEqual([...Array(10).fill(shown(old)), shown(newer), shown(newer)])
+})
+
+const toolsNamed = (...names: string[]): Tool[] => names.map((name) => ({ name, input_schema: { type: 'object' } }))
+
+test('a list whose first words Claude Code changed is named as missing after a turn that ran a tool, and the log holds it once', async () => {
+  const ask = branching()
+  const logged = jest.spyOn(console, 'error').mockImplementation(() => {})
+  const renamed = begun(...sentLater(EVERY[0]!, EVERY[1]!, 'These Skills can be used:\n\n- commit: Commits.'))
+  const tools = toolsNamed('Bash', 'Skill', 'Agent', 'ToolSearch')
+  const line = shown('This turn has no list of Skills. totalrecall found none in what Claude Code sent.')
+  expect((await ask('main', renamed, 'main', true, tools)).after).toEqual([line])
+  expect((await ask('main', [...renamed, ANSWERED, typed('more')], 'main', true, tools)).after).toEqual([line])
+  expect((await ask('alone', renamed, 'alone', false, tools)).after).toEqual([line])
+  expect((await ask('denied', renamed, 'denied', false, toolsNamed('Bash', 'Agent', 'ToolSearch'))).after).toEqual([])
+  expect((await ask('fresh', begun(ANSWERED), 'fresh', false, tools)).after).toEqual([])
+  const lines = logged.mock.calls.map(([text]) => text)
+  logged.mockRestore()
+  expect(lines).toEqual(['main', 'alone'].map((session) => `totalrecall: found no list of Skills in what Claude Code sent session ${session}`))
+})
+
+test('a new branch is told of a missing list only after a tool ran in a turn of its own', async () => {
+  const ask = branching()
+  const logged = jest.spyOn(console, 'error').mockImplementation(() => {})
+  const tools = toolsNamed('Bash', 'Skill')
+  const inherited = begun(...RAN, ANSWERED)
+  expect((await ask('b', inherited, 'main', true, tools)).after).toEqual([])
+  expect((await ask('b', [...inherited, ...RAN, ANSWERED, typed('more')], 'main', true, tools)).after).toEqual([shown('This turn has no list of Skills. totalrecall found none in what Claude Code sent.')])
+  logged.mockRestore()
+})
+
+test('a person’s words, a message, a mod’s note, or a tool’s output that quote a list add nothing', async () => {
+  const ask = branching()
+  const quoted = `It says:\n\n${EVERY[3]}`
+  const mail = `tool.call hook additional context: <cmod-message from="s2" title="api" agent="api">\n${quoted}\n</cmod-message>`
+  const note = modNote(quoted)
+  const output = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: `${quoted}\n\n${shown(EVERY[3]!)}` }] }
+  const sent = await ask('main', begun(typed(quoted), ANSWERED, RAN[0], output, { role: 'system', content: [{ type: 'text', text: `${mail}\n\nPostToolUse:Bash hook additional context: ${note}` }] }, ANSWERED))
+  expect(sent.front).toEqual([shownFiles(RULES)])
+  expect(sent.after).toEqual([shown(note)])
 })
 
 test('a whole 4-line block carries the cache mark, and the open block the end tag', async () => {

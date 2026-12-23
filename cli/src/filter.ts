@@ -2,7 +2,8 @@ import type { Branches } from './branches.ts'
 import type { Chat } from './chat.ts'
 import type { Compactor } from './compactor.ts'
 import { blocksOf, instructionsAt, isCompaction, isContext, itemsOf, opensContext, saidText, senderName, turnStart, type ApiMessage, type Item, type Sender } from './history.ts'
-import { areSame, arranged, rulesOf, type Rules } from './instructions.ts'
+import { areSame, arranged, listsOf, reminder, rulesOf, toolsRun, type Rules, type Shared } from './instructions.ts'
+import { LISTS, type List } from './lists.ts'
 import { Accumulator, type Block, type StreamEvent } from './pool.ts'
 import { SYSTEM } from './prompt.ts'
 import { CACHE, chatBlocks, mark, markedEnd, unmarked, type CacheMark, type Place } from './render.ts'
@@ -101,14 +102,26 @@ const joined = (messages: ApiMessage[]): ApiMessage[] => {
   return out
 }
 
-type OpenTurn = { readonly from: number; view?: string[]; shared?: Rules | undefined }
-type Shared = { readonly rules: Rules; readonly last: Rules }
+type OpenTurn = { readonly from: number; view?: string[]; front?: Front }
+type Front = { readonly shared: Shared | undefined; readonly missing: Block[] }
+type Held<T> = { readonly value: T; readonly last: T; readonly turns: number }
 type Note = { readonly text: string; answers?: number }
+
+const RULES_MOVE_AFTER = 2
+const LIST_MOVES_AFTER = 5
+
+const held = <T>(kept: Held<T> | undefined, mine: T, after: number, same: (one: T, other: T) => boolean): Held<T> => {
+  const turns = kept !== undefined && same(kept.last, mine) ? kept.turns + 1 : 1
+  return { value: kept === undefined || (turns >= after && !same(kept.value, mine)) ? mine : kept.value, last: mine, turns }
+}
 
 export class Filter {
   private readonly pending = new Map<string, Pending>()
   private readonly turns = new Map<string, OpenTurn>()
-  private readonly shared = new Map<string, Shared>()
+  private readonly sharedRules = new Map<string, Held<Rules>>()
+  private readonly sharedLists = new Map<string, Map<List, Held<string>>>()
+  private readonly inherited = new Map<string, number>()
+  private readonly unlisted = new Set<string>()
   private readonly joining = new Map<string, Span>()
   private readonly passing = new Set<string>()
   private readonly speakers = new Map<string, Speaker>()
@@ -159,15 +172,15 @@ export class Filter {
     }
     if (path === COUNT_TOKENS) {
       const turn = this.turns.get(history)
-      return this.passing.has(history) ? {} : { body: this.rewrite(request, turn?.view ?? this.chat.rendered(), device, speaker.agent, this.turnBranches.get(history) ?? '', this.turnOpened.get(history)?.notes ?? [], history, turn?.shared) }
+      return this.passing.has(history) ? {} : { body: this.rewrite(request, turn?.view ?? this.chat.rendered(), device, speaker.agent, this.turnBranches.get(history) ?? '', this.turnOpened.get(history)?.notes ?? [], history, turn?.front) }
     }
     if (path !== MESSAGES) return {}
     const view = await this.ingest(history, device, request.messages)
     this.pending.set(id, { history, device, reply: new Accumulator(), at: this.sessions.keys(history).length })
     if (view === undefined) return {}
     const turn = this.turns.get(history)
-    if (turn !== undefined) turn.shared ??= this.sharedRules(history, request.messages)
-    return { body: this.rewrite(request, view, device, speaker.agent, this.turnBranches.get(history) ?? '', this.opened(history), history, turn?.shared) }
+    if (turn !== undefined) turn.front ??= this.front(history, request)
+    return { body: this.rewrite(request, view, device, speaker.agent, this.turnBranches.get(history) ?? '', this.opened(history), history, turn?.front) }
   }
 
   async response({ id, body, endOfStream }: FilteredResponse): Promise<void> {
@@ -313,14 +326,36 @@ export class Filter {
     return view
   }
 
-  private sharedRules(history: string, messages: readonly ApiMessage[]): Rules | undefined {
-    const mine = hasBranches(this.speakers.get(history)) ? rulesOf(messages, instructionsAt(messages), turnStart(messages)) : undefined
-    if (mine === undefined) return undefined
+  private front(history: string, request: Body): Front {
+    const messages = request.messages!
+    const [at, start] = [instructionsAt(messages), turnStart(messages)]
+    const lists = listsOf(messages, at, start)
+    return { shared: this.sharedBy(history, rulesOf(messages, at, start), lists), missing: this.missing(history, request, lists, toolsRun(messages, at, start)) }
+  }
+
+  private sharedBy(history: string, mine: Rules | undefined, lists: ReadonlyMap<List, string>): Shared | undefined {
+    if (mine === undefined || !hasBranches(this.speakers.get(history))) return undefined
     const main = this.source(history)
-    const shared = this.shared.get(main)
-    const rules = shared === undefined || (areSame(mine, shared.last) && !areSame(mine, shared.rules)) ? mine : shared.rules
-    this.shared.set(main, { rules, last: mine })
-    return rules
+    const rules = held(this.sharedRules.get(main), mine, RULES_MOVE_AFTER, areSame)
+    this.sharedRules.set(main, rules)
+    const shared = this.sharedLists.get(main) ?? new Map<List, Held<string>>()
+    this.sharedLists.set(main, shared)
+    for (const [list, text] of lists) shared.set(list, held(shared.get(list), text, LIST_MOVES_AFTER, (one, other) => one === other))
+    return { rules: rules.value, lists: new Map(LISTS.flatMap((list) => (shared.has(list) ? [[list, shared.get(list)!.value] as const] : []))) }
+  }
+
+  private missing(history: string, request: Body, lists: ReadonlyMap<List, string>, ran: number): Block[] {
+    const inherited = this.inherited.get(history) ?? (this.speakers.get(history)?.copyOf === undefined ? 0 : ran)
+    const own = ran < inherited ? 0 : inherited
+    this.inherited.set(history, own)
+    if (ran === own) return []
+    const names = LISTS.filter((list) => list.tool !== undefined && !lists.has(list) && request.tools?.some(({ name }) => name === list.tool)).map(({ name }) => name)
+    for (const name of names) {
+      if (this.unlisted.has(`${history} ${name}`)) continue
+      this.unlisted.add(`${history} ${name}`)
+      console.error(`totalrecall: found no list of ${name} in what Claude Code sent session ${history}`)
+    }
+    return names.length === 0 ? [] : [reminder(names.map((name) => `This turn has no list of ${name}. totalrecall found none in what Claude Code sent.`))]
   }
 
   private opened(history: string): Note[] {
@@ -334,7 +369,7 @@ export class Filter {
     return turn.notes
   }
 
-  private rewrite(request: Body, viewLines: string[], device: string, agent: string | undefined, branches: string, notes: Note[], history: string, shared: Rules | undefined): Body {
+  private rewrite(request: Body, viewLines: string[], device: string, agent: string | undefined, branches: string, notes: Note[], history: string, front: Front | undefined): Body {
     const messages = request.messages!
     const view = chatBlocks(viewLines)
     const start = turnStart(messages)
@@ -342,7 +377,7 @@ export class Filter {
     const opening = blocksOf(messages[at]!)
     const opensWithSystem = messages[at + 1]?.role === 'system'
     const preamble = opensWithSystem ? blocksOf(messages[at + 1]!) : []
-    const { before, after } = arranged(instructionsOf(messages, at), messages, at, start, shared, (key) => this.sessions.logged(this.source(history)).has(key))
+    const { before, after } = arranged(instructionsOf(messages, at), messages, at, start, front?.shared, (key) => this.sessions.logged(this.source(history)).has(key))
     const state = preamble.filter((block) => STATE_BLOCKS.has(block.type))
     for (let index = 0; index < start; index += 1) {
       if (index === at || (opensWithSystem && index === at + 1)) continue
@@ -356,7 +391,7 @@ export class Filter {
     const places: Place[] = before.length === 0 ? [] : [{ message: 0, block: before.length - 1 }]
     if (view.marked >= 0) places.push({ message: 0, block: before.length + view.marked })
     const here = { type: 'text', text: `device: ${device}${agent === undefined ? '' : `\nagent: ${agent}`}${branches}` }
-    const out: { role: string; content: Block[] }[] = [{ role: 'user', content: [...before, ...view.blocks, ...after, here, ...turn] }]
+    const out: { role: string; content: Block[] }[] = [{ role: 'user', content: [...before, ...view.blocks, ...after, ...(front?.missing ?? []), here, ...turn] }]
     for (const message of joined(rest)) {
       const previous = out.at(-1)!
       if (previous.role === message.role && message.role !== 'assistant') previous.content.push(...blocksOf(message))
