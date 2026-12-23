@@ -1,4 +1,4 @@
-import type { Fold, FoldAnswer, Pulled } from '../../src/protocol.ts'
+import type { Fold, FoldAnswer, FoldLine, Pulled } from '../../src/protocol.ts'
 import type { Tally } from './tally.ts'
 
 export const HOLD_MS = 30_000
@@ -28,17 +28,14 @@ export class Folds {
       for (const wake of this.pulls.splice(0)) wake()
     })
 
-  async pull(session: string, working?: readonly number[], signal?: AbortSignal): Promise<Pulled> {
+  async pull(session: string, working: readonly number[], lines: readonly FoldLine[], signal?: AbortSignal): Promise<Pulled> {
+    for (const { id, answer } of lines) this.answer(id, answer)
+    if (lines.length > 0) await new Promise((resolve) => setImmediate(resolve))
     const now = Date.now()
     if (this.holder !== undefined && this.holder.session !== session && now - this.holder.at < HOLD_MS) return { waitMs: HOLD_MS }
     this.holder = { session, at: now }
-    this.reclaim((each) => now - each.handedAt >= ANSWER_MS || working?.includes(each.id) === false)
-    const folds = this.waiting.splice(0, this.fitting()).map((next) => {
-      next.handedAt = now
-      this.handed.set(next.id, next)
-      return { ...next.fold, id: next.id }
-    })
-    if (folds.length > 0) return { folds }
+    this.reclaim((each) => now - each.handedAt >= ANSWER_MS || !working.includes(each.id))
+    if (this.waiting.length > 0 || working.length > 0 || lines.length > 0) return this.hand(now)
     const isWoken = await new Promise<boolean>((resolve) => {
       const stop = (): void => {
         clearTimeout(timer)
@@ -56,10 +53,19 @@ export class Folds {
       this.pulls.push(wake)
     })
     this.holder = { session, at: Date.now() }
-    return isWoken && signal?.aborted !== true ? this.pull(session, undefined, signal) : { waitMs: 0 }
+    return isWoken && signal?.aborted !== true ? this.hand(Date.now()) : { waitMs: 0 }
   }
 
-  answer(id: number, answer: FoldAnswer): void {
+  private hand(now: number): Pulled {
+    const folds = this.waiting.splice(0, this.fitting()).map((next) => {
+      next.handedAt = now
+      this.handed.set(next.id, next)
+      return { ...next.fold, id: next.id }
+    })
+    return { folds, isMore: this.waiting.length > 0 }
+  }
+
+  private answer(id: number, answer: FoldAnswer): void {
     const at = this.waiting.findIndex((each) => each.id === id)
     const fold = this.handed.get(id) ?? this.waiting[at]
     if (fold === undefined) return

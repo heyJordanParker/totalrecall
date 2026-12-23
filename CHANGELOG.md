@@ -4,6 +4,9 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 
 ## [0.12.12]
 
+### Fixed
+- The session that writes the summaries loads your computer less. It sent each finished line in a request of its own, up to about 700 a minute at two messages a second, and every other session waited in line behind them. It now makes at most 240, each with every line finished since the last, and a line is in the chat as soon as before.
+
 ### Changed
 - An agent that runs branches answers all Board threads of a project in one branch. Each thread had a branch of its own, so one project ran many sessions at once. A post now goes to the branch of its channel, at work or asleep, and never to the branch of another project.
 

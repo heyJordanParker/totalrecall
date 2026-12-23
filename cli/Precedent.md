@@ -7,7 +7,8 @@ The program copies UniiChat, as the mod's [Precedent](../src/Precedent.md) says.
 - Deviation: with nobody to answer, it lists and ends with 0, where apt ends with 1 <- an agent
   has no terminal, and the list is what it asked for.
 - Deviation: a session pulls the summaries to write, as a Kafka consumer fetches records. One answer
-  holds up to a set size, as `fetch.max.bytes` sets, and a first summary over it still goes out
+  holds up to a set size, as `fetch.max.bytes` sets, and a first summary over it still goes out.
+  Each pull carries the lines finished since the last, as a Kafka poll commits what the last one brought
   <- UniiChat calls the model itself, and here a session's login does.
 - Deviation: a turn never waits for a summary. A message without one shows its first 512 bytes,
   marked as not summarized yet, and the view stays within 128,000 bytes. The cache mark ends the last

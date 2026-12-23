@@ -4,65 +4,89 @@ import { cleanUp, VIEW, setup } from './kit.js'
 
 afterEach(cleanUp)
 
-test('a session asks the model each fold its program hands out, and posts the model’s line back', async () => {
-  const fold = { id: 7, system: [{ text: 'You fold a chat.', cache: true }], content: [{ type: 'text', text: '<chat>\n</chat>', cache_control: { type: 'ephemeral' } }], maxTokens: 32_000, effort: 'high', thinking: true }
-  const { tested, pulls, lines } = setup({ folds: [{ folds: [fold] }] })
-  const asked: unknown[] = []
-  tested.fakes.model.complete = (async (request: unknown) => (asked.push(request), { isAnswered: true, text: 'user: a line', usage: {} })) as never
-  await tested.add({ type: Prompt, text: 'hello' })
-  await tested.settle()
-  expect(asked).toEqual([{ model: 'haiku', system: [{ text: 'You fold a chat.', cache: true }], prompt: [{ role: 'user', content: fold.content }], maxTokens: 32_000, effort: 'high', thinking: true }])
-  expect(lines).toEqual([{ id: 7, answer: { isAnswered: true, text: 'user: a line', usage: {} } }])
-  expect(pulls).toEqual(['test-session', 'test-session'])
-})
+const FOLD = { system: [{ text: 'You fold a chat.', cache: true }], content: [{ type: 'text', text: '<chat>\n</chat>', cache_control: { type: 'ephemeral' } }], maxTokens: 32_000, effort: 'high', thinking: true }
+const LINE = { isAnswered: true, text: 'user: a line', usage: {} }
+const handed = (...ids: number[]) => ({ folds: ids.map((id) => ({ ...FOLD, id })), isMore: false })
 
-test('a fold the model fails is posted back as its failure, so the program decides whether to try again', async () => {
-  const fold = { id: 3, system: [{ text: 'You fold a chat.' }], content: [{ type: 'text', text: 'x' }], maxTokens: 32_000, effort: 'high', thinking: true }
-  const { tested, lines } = setup({ folds: [{ folds: [fold] }] })
-  tested.fakes.model.complete = (async () => ({ isAnswered: false, reason: 'api-error', status: 529, error: 'overloaded', usage: {} })) as never
-  await tested.add({ type: Prompt, text: 'hello' })
-  await tested.settle()
-  expect(lines).toEqual([{ id: 3, answer: { isAnswered: false, reason: 'api-error', status: 529, usage: {} } }])
-})
-
-test('a line that does not reach the program goes again with no second model call, and each pull says the session still works on it', async () => {
-  const fold = { id: 9, system: [{ text: 'You fold a chat.' }], content: [{ type: 'text', text: 'x' }], maxTokens: 32_000, effort: 'high', thinking: true }
-  const { tested, lines, working } = setup({ folds: [{ folds: [fold] }, { waitMs: 20_000 }], lostLines: 2 })
+const timersOf = (tested: ReturnType<typeof setup>['tested']) => {
   const timers: { ms: number; fire: () => unknown }[] = []
   tested.fakes.clock.after = ((ms: number, fire: () => unknown) => {
-    const timer = ms < 1000 ? setTimeout(fire, ms) : undefined
+    const timer = ms < 200 ? setTimeout(fire, ms) : undefined
     if (timer === undefined) timers.push({ ms, fire })
     return { cancel: () => clearTimeout(timer) }
   }) as never
-  const pass = async (ms: number): Promise<void> => {
-    const due = timers.filter((timer) => timer.ms === ms)
-    for (const timer of due) timers.splice(timers.indexOf(timer), 1)
-    for (const timer of due) timer.fire()
-    await tested.settle()
+  return {
+    timers,
+    pass: async (longest: number): Promise<void> => {
+      const due = timers.filter(({ ms }) => ms <= longest)
+      for (const timer of due) timers.splice(timers.indexOf(timer), 1)
+      for (const { fire } of due) fire()
+      await tested.settle()
+    },
   }
-  let calls = 0
-  tested.fakes.model.complete = (async () => (calls++, { isAnswered: true, text: 'user: a line', usage: {} })) as never
+}
+
+test('a session asks the model each fold its program hands out, and its next pull a quarter of a second later carries the model’s line', async () => {
+  const { tested, pulls, working, lines } = setup({ folds: [handed(7)] })
+  const { pass } = timersOf(tested)
+  const asked: unknown[] = []
+  tested.fakes.model.complete = (async (request: unknown) => (asked.push(request), LINE)) as never
   await tested.add({ type: Prompt, text: 'hello' })
   await tested.settle()
+  expect(asked).toEqual([{ model: 'haiku', system: FOLD.system, prompt: [{ role: 'user', content: FOLD.content }], maxTokens: 32_000, effort: 'high', thinking: true }])
+  expect(pulls).toEqual(['test-session'])
+  await pass(250)
+  expect(lines).toEqual([[], [{ id: 7, answer: LINE }]])
+  expect(working).toEqual([[], []])
+})
+
+test('a fold the model fails goes back as its failure, so the program decides whether to try again', async () => {
+  const { tested, lines } = setup({ folds: [handed(3)] })
+  const { pass } = timersOf(tested)
+  tested.fakes.model.complete = (async () => ({ isAnswered: false, reason: 'api-error', status: 529, error: 'overloaded', usage: {} })) as never
+  await tested.add({ type: Prompt, text: 'hello' })
+  await tested.settle()
+  await pass(250)
+  expect(lines[1]).toEqual([{ id: 3, answer: { isAnswered: false, reason: 'api-error', status: 529, usage: {} } }])
+})
+
+test('64 folds finished between two pulls reach the program in one pull', async () => {
+  const ids = Array.from({ length: 64 }, (_, id) => id)
+  const { tested, pulls, lines } = setup({ folds: [handed(...ids)] })
+  const { pass } = timersOf(tested)
+  tested.fakes.model.complete = (async () => LINE) as never
+  await tested.add({ type: Prompt, text: 'hello' })
+  await tested.settle()
+  await pass(250)
+  expect(pulls).toHaveLength(2)
+  expect(lines[1]).toEqual(ids.map((id) => ({ id, answer: LINE })))
+})
+
+test('the lines of a pull that failed go with the next one, and no model is asked again', async () => {
+  const { tested, lines } = setup({ lostPulls: [false, true, true], folds: [handed(9)] })
+  const { pass } = timersOf(tested)
+  let calls = 0
+  tested.fakes.model.complete = (async () => (calls++, LINE)) as never
+  await tested.add({ type: Prompt, text: 'hello' })
+  await tested.settle()
+  await pass(250)
   await pass(1000)
-  expect(lines).toEqual([])
-  await pass(20_000)
+  expect(lines).toEqual([[]])
   await pass(2000)
-  expect(lines).toEqual([{ id: 9, answer: { isAnswered: true, text: 'user: a line', usage: {} } }])
-  await pass(30_000)
-  expect(working).toEqual([[], [9], [9], []])
+  expect(lines).toEqual([[], [{ id: 9, answer: LINE }]])
   expect(calls).toBe(1)
 })
 
-test('every fold of one pull is asked of the model at once, and the next pull names them all', async () => {
-  const fold = { system: [{ text: 'You fold a chat.' }], content: [{ type: 'text', text: 'x' }], maxTokens: 32_000, effort: 'high', thinking: true }
-  const { tested, working } = setup({ folds: [{ folds: [1, 2, 3, 4, 5].map((id) => ({ ...fold, id })) }] })
+test('when more folds wait than one pull holds, the next pull goes at once, and names those in work', async () => {
+  const { tested, working } = setup({ folds: [{ ...handed(1, 2, 3), isMore: true }, handed(4, 5)] })
+  const { timers } = timersOf(tested)
   let calls = 0
   tested.fakes.model.complete = (() => (calls++, new Promise(() => {}))) as never
   await tested.add({ type: Prompt, text: 'hello' })
   await tested.settle()
   expect(calls).toBe(5)
-  expect(working).toEqual([[], [1, 2, 3, 4, 5]])
+  expect(working).toEqual([[], [1, 2, 3]])
+  expect(timers.filter(({ ms }) => ms > 200 && ms <= 250)).toHaveLength(1)
 })
 
 test('a session another session holds the folds for asks again only when the program says, and logs nothing', async () => {
