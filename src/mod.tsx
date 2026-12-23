@@ -155,9 +155,24 @@ export const totalrecall = defineMod({
       const agent = await agentNamed(type)
       return agent === null ? {} : recallOf(agent)
     }
+    let agentChanges = 0
+    let isWatchingAgents = false
+    const watchAgents = (): void => {
+      if (isWatchingAgents) return
+      isWatchingAgents = true
+      agents.onChange(() => {
+        const change = ++agentChanges
+        void Promise.all([...read.keys()].map(async (type) => [type, await readRecall(type)] as const)).then((changed) => {
+          if (change !== agentChanges) return
+          for (const [type, recall] of changed) read.set(type, Promise.resolve(recall))
+          reconcile('agent file change')
+        }, (error: unknown) => mod.log(`recall keeps each agent's settings from before an agent file changed, as reading the agent files failed: ${String(error)}`, { level: 'warning' }))
+      })
+    }
     const agentRecall = (): Promise<Recall> => {
       const type = own().agent ?? sessions.current.agentType
       if (type === undefined) return Promise.resolve({})
+      watchAgents()
       const known = read.get(type) ?? readRecall(type)
       read.set(type, known)
       return known.catch((error: unknown) => {
@@ -709,16 +724,6 @@ export const totalrecall = defineMod({
     void (async () => {
       for await (const event of sessions.current.subscribe()) if (event.kind === 'change' && event.part === 'metadata') reconcile('metadata change')
     })().catch((error: unknown) => mod.log(`stopped hearing metadata changes: ${String(error)}`))
-    let agentChanges = 0
-    agents.onChange(() => {
-      const change = ++agentChanges
-      void Promise.all([...read.keys()].map(async (type) => [type, await readRecall(type)] as const)).then((changed) => {
-        if (change !== agentChanges) return
-        for (const [type, recall] of changed) read.set(type, Promise.resolve(recall))
-        reconcile('agent file change')
-      }, (error: unknown) => mod.log(`recall keeps each agent's settings from before an agent file changed, as reading the agent files failed: ${String(error)}`, { level: 'warning' }))
-    })
-
     reconcile('setup')
   },
 })

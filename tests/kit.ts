@@ -203,8 +203,7 @@ export const branched = async (given: { sessions?: object[]; mail?: object[]; me
 export const branchOf = async (main: string, id: string, given: { stored: Documents; providers?: object[]; sessions?: object[] }) => {
   records({ [id]: { forkedFrom: SessionId.parse(main), agent: AGENT }, [main]: { agent: AGENT } })
   const { tested } = setup({ ...given, agents: ARCHITECT })
-  await tested.startSession({ source: 'fork', id })
-  await claudeCodeOf(tested).fire('SessionStart', { source: 'fork', agent_type: 'architect' })
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'fork', session_id: id, agent_type: 'architect' })
   await tested.settle()
   return tested
 }

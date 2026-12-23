@@ -16,24 +16,25 @@ type Tested = Awaited<ReturnType<typeof branchOf>>
 const callIn = async (tested: Tested, session: string, method: string, ...args: unknown[]): Promise<unknown> =>
   (await (tested.providers as unknown as { ask(event: string, payload: object): Promise<unknown[]> }[])[1]!.ask('Call', { session, method, args }))[0]
 
-const agent = async (given: Parameters<typeof branched>[0] = {}) => {
+const agent = (given: Parameters<typeof branched>[0] = {}) => {
   const sessions = (given.sessions ?? []).map((each) => ({ forkedFrom: 'test-session', agent: AGENT, ...each }))
-  const set = await branched({ providers: [BOARD], ...given, sessions })
-  const running = new Map<string, Promise<Tested>>([['test-session', Promise.resolve(set.tested)]])
+  const shared = { stored: documents(), providers: [BOARD], ...given, sessions }
+  const running = new Map<string, Promise<Tested>>()
   const sessionOf = (id: string): Promise<Tested> => {
     const others = sessions.filter((each) => (each as { id?: string }).id !== id)
-    const found = running.get(id) ?? branchOf('test-session', id, { stored: set.stored, providers: given.providers ?? [BOARD], sessions: others })
+    const found = running.get(id) ?? (id === 'test-session' ? branched(shared).then(({ tested }) => tested) : branchOf('test-session', id, { ...shared, sessions: others }))
     running.set(id, found)
     return found
   }
   const asked = async (session: string, method: string, ...args: unknown[]): Promise<unknown> => callIn(await sessionOf(session), session, method, ...args)
-  return { ...set, sessionOf, asked, holders: set.stored.holders }
+  return { stored: shared.stored, main: () => sessionOf('test-session'), asked, holders: shared.stored.holders }
 }
 
 const REFUSED = { refuse: expect.stringContaining('works on #') }
 
 test('a Board post in a thread the branched session wrote in during its running turn joins that turn as a note', async () => {
-  const { tested, asked, holders } = await agent()
+  const { main, asked } = agent()
+  const tested = await main()
   await tested.add({ type: Prompt, text: 'Review php-1' })
   expect(await asked('test-session', 'reply', 'php-1', { text: 'NOT ACCEPTED, one gap.' })).toBeUndefined()
   expect(await tested.raise.beforeMail(posted(8, 'php-1', 'Rev 2 closes the gap.', { profile: 'php' }))).toEqual({ type: Note })
@@ -83,7 +84,8 @@ test('a post joins a turn that starts while cmod still answers that none is open
 })
 
 test('a thread a branch works on stays with it: the branched session’s write there is refused, and the next post reaches the branch', async () => {
-  const { tested, asked, holders } = await agent()
+  const { main, asked } = agent()
+  const tested = await main()
   const branch = (await tested.raise.beforeMail(posted(8, 'php-1', 'Is this past due?'))) as { session: SessionId }
   await tested.add({ type: Prompt, text: 'Review php-1' })
   expect(await asked('test-session', 'reply', 'php-1', { text: 'Yes.' })).toEqual({ refuse: `another branch of you works on #php-1. Hand it your words: cmod sessions send ${branch.session} "<your words>"` })
@@ -91,7 +93,8 @@ test('a thread a branch works on stays with it: the branched session’s write t
 })
 
 test('the branched session gives up its threads when its turn ends, so the next post there goes to a new branch', async () => {
-  const { tested, asked, holders } = await agent()
+  const { main, asked, holders } = agent()
+  const tested = await main()
   await tested.add({ type: Prompt, text: 'Review php-1' })
   await asked('test-session', 'reply', 'php-1', { text: 'NOT ACCEPTED, one gap.' })
   await tested.endTurn()
@@ -101,7 +104,8 @@ test('the branched session gives up its threads when its turn ends, so the next 
 })
 
 test('a branched session that restarts while it holds a thread sends the next post there to a new branch, which takes the thread', async () => {
-  const { tested, holders } = await agent({ stored: documents({ 'php-1': 'test-session', 'php-2': 'one' }) })
+  const { main, holders } = agent({ stored: documents({ 'php-1': 'test-session', 'php-2': 'one' }) })
+  const tested = await main()
   const { session: branch } = (await tested.raise.beforeMail(posted(8, 'php-1', 'Rev 2 closes the gap.'))) as { session: string }
   await tested.settle()
   expect(starts(tested)).toBe(1)
@@ -110,10 +114,11 @@ test('a branched session that restarts while it holds a thread sends the next po
 })
 
 test('one of two branches that write in a free thread at once gets it, and the other’s verdict there is refused', async () => {
-  const { tested, asked, holders } = await agent({ sessions: ['one', 'two'].map((id) => ({ id, isRunning: true })) })
+  const { asked, holders } = agent({ sessions: ['one', 'two'].map((id) => ({ id, isRunning: true })) })
   const verdict = { set: { verdict: 'accepted' } }
-  expect(await Promise.all([asked('one', 'label', 'php-1', verdict), asked('two', 'label', 'php-1', verdict)])).toEqual([undefined, REFUSED])
-  expect(holders()).toEqual({ 'php-1': 'one' })
+  const answers = await Promise.all([asked('one', 'label', 'php-1', verdict), asked('two', 'label', 'php-1', verdict)])
+  const holder = holders()['php-1']
+  expect(answers).toEqual(holder === 'one' ? [undefined, REFUSED] : [REFUSED, undefined])
 })
 
 type Asked = Awaited<ReturnType<typeof agent>>['asked']
@@ -133,7 +138,7 @@ const READ_FIRST = { refuse: 'Another branch of you worked on #php-1. Read it wi
 const HAND_OVER = { refuse: 'another branch of you works on #php-1. Hand it your words: cmod sessions send one "<your words>"' }
 
 test('a label and a reply in the thread of an ended branch are both refused until the branch that writes them reads the thread', async () => {
-  const { tested, asked, holders } = await heldBy(ENDED)
+  const { asked } = heldBy(ENDED)
   expect(await labelThenReply(asked, 'two')).toEqual([READ_FIRST, READ_FIRST])
   expect(await read(asked, 'two')).toBeUndefined()
   expect(await labelThenReply(asked, 'two')).toEqual([undefined, undefined])
@@ -143,7 +148,8 @@ const projects = (one: object) =>
   agent({ sessions: [{ id: 'one', ...one }, { id: 'two', isRunning: true }], stored: documents({ '#shop': 'one', '#php': 'two' }) })
 
 test.each([['while it is in that turn', { isRunning: true, process: { status: 'running' } }], ['while it is in a later one', { isRunning: true, process: { status: 'ready' } }], ['after it ended', ENDED]])('a post in a thread of its own project reaches that project’s branch though another branch wrote there last, %s, and that one’s next write is refused', async (_, one) => {
-  const { tested, asked, holders } = await projects(one)
+  const { main, asked } = projects(one)
+  const tested = await main()
   records({ one })
   expect(await asked('one', 'reply', 'php-1', { text: 'Does this touch the shop?' })).toBeUndefined()
   expect(await tested.raise.beforeMail(posted(8, 'php-1', 'It does not.'))).toEqual({ session: SessionId.parse('two') })
@@ -152,7 +158,7 @@ test.each([['while it is in that turn', { isRunning: true, process: { status: 'r
 })
 
 test('a project’s branch that writes in its own thread, held by a branch at work, is told to read it, and then has it', async () => {
-  const { tested, asked, holders } = await projects({ isRunning: true })
+  const { asked, holders } = projects({ isRunning: true })
   await asked('one', 'reply', 'php-1', { text: 'Does this touch the shop?' })
   expect(await labelThenReply(asked, 'two')).toEqual([READ_FIRST, READ_FIRST])
   expect(await read(asked, 'two')).toBeUndefined()
@@ -161,7 +167,7 @@ test('a project’s branch that writes in its own thread, held by a branch at wo
 })
 
 test('a branch that writes in another project’s thread, held by that project’s branch at work, is refused, also after a read', async () => {
-  const { tested, asked, holders } = await projects({ isRunning: true })
+  const { asked } = projects({ isRunning: true })
   await asked('two', 'reply', 'php-1', { text: 'On it.' })
   const handOver = { refuse: HAND_OVER.refuse.replace('send one', 'send two') }
   expect(await labelThenReply(asked, 'one')).toEqual([handOver, handOver])
@@ -170,7 +176,8 @@ test('a branch that writes in another project’s thread, held by that project�
 })
 
 test('the branched session takes the thread of an ended branch by reading it too, and gives it up when its turn ends', async () => {
-  const { tested, asked, holders } = await heldBy(ENDED)
+  const { main, asked, holders } = heldBy(ENDED)
+  const tested = await main()
   await tested.add({ type: Prompt, text: 'Review php-1' })
   expect(await labelThenReply(asked, 'test-session')).toEqual([READ_FIRST, READ_FIRST])
   await read(asked, 'test-session')
@@ -181,14 +188,14 @@ test('the branched session takes the thread of an ended branch by reading it too
 })
 
 test('a branch that reads the thread of an ended branch with no refused write there leaves the thread as it is', async () => {
-  const { tested, asked, holders } = await heldBy(ENDED)
+  const { asked, holders } = heldBy(ENDED)
   await labelThenReply(asked, 'two')
   expect(await read(asked, 'three')).toBeUndefined()
   expect(holders()).toEqual({ 'php-1': 'one' })
 })
 
 test.each([['runs', { isRunning: true }], ['is starting', { isRunning: false, process: { status: 'starting' } }]])('a write in the thread of a branch that %s is refused with the command that hands it the words, also after a read', async (_, one) => {
-  const { tested, asked, holders } = await heldBy(ENDED)
+  const { asked } = heldBy(ENDED)
   records({ one })
   expect(await labelThenReply(asked, 'two')).toEqual([HAND_OVER, HAND_OVER])
   await read(asked, 'two')
@@ -196,15 +203,16 @@ test.each([['runs', { isRunning: true }], ['is starting', { isRunning: false, pr
 })
 
 test('one of two refused branches that read the thread of an ended branch at once gets it, and the other’s next write is refused', async () => {
-  const { tested, asked, holders } = await heldBy(ENDED)
+  const { asked, holders } = heldBy(ENDED)
   await Promise.all([labelThenReply(asked, 'two'), labelThenReply(asked, 'three')])
   await Promise.all([read(asked, 'two'), read(asked, 'three')])
-  const handOver = { refuse: HAND_OVER.refuse.replace('send one', 'send two') }
-  expect([await labelThenReply(asked, 'two'), await labelThenReply(asked, 'three')]).toEqual([[undefined, undefined], [handOver, handOver]])
+  const [holder, other] = holders()['php-1'] === 'two' ? ['two', 'three'] : ['three', 'two']
+  const handOver = { refuse: HAND_OVER.refuse.replace('send one', `send ${holder}`) }
+  expect([await labelThenReply(asked, holder!), await labelThenReply(asked, other!)]).toEqual([[undefined, undefined], [handOver, handOver]])
 })
 
 test('a branch cmod gives no answer about keeps its thread, as one that runs does', async () => {
-  const { tested, asked, holders } = await heldBy(ENDED)
+  const { asked, holders } = heldBy(ENDED)
   await labelThenReply(asked, 'two')
   sessions.get = (async () => Promise.reject(new Error('cmod does not answer'))) as typeof sessions.get
   await read(asked, 'two')
@@ -215,7 +223,7 @@ test('a branch cmod gives no answer about keeps its thread, as one that runs doe
 test('a branch’s inbox lists the threads it works on, from every page, and the branched session’s the ones no branch works on', async () => {
   const pages: Record<string, object> = { first: { items: [{ id: 'php-1' }, { id: 'free' }], older: '2' }, '2': { items: [{ id: 'php-2' }, { id: 'php-3' }], older: null } }
   const inboxItems = async (_session: string, query?: { before?: string }) => pages[query?.before ?? 'first']
-  const { asked } = await agent({ providers: [{ ...BOARD, methods: { ...BOARD.methods, inboxItems } }], stored: documents({ 'php-1': 'one', 'php-2': 'one', 'php-3': 'two' }) })
+  const { asked } = agent({ providers: [{ ...BOARD, methods: { ...BOARD.methods, inboxItems } }], stored: documents({ 'php-1': 'one', 'php-2': 'one', 'php-3': 'two' }) })
   const listed = async (session: string) => ((await asked(session, 'inbox.items', { unread: true })) as { result: { items: { id: string }[] } }).result.items.map(({ id }) => id)
   expect({ one: await listed('one'), two: await listed('two'), main: await listed('test-session') }).toEqual({ one: ['php-1', 'php-2'], two: ['php-3'], main: ['free'] })
 })
@@ -232,7 +240,7 @@ test('each branch reads its inbox and posts at its first try while its main sess
 })
 
 test('a branch that never started keeps its thread for 10 minutes and no longer', async () => {
-  const { asked } = await agent({ stored: documents({ 'php-1': 'one' }) })
+  const { asked } = agent({ stored: documents({ 'php-1': 'one' }) })
   await asked('two', 'thread', 'php-1')
   const { get } = sessions
   sessions.get = (async (id: SessionId) => (String(id) === 'one' ? Promise.reject(new Error('no session one on any of your devices.')) : get.call(sessions, id))) as typeof sessions.get
@@ -245,7 +253,8 @@ test('a branch that never started keeps its thread for 10 minutes and no longer'
 })
 
 test('a branched session that kept its threads and channels in its own state stores them once, and a thread a branch took meanwhile stays with that branch', async () => {
-  const { tested, holders } = await agent({ stored: documents({ 'php-1': 'two' }), state: { session: { conversations: { '#php': 'one', 'php-1': 'one', 'php-2': 'one', ag_shop: 'three' } } } })
+  const { main, holders } = agent({ stored: documents({ 'php-1': 'two' }), state: { session: { conversations: { '#php': 'one', 'php-1': 'one', 'php-2': 'one', ag_shop: 'three' } } } })
+  const tested = await main()
   expect(holders()).toEqual({ '#php': 'one', 'php-1': 'two', 'php-2': 'one', ag_shop: 'three' })
   expect(tested.state.session.conversations).toEqual({})
   expect(await tested.raise.beforeMail(posted(8, 'php-3', 'Is this past due?'))).toEqual({ session: SessionId.parse('one') })
@@ -275,7 +284,8 @@ test('a session hears its own Board calls from its setup on, while cmod gives no
 })
 
 test('after /clear a session’s Board calls are decided for its new id, and none for its old one', async () => {
-  const { tested, holders } = await agent()
+  const { main, holders } = agent()
+  const tested = await main()
   records({ second: { agent: AGENT } })
   await tested.startSession({ source: 'clear', id: 'second' })
   await tested.settle()
@@ -285,14 +295,14 @@ test('after /clear a session’s Board calls are decided for its new id, and non
 })
 
 test('a write whose holder cmod can not read is refused with the reason', async () => {
-  const { stored, asked } = await agent()
+  const { stored, asked } = agent()
   await asked('one', 'thread', 'php-1')
   stored.methods.get = async () => Promise.reject(new Error('the disk is full'))
   expect(await asked('one', 'reply', 'php-1', { text: 'On it.' })).toEqual({ refuse: expect.stringContaining('the disk is full') })
 })
 
 test('a write cmod does not store is refused with the reason, and leaves the thread free', async () => {
-  const { stored, asked, holders } = await agent()
+  const { stored, asked, holders } = agent()
   await asked('one', 'thread', 'php-1')
   stored.methods.put = async () => Promise.reject(new Error('the disk is full'))
   expect(await asked('one', 'reply', 'php-1', { text: 'On it.' })).toEqual({ refuse: expect.stringContaining('the disk is full') })
@@ -300,7 +310,8 @@ test('a write cmod does not store is refused with the reason, and leaves the thr
 })
 
 test('a branch keeps its thread after its main session’s /clear: the main session’s next post there is refused, and so is the branch’s in a thread the main session took since', async () => {
-  const { tested, asked } = await agent({ sessions: [{ id: 'one', isRunning: true }] })
+  const { main, asked } = agent({ sessions: [{ id: 'one', isRunning: true }] })
+  const tested = await main()
   await asked('one', 'reply', 'php-1', { text: 'On it.' })
   records({ second: { agent: AGENT, isRunning: true } })
   await tested.startSession({ source: 'clear', id: 'second' })
