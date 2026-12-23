@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.19]
+
+### Fixed
+- The first turn after a `/compact` in a session without branches reads your instruction files and the lists of tools and Skills from the prompt cache. It wrote about 50,000 tokens again each time, though they had not changed.
+
 ## [0.12.18]
 
 ### Fixed

@@ -448,11 +448,11 @@ export class Filter {
     const at = instructionsAt(messages)
     const opening = blocksOf(messages[at]!)
     const opensWithSystem = messages[at + 1]?.role === 'system'
-    const { before, after } = arranged(instructionsOf(messages, at), messages, at, start, front?.shared, (key) => this.sessions.logged(this.source(history)).has(key), hasBranches(this.speakers.get(history)))
+    const { before, keptBlocks, after } = arranged(instructionsOf(messages, at), messages, at, start, front?.shared, (key) => this.sessions.logged(this.source(history)).has(key), hasBranches(this.speakers.get(history)))
     const loads = loadsOf(request, stateOf(messages, at, start))
     const turn = start === at ? opening.filter((block) => !isContext(block) && !opensContext(block)) : blocksOf(messages[start]!)
     const rest = messages.slice(start === at && opensWithSystem ? at + 2 : start + 1)
-    const places: Place[] = before.length === 0 ? [] : [{ message: 0, block: before.length - 1 }]
+    const places: Place[] = keptBlocks === 0 ? [] : [{ message: 0, block: keptBlocks - 1 }]
     if (view.marked >= 0) places.push({ message: 0, block: before.length + view.marked })
     const here = { type: 'text', text: `device: ${device}${agent === undefined ? '' : `\nagent: ${agent}`}${branches}` }
     const out: { role: string; content: Block[] }[] = [{ role: 'user', content: [...before, ...view.blocks, ...after, ...(front?.missing ?? []), here, ...turn] }]

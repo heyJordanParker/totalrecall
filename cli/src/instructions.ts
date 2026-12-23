@@ -152,9 +152,12 @@ const mailLeft = (block: Block, lists: ReadonlySet<string>, isLogged: (key: stri
   return mail.length === 0 ? [] : [reminder(mail)]
 }
 
-export const arranged = (instructions: Block[], messages: readonly ApiMessage[], at: number, start: number, shared: Shared | undefined, isLogged: (key: string) => boolean, hasBranches = true): { readonly before: Block[]; readonly after: Block[] } => {
+export const arranged = (instructions: Block[], messages: readonly ApiMessage[], at: number, start: number, shared: Shared | undefined, isLogged: (key: string) => boolean, hasBranches = true): { readonly before: Block[]; readonly keptBlocks: number; readonly after: Block[] } => {
   const changes = changesIn(messages, at, start)
-  if (shared === undefined) return { before: [...instructions, ...changes.late.map(({ text }) => reminder([text]))], after: changedSince(changes) }
+  if (shared === undefined) {
+    const before = [...instructions, ...changes.late.map(({ text }) => reminder([text]))]
+    return { before, keptBlocks: before.length, after: changedSince(changes) }
+  }
   const { rules, lists } = shared
   const opening = instructions.map(startFiles)
   const words = opening.flatMap((sent) => (sent === undefined || sent.words === rules.words ? [] : [sent.words]))
@@ -166,8 +169,10 @@ export const arranged = (instructions: Block[], messages: readonly ApiMessage[],
   const own = instructions.filter((_, index) => opening[index] === undefined)
   const sent = new Set(mine.values())
   const isInChat = start === at ? (): boolean => false : isLogged
+  const kept = [reminder([rules.words, ...rules.files.values()]), ...[...lists.values()].map((text) => reminder([text]))]
   return {
-    before: [reminder([rules.words, ...rules.files.values()]), ...[...lists.values()].map((text) => reminder([text])), ...(hasBranches ? [] : own.flatMap((block) => ownStart(block, sent, () => true)))],
+    before: [...kept, ...(hasBranches ? [] : own.flatMap((block) => ownStart(block, sent, () => true)))],
+    keptBlocks: kept.length,
     after: [...(other.length === 0 ? [] : [reminder(other)]), ...own.flatMap((block) => (hasBranches ? ownStart : mailLeft)(block, sent, isInChat)), ...changedSince(changes, rules)],
   }
 }
