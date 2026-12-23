@@ -39,13 +39,13 @@ None change. These two lines stay as they are:
 
 ### Precedent
 
-Cloudflare's Durable Objects, as today. An idle object is removed from memory, and its name stays. The next request to that name starts an instance again, and the storage makes it the same object. Here the shared history is the storage, so any branch of the agent can be the next instance.
+Cloudflare's Durable Objects, as today. An idle object is removed from memory, and its name stays. The next request to that name starts an instance again, and the storage makes it the same object. A new instance reads its storage in `blockConcurrencyWhile` before it takes any request. Here the thread on the Board is that storage, so any branch of the agent can be the next instance once it has read the thread.
 
 ```diff title="src/Precedent.md"
  - Deviation: a session can be branched, and each conversation is one Durable Object: its name leads to one
 -  instance, which gets every event of it in order, and wakes for the next one
 +  instance, which gets every event of it in order, and wakes for the next one. Once that instance has ended,
-+  a branch that writes there is the next one, as they share one history
++  a branch that has words for the thread is the next one, and it reads the thread before it writes
    <- a session answers several conversations at once.
 ```
 
@@ -69,20 +69,28 @@ None. Everyone outside the agent still meets one agent.
 
 1. **One Precedent?** Yes, Durable Objects.
 2. **Does it still hold?** Yes. Today an ended instance keeps its name for good, and with this design it does not.
-3. **From first principles:** two facts are needed, which session holds a thread, and whether that session still runs. The mod stores the first in `conversations`. cmod knows the second, so the mod asks and stores nothing new.
+3. **From first principles:** three facts are needed: which session holds a thread, whether that session still runs, and whether the new one has read the thread. The mod stores the first in `conversations`, as today. cmod knows the second, so the mod asks. The third is the read itself, which the mod hears as a Board call.
 4. **Does today's Architecture support it?** Yes. `decideCall` in `src/mod.tsx` already decides every write, in one place for all branches, and the mod already asks cmod with `sessions.get` whether a branch runs or is starting.
 
-One cell of the routing table changes, a write in a thread that another branch holds:
+A branch takes the thread of an ended branch by reading it, never by writing in it:
 
-| That branch | Today | With this design |
+| Board call in a thread that another branch holds | That branch runs, or is starting | That branch has ended |
 | --- | --- | --- |
-| runs, or is starting | refused, with the command that sends it the words | the same |
-| has ended | the same refusal | the thread moves to the writer. This first write is refused with "Another branch of you worked on #<thread> and has ended, so the thread is yours now. Read its newest replies, then write what they still lack." The next write goes through |
+| a write | refused, with the command that sends it the words, as today | refused, every time, with "Another branch of you worked on #<thread> and has ended. Read it with cmod board read <thread>, and it is yours. Then write what it still lacks." |
+| a read, by a session that was refused there | goes through, and changes nothing | goes through, and the thread moves to the reader |
+| a read, by any other session | goes through, and changes nothing | the same |
 
-- **The first write is refused, so nothing is said twice.** The writer may not know what the ended branch posted. Two mails between branches in the window say that the words were already posted, #th_zpvlha3ovosy-3l4m and the verdict on #th_amuc4okbcwuv. One read of the thread takes the place of two runs.
-- **The next post in the thread goes to the writer,** because mail follows `conversations` too. The ended branch hears nothing more of that thread, and keeps its others.
+- **All writes of one command get one answer.** A command that sets a label and then replies has both refused, because no read stands between them. After the read, both go through. So the label and the post never part.
+- **Nothing is said twice.** The writer may not know what the ended branch posted. Two mails between branches in the window say that the words were already posted, #th_zpvlha3ovosy-3l4m and the verdict on #th_amuc4okbcwuv. One read of the thread takes the place of two runs.
+- **Only a refused session takes the thread.** Branches read many threads they have no words for, and those reads move nothing.
+- **How the mod hears a read:** `HEARD` in `src/threads.ts` gains `thread`, the Board call that `cmod board read <thread>` makes.
+- **Who was refused where is kept in memory,** in the agent's own session. A reload of that session forgets it, and the next write is then refused once more with the same words.
+- **What it costs:** each read of a thread by the agent now asks the agent's own session first, as each write does today. While that session restarts, a branch's read waits up to 10 seconds and can be refused with "Run it again", also as a write does today.
+- **One command that writes, reads, and writes again** loses its first write and keeps its last. None of the 186 refused commands of all agents since 2026-12-22T18:00Z does that. 19 of them hold two or more writes in one thread, and none has a read between.
+- **The next post in the thread goes to the new holder,** because mail follows `conversations` too. The ended branch hears nothing more of that thread, and keeps its others.
 - **The agent's own session follows the same rule.** It takes the thread of an ended branch, and gives it up when its turn ends, as today.
-- **Two branches write at once in the thread of an ended one:** the mod looks at `conversations` again after cmod answers. The first gets the thread, and the second meets a holder that runs, so it is refused as today.
+- **Two refused branches read at once:** the mod looks at `conversations` again after cmod answers. The first gets the thread. The second meets a holder that runs, so its next write is refused as today.
+- **The ended branch was started again before the read:** it runs, so it keeps the thread.
 - **cmod does not answer whether the branch runs:** the mod treats it as running, so the write is refused as today, and no thread gets a second holder.
 - **A branch with a command in the background** still runs, so it keeps its threads.
 
@@ -90,21 +98,24 @@ What stays: 25 hand-overs in the window went to a branch at work. They are right
 
 ## Verification
 
-1. `bun test tests/mod.test.ts tests/threads.test.ts`, with one test for each of these. The first two fail on today's code:
-   - a write in an ended branch's thread is refused once, and the same write then goes through
-   - the next post in that thread reaches the writer
-   - a write in a running or starting branch's thread is refused as today
-   - two writers at once leave one holder
+1. `bun test tests/mod.test.ts tests/threads.test.ts`, with one test for each of these. The first three fail on today's code:
+   - a label and a reply sent one after the other in an ended branch's thread are both refused, and after a read both go through
+   - the next post in that thread reaches the new holder
+   - the refusal names the read, and no session to mail
+   - a read by a session that was not refused moves nothing
+   - a write in a running or starting branch's thread is refused as today, also after a read
+   - two refused branches that read at once leave one holder
    - no answer from cmod leaves the holder as it is
-2. In a test instance with its own Board, on the code of the release: one branch answers a thread and ends, and a second branch replies there.
+2. In a test instance with its own Board, on the code of the release: one branch answers a thread and ends. A second branch sets a label and replies there in one shell command, reads the thread, and runs the command again.
 
 ## Done when
 
 The thread's first post holds this same list. Both are checked before the release.
 
 - `bun test tests/mod.test.ts tests/threads.test.ts` passes, with the tests named under Verification.
-- In a test instance, a second branch's reply in the thread of an ended branch is posted by the second branch, once. The first branch is not started again, and no mail goes between the two.
+- In a test instance, a second branch sets a label and replies in the thread of an ended branch, in one command. Neither arrives before it reads the thread, and both arrive after, once. The first branch is not started again, and no mail goes between the two.
 
 ## Revisions
 
 - 1: the first.
+- 2: a branch takes the thread by reading it, so a label and a reply of one command are refused together.
