@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -89,6 +89,23 @@ test('a turn that a restart interrupts keeps showing a message as it did, though
   const again = start(folder, async () => ({ isAnswered: true, text: 'user: a long thing' }))
   while (!again.compactor.isSummarized(0, 1)) await Bun.sleep(1)
   expectToGoOn(await ask(again.filter, 'm2', 'main', [...turn, ...step('t1')]), before, 't1')
+})
+
+test('the first turn after a restart that misses the cache is logged with the part that changed and the time since the last', async () => {
+  const { folder, filter } = start()
+  setSystemTime(new Date('2026-01-01T10:00:00.000Z'))
+  await ask(filter, 'm1', 'main', [said(instructions('Be brief.'), 'plan the work')])
+  setSystemTime(new Date('2026-01-01T10:05:00.000Z'))
+  const { filter: restarted } = start(folder)
+  await ask(restarted, 'm2', 'main', [said(instructions('Be plain.'), 'plan the work'), answered('Planned.'), said('build it')])
+  const logged = spyOn(console, 'error').mockImplementation(() => undefined)
+  try {
+    await restarted.response({ id: 'm2', body: { type: 'message', content: [{ type: 'text', text: 'Planned.' }], usage: { input_tokens: 10, cache_creation_input_tokens: 990, cache_read_input_tokens: 0 } }, endOfStream: true })
+    expect(logged.mock.calls.flat().filter((line) => String(line).includes('from the cache'))).toEqual([expect.stringMatching(/^totalrecall: a turn of main read 0 of 1000 tokens from the cache, 5 min after the last: start block 1 changed: Contents of \/rules\/tone\.md .*: Be plain\.$/)])
+  } finally {
+    logged.mockRestore()
+    setSystemTime()
+  }
 })
 
 test('a first step sent again after a restart gets the same request', async () => {

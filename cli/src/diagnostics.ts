@@ -3,10 +3,12 @@ import type { Body } from './filter.ts'
 import { blocksOf } from './history.ts'
 import { FILES } from './instructions.ts'
 import type { Block } from './pool.ts'
+import type { Sessions } from './sessions.ts'
 
 type Piece = { readonly block: number; readonly opens: string; readonly lines: readonly string[]; readonly hash: string }
 type Parts = { readonly settings: ReadonlyMap<string, string>; readonly tools: ReadonlyMap<string, string>; readonly system: readonly Piece[]; readonly start: readonly Piece[]; readonly billing: string }
 type Last = { at: number; readonly parts: Parts }
+type SavedLast = { readonly at: number; readonly parts: Omit<Parts, 'settings' | 'tools'> & { readonly settings: [string, string][]; readonly tools: [string, string][] } }
 export type Asked = { readonly reason: string; readonly sinceMs: number | undefined; readonly startShare: number }
 
 const OPENS_CHARACTERS = 60
@@ -75,20 +77,43 @@ const readOf = (request: Body): { readonly parts: Parts; readonly startShare: nu
   }
 }
 
+const lastText = ({ at, parts }: Last): string => JSON.stringify({ at, parts: { ...parts, settings: [...parts.settings], tools: [...parts.tools] } })
+
+const lastFrom = (text: string): Last => {
+  const { at, parts } = JSON.parse(text) as SavedLast
+  return { at, parts: { ...parts, settings: new Map(parts.settings), tools: new Map(parts.tools) } }
+}
+
 export class Diagnostics {
   private readonly last = new Map<string, Last>()
 
+  constructor(private readonly kept: Pick<Sessions, 'asked' | 'keepAsked'>) {}
+
+  private lastOf(agent: string): Last | undefined {
+    const known = this.last.get(agent)
+    if (known !== undefined) return known
+    const saved = this.kept.asked(agent)
+    if (saved === undefined) return undefined
+    const last = lastFrom(saved)
+    this.last.set(agent, last)
+    return last
+  }
+
   asked(agent: string, request: Body, isFirst: boolean, isWhole: boolean): Asked | undefined {
-    const [last, now] = [this.last.get(agent), Date.now()]
+    const [last, now] = [this.lastOf(agent), Date.now()]
     if (!isFirst) {
       if (last !== undefined) last.at = now
       return undefined
     }
     const { parts, startShare } = readOf(request)
-    if (!isWhole) this.last.set(agent, { at: now, parts })
+    if (!isWhole) {
+      const sent = { at: now, parts }
+      this.last.set(agent, sent)
+      this.kept.keepAsked(agent, lastText(sent))
+    }
     const sinceMs = last === undefined ? undefined : now - last.at
     if (isWhole) return { reason: 'it went through whole, as its messages wait for their summaries', sinceMs, startShare }
-    if (last === undefined) return { reason: 'no earlier turn since the program started', sinceMs, startShare }
+    if (last === undefined) return { reason: 'no earlier turn of this agent is known', sinceMs, startShare }
     return { reason: changed(last.parts, parts) ?? 'nothing before the view changed', sinceMs, startShare }
   }
 

@@ -14,11 +14,12 @@ const request = (changes: Partial<Body> = {}, start = START()): Body => ({
   messages: [{ role: 'user', content: [...start, text(`<chat>\n${'0+1|user: hello\n'.repeat(200)}</chat>`), text('go on')] }],
   ...changes,
 })
+const KEPT = { asked: () => undefined, keepAsked: () => undefined }
 const NOTHING = { input_tokens: 10, cache_creation_input_tokens: 990, cache_read_input_tokens: 0 }
 
 const reasonOf = (next: Body, isWhole = false): string | undefined => {
   setSystemTime(new Date('2026-01-01T10:00:00.000Z'))
-  const diagnostics = new Diagnostics()
+  const diagnostics = new Diagnostics(KEPT)
   diagnostics.asked('main', request(), true, false)
   setSystemTime(new Date('2026-01-01T10:02:00.000Z'))
   const line = diagnostics.missed('b', diagnostics.asked('main', next, true, isWhole), NOTHING)
@@ -42,7 +43,7 @@ test('a turn that missed the cache names the first part of its request that chan
 test('a block that changed is named by how it opens and by the first line that changed', () => {
   const lines = (tenth: string): string => ['# Environment', ...Array.from({ length: 8 }, (_, line) => `Fact ${line + 1}.`), tenth, 'The last fact.'].join('\n\n')
   const reason = (before: string, now: string): string | undefined => {
-    const diagnostics = new Diagnostics()
+    const diagnostics = new Diagnostics(KEPT)
     diagnostics.asked('main', request({ system: [text(before)] }), true, false)
     return diagnostics.asked('main', request({ system: [text(now)] }), true, false)?.reason
   }
@@ -61,13 +62,13 @@ test('the billing line of Claude Code is named only when nothing else changed', 
   expect(reasonOf(request({ system }, START('Be plain.')))).toStartWith('start block 1 changed')
 })
 
-test('the first turn since the program started says so', () => {
-  const diagnostics = new Diagnostics()
-  expect(diagnostics.missed('b', diagnostics.asked('main', request(), true, false), NOTHING)).toBe('totalrecall: a turn of b read 0 of 1000 tokens from the cache: no earlier turn since the program started')
+test('the first turn of an agent says that no earlier one is known', () => {
+  const diagnostics = new Diagnostics(KEPT)
+  expect(diagnostics.missed('b', diagnostics.asked('main', request(), true, false), NOTHING)).toBe('totalrecall: a turn of b read 0 of 1000 tokens from the cache: no earlier turn of this agent is known')
 })
 
 test('a turn that read its start, a later step of a turn, and a reply with no usage say nothing', () => {
-  const diagnostics = new Diagnostics()
+  const diagnostics = new Diagnostics(KEPT)
   diagnostics.asked('main', request(), true, false)
   expect(diagnostics.missed('b', diagnostics.asked('main', request(), true, false), { input_tokens: 10, cache_creation_input_tokens: 690, cache_read_input_tokens: 300 })).toBeUndefined()
   expect(diagnostics.missed('b', diagnostics.asked('main', request({ model: 'sonnet' }), false, false), NOTHING)).toBeUndefined()

@@ -5,6 +5,8 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 ## [0.12.17]
 
 ### Fixed
+- A session without branches keeps the start of its prompt through a `/compact`, so the next turns read it from the cache. The message that started the turn stood before your instruction files, and the lists of tools and Skills came one turn late, so the whole prompt was written again, twice.
+- The program's log says why a turn missed the prompt cache also for the first turn after a restart, and how long ago the last one was.
 - An agent that runs branches reads its inbox and posts on the Board at the first try, also on a full computer. Each of its Board calls waited for its main session, and was refused when that one took longer than 10 seconds. Now each session decides its own. This needs cmod 33.21.0.
 
 ## [0.12.16]

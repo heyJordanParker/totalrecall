@@ -146,7 +146,7 @@ export class Filter {
   private readonly speakers = new Map<string, Speaker>()
   private readonly requested = new Map<string, { readonly computer: string; readonly at: number; readonly previous?: number }>()
   private readonly answering = new Map<string, Promise<unknown>>()
-  private readonly diagnostics = new Diagnostics()
+  private readonly diagnostics: Diagnostics
 
   constructor(
     private readonly chat: Chat,
@@ -156,7 +156,9 @@ export class Filter {
     private readonly wasImported: (session: string) => boolean = () => false,
     private readonly branches?: Branches,
     private readonly tally?: Tally,
-  ) {}
+  ) {
+    this.diagnostics = new Diagnostics(sessions)
+  }
 
   async request(device: string, filtered: FilteredRequest, speaker: Speaker = {}): Promise<RequestAnswer> {
     const session = filtered.headers['x-claude-code-session-id']
@@ -405,7 +407,7 @@ export class Filter {
   }
 
   private sharedBy(history: string, mine: Rules | undefined, lists: ReadonlyMap<List, string>): Shared | undefined {
-    if (mine === undefined || !hasBranches(this.speakers.get(history))) return undefined
+    if (mine === undefined) return undefined
     const main = this.source(history)
     const rules = held(this.sharedRules.get(main), mine, RULES_MOVE_AFTER, areSame)
     this.sharedRules.set(main, rules)
@@ -445,7 +447,7 @@ export class Filter {
     const at = instructionsAt(messages)
     const opening = blocksOf(messages[at]!)
     const opensWithSystem = messages[at + 1]?.role === 'system'
-    const { before, after } = arranged(instructionsOf(messages, at), messages, at, start, front?.shared, (key) => this.sessions.logged(this.source(history)).has(key))
+    const { before, after } = arranged(instructionsOf(messages, at), messages, at, start, front?.shared, (key) => this.sessions.logged(this.source(history)).has(key), hasBranches(this.speakers.get(history)))
     const loads = loadsOf(request, stateOf(messages, at, start))
     const turn = start === at ? opening.filter((block) => !isContext(block) && !opensContext(block)) : blocksOf(messages[start]!)
     const rest = messages.slice(start === at && opensWithSystem ? at + 2 : start + 1)
