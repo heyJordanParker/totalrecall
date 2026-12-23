@@ -2,12 +2,7 @@
 
 ## Problem
 
-> TESTS TAKE LESS THAN 2 F*CKING MINUTES. THE FULL F*CKING SUITES. TESTS ARE HOW AGENTS ITERATE ON F*CKING SHIT. NOT A F*CKING ONE-HOUR CHECK TO RUN ON DEPLOY.
->
-> FIX THE ROOT F*CKING PROBLEMS.
-> <cite>Jordan, 12-23</cite>
-
-An agent that changes totalrecall runs every check after a change and before each push. Run one after another, the three commands take 288 s on Jordan's Mac: `cmod check` 125 s, `tsc` 4 s, and `bun test` in `cli/` 159 s. The limit is 90 s, until the suite is faster still. How many runs a day that is, is unknown.
+An agent that changes totalrecall runs every check after a change and before each push. Run one after another, the three commands take 288 s on the maintainer's Mac: `cmod check` 125 s, `tsc` 4 s, and `bun test` in `cli/` 159 s. The limit is 90 s, until the suite is faster still. How many runs a day that is, is unknown.
 
 What makes it slow, measured at a load average of 210 to 350 on 12 cores:
 
@@ -58,7 +53,7 @@ None.
 
 ### Depends on
 
-- cmod: `cmod check`, which will run a mod's test files side by side. cmod's thread #th_z4khtlh3ew6o holds that.
+- cmod: `cmod check`, which will run a mod's test files side by side. A task in cmod's channel asks for that.
 
 ## Overlaps
 
@@ -119,7 +114,7 @@ So the suite loses no fault it finds today. No size of the replay finds the last
 
 **What stays:**
 
-- The time still depends on the Mac's load. At a load of 340 the whole suite took 77 s. In a trial at 360 to 430, before the second replay became smaller, it took 205 s. #th_ludvlnqeag7f holds the load itself.
+- The time still depends on the Mac's load. At a load of 340 the whole suite took 77 s. In a trial at 360 to 430, before the second replay became smaller, it took 205 s. The load itself is other work.
 - `cmod check` is then the longest part, and 30 s of it builds the release and loads it into Claude Code. Those steps are cmod's.
 
 **Undo:** revert the commit. Nothing outside the tests changes.
@@ -143,7 +138,7 @@ The build checks:
 
 ## Done when
 
-- `bun run check` ends in under 90 s on Jordan's Mac while the other agents work, three times in a row. This needs a cmod with #th_z4khtlh3ew6o.
+- `bun run check` ends in under 90 s on the maintainer's Mac while the other agents work, three times in a row. This needs a cmod whose check runs test files side by side.
 - At least 336 tests pass: the 335 of today, where two replays take the place of one.
 - The suite fails on the first two faults of the table.
 - A slow Mac fails no test: a test that takes 6 s passes.
@@ -151,3 +146,4 @@ The build checks:
 ## Revisions
 
 1. The first design.
+2. No names of people and threads, as the repository is public.
