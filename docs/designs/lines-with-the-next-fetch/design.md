@@ -8,7 +8,7 @@ Every message of a recall session gets a summary. The program that keeps the cha
 - It asked `cmod serve` for the address 740 to 1,230 times in each minute cmod read. That is the most frequent call `cmod serve` gets on that Mac, by its log.
 - Each finished line is one request. Each fetch is another, and it goes out as soon as the one before it brought something, so a fetch often brings a single summary.
 
-Source: the report of cmod's orchestrator, and the maintainer's words on 18 December: "cmod was a massive bottleneck yesterday; we need to make sure it's hyper fast now".
+Source: the log of `cmod serve`, and the maintainer's words on 18 December: "cmod was a massive bottleneck yesterday; we need to make sure it's hyper fast now".
 
 ## The mod, `src/`
 
@@ -25,11 +25,12 @@ UniiChat, as today. The fetch copies Kafka's consumer, as `cli/Precedent.md` alr
 None for people or other mods. Between the mod and its program:
 
 ```diff title="src/protocol.ts"
-  POST /fold
+- POST /fold
 -   { session, working }
-+   { session, working, lines: [{ id, answer }] }
 - POST /line
 -   { id, answer }
++ POST /folds
++   { session, working, lines: [{ id, answer }] }
 ```
 
 ### Depends on
@@ -53,7 +54,7 @@ None change.
 
 ### API changes
 
-`/line` goes, and `/fold` takes the finished lines.
+`/fold` and `/line` go, and `/folds` takes the finished lines and hands out the next summaries.
 
 ### Depends on
 
@@ -79,15 +80,15 @@ None.
 ```diff title="src/mod.tsx, pullFolds"
 - fetch, start the model calls, and fetch again at once
 - each finished line               -> a request of its own
-+ something is in work or finished -> one fetch a second, with every line finished since the last
++ something is in work or finished -> four fetches a second at most, with every line finished since the last
 + the last answer was full          -> the next fetch at once, as today
 + nothing is                       -> one fetch that waits up to 20 s for the next summary, as today
 ```
 
-- **At most 60 requests a minute while it works,** and 3 while it rests, as long as what waits fits one answer. Today each finished line costs one, and a fetch comes on top.
+- **At most 240 requests a minute while it works,** and 3 while it rests, as long as what waits fits one answer. Today each finished line costs one, and a fetch comes on top.
 - **A fetch while something is in work or finished does not wait.** The program takes the lines first, which frees the summaries built on them, and then hands out what is there. So a merged summary can go out in the same answer its two parts came in with.
-- **A line waits for the next fetch: up to a second, or as long as a slow fetch takes.** Today it goes at once and then waits for `cmod serve`. Asking for the address took 1.4 s on average over 38,346 calls, and an older trace had fetches 3.3 to 13 s apart for a reason nobody found. So the build measures the time of each fetch first, and is not pushed when a line gets slower.
-- **A fetch holds up to 3 MiB, as today.** The busiest minute counted, 1,312 summaries with views of up to 128,000 bytes, needs 2.7 MiB a second before JSON escapes them. An answer says when it left summaries behind for its size, and then the next fetch goes at once. So an import or a burst is not held to one answer a second, and makes more than 60 requests in that minute.
+- **A line waits for the next fetch: up to a quarter of a second, or as long as a slow fetch takes.** Today it goes at once and then waits for `cmod serve`. Asking for the address took 1.4 s on average over 38,346 calls, and an older trace had fetches 3.3 to 13 s apart for a reason nobody found. The build measured both rates beside today's version. With one fetch a second, half of the lines took 8.7 s, against 7.3 s today. With four they took 7.4 s, against 7.9 s today, with 230 requests in the busiest minute against 682, and `cmod serve` spent 6.1 s of CPU time against 9.4 s.
+- **A fetch holds up to 3 MiB, as today.** The busiest minute counted, 1,312 summaries with views of up to 128,000 bytes, needs 2.7 MiB a second before JSON escapes them. An answer says when it left summaries behind for its size, and then the next fetch goes at once. So an import or a burst is not held to four answers a second, and makes more than 240 requests in that minute.
 
 **What happens when it fails:**
 
@@ -97,23 +98,23 @@ None.
 | The session ends | Its unsent lines are lost with it, and the next session gets those summaries again, as today with calls still running. |
 | The program restarts | It gives new ids, so an old line answers nothing, as today. |
 
-**The step from today's sessions:** a session that still runs the old mod sends no `lines`. The program refuses its fetch, so it backs off, and a session with the new mod takes over. A summary the old session had in work goes out again. The release already ends with a reload of every session with recall.
+**The step from today's sessions:** a session that still runs the old mod asks `/fold`, which the program no longer has, so it backs off, and a session with the new mod takes over. A summary the old session had in work goes out again. The release already ends with a reload of every session with recall. A session with the new mod that meets an old program finds no `/folds`, backs off, and keeps its lines. On one name, an old program would drop the lines and hand the same summaries out again and again.
 
 **Undo:** revert the commit and release.
 
 ## Verification
 
 1. `bun run check`, with these tests, each failing on today's code:
-   - 64 summaries finished within a second reach the program in one request
+   - 64 summaries finished between two fetches reach the program in one request
    - a fetch with two lines brings the summary that merges them
    - the lines of a failed fetch go with the next one, and no model is asked again
-   - a fetch without `lines` is refused, and takes the summaries from nobody
+   - a session with the old mod finds no route, and takes the summaries from nobody
    - when more waits than one answer holds, the next fetch goes at once
 2. Before the release, on a test copy with its own chat on the other computer and a session on the Mac, at 2 messages a second for 3 minutes, today's version and this one: the requests to the program in each minute, how long each fetch takes, the bytes and the CPU time of `cmod serve` on the Mac, and for half of the summaries the time from message to line. The bytes say whether the size of the summaries loads `cmod serve` more than their number does.
 
 ## Done when
 
-- In that run the session makes at most 60 requests a minute to the program.
+- In that run the session makes at most 240 requests a minute to the program.
 - Half of the lines are in the chat as soon as with today's version, or sooner.
 - The CPU time of `cmod serve` in that run is lower than with today's version.
 - The tests above pass.
@@ -122,3 +123,5 @@ None.
 
 1. The first design.
 2. A full answer is followed at once, and the run before the release also measures each fetch and what `cmod serve` spends.
+3. The exchange has a route of its own, so an old mod or an old program never takes half of it.
+4. Four fetches a second in place of one, because the measurement showed that one makes lines slower.
