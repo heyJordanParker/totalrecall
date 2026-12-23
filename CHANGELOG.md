@@ -5,6 +5,7 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 ## [0.12.16]
 
 ### Fixed
+- An agent that runs branches reads its inbox and posts on the Board at the first try, also on a full computer. Each of its Board calls waited for its main session, and was refused when that one took longer than 10 seconds. Now each session decides its own.
 - A branch you have open no longer closes under you. A branch ended itself seconds after its answer, also while you read it or typed in it. Now it stays while a pane shows it or it holds text you have not sent, and it ends once you close its last pane. A branch nobody opened still ends after its answer. This needs cmod 33.20.0.
 
 ## [0.12.15]
