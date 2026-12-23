@@ -73,13 +73,22 @@ A list is up to 60,000 characters, and two sessions of one agent often hold two 
 
 ### When Claude Code changes the words of a list
 
-The program finds a list by its first words. When they change, it finds none, and says so to the agent and in its log:
+The program finds a list by its first words. When they change, it finds none, and says so to the agent and in its log. The person hears nothing of it in a reply, as they can not fix it:
 
 - **When it speaks.** The request has the tool that needs the list (`Skill`, `Agent`, or `ToolSearch`), the session ran a tool in an earlier turn since its start or last compaction, and the conversation holds no such list. By then Claude Code has sent it.
-- **What the agent reads**, after the view, in every such turn: `This turn has no list of Skills: totalrecall found none in what Claude Code sent. Tell the person.` The list's name changes with the list.
+- **What the agent reads**, after the view, in every such turn: `This turn has no list of Skills. totalrecall found none in what Claude Code sent.` The list's name changes with the list.
 - **What the log says:** the same, once for each session and list.
+- **Who fixes it.** New first words reach every session with recall at once, so totalrecall's own agent reads the line in its own next turn. A Fact in `.claude/CLAUDE.md` tells it what the line means: `A turn that says it has no list of Skills, agents, or tools means Claude Code changed the words the program finds that list by. File it at triage.`
 
-In the transcripts of the recall sessions that ran in the last 24 hours, 2,669 turns came after a turn of their own that ran a tool. Claude Code had sent the Skills list by then in 2,654. The other 15 are in 3 sessions, 14 of them on Claude Code versions before the current 2.1.355. In those the warning would have been true as well: the agent had no list. A branch's first turn has no earlier turn of its own, so it gets the line above instead.
+The line is never false. A tool and its list come and go together: Claude Code 2.1.357, asked with each of the three tools denied in turn, sent neither the tool nor its list, and sent both for the other two. The transcripts of the recall sessions that ran in the last 24 hours hold 2,676 turns that came after a turn of their own that ran a tool:
+
+| List | Turns that had it | Turns without it | Of those, in sessions that deny the tool | The line would be true |
+| --- | --- | --- | --- | --- |
+| Skills | 2,661 | 15 | 0 | 15 |
+| Agents | 2,611 | 65 | 50 | 15 |
+| Tools to load | 2,661 | 15 | 0 | 15 |
+
+The 50 are one session of a project whose settings deny `Agent`, so its requests have no such tool and it gets no line. The 15 are the same turns in all three rows, in 3 sessions that truly had no list. A branch's first turn has no earlier turn of its own, so it gets the line above instead.
 
 A session without branches keeps its own lists before the view, with no difference to say.
 
@@ -114,7 +123,7 @@ Every request then reads the lists from the cache, 1.3 cents each. For the 21,27
 
 ### What could go wrong
 
-- **Claude Code changes the first words of a list.** The turn runs without it, and its agent and the log say so from the next turn on.
+- **Claude Code changes the first words of a list.** The turn runs without it, and the line and the log say so from the next turn on.
 - **The versions never repeat 5 times in a row.** Then the shared list stays, and the difference is what a turn pays, never more than the list's own size.
 
 ## Verification
@@ -129,7 +138,7 @@ Every request then reads the lists from the cache, 1.3 cents each. For the 21,27
 - a session with no list yet gets the one line
 - a version that 5 turns in a row hold becomes the shared one, and 4 turns do not move it
 - a list with other first words, after a turn that ran a tool: the next turn names the missing list, and the log holds it once
-- the same turn without the `Skill` tool names no missing Skills
+- the same turn without the `Skill`, `Agent`, or `ToolSearch` tool names no missing list for it
 - a session without branches has its own lists, and no difference
 - a person's words or a tool's output that quote a list add nothing
 
@@ -149,3 +158,4 @@ Checked before the release:
 
 - 1: the first.
 - 2: the shared list moves after 5 turns in a row, priced from three first versions, and a list the program can not find is named to the agent and in the log.
+- 3: the line no longer asks the agent to tell the person, totalrecall's own agent acts on it, and false lines are counted for all three lists.
