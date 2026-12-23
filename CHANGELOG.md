@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.13]
+
+### Fixed
+- A session no longer looks frozen when total recall's program does not answer. Each step of a turn could wait 120 seconds for it. Now a step waits at most 30, which still covers a restart of the program, and then goes on without the chat. Open sessions take the new limit when they load this version.
+
 ## [0.12.12]
 
 ### Fixed
