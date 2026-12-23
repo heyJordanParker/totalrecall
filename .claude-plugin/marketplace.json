@@ -10,8 +10,8 @@
       "description": "Claude remembers everything: every session you turn it on in shares one chat that never ends.",
       "source": {
         "source": "archive",
-        "url": "https://github.com/heyJordanParker/totalrecall/releases/download/v0.12.16/totalrecall-0.12.16.zip",
-        "sha256": "4125a5efaa8405b6e55b15d09c5d537336c021cddf13fb03e5c773871b7d532f"
+        "url": "https://github.com/heyJordanParker/totalrecall/releases/download/v0.12.17/totalrecall-0.12.17.zip",
+        "sha256": "81600b2ba7342932c2db049df72a44be7b8501a6d58c53ba9411cedf03781d13"
       }
     },
     {
@@ -25,7 +25,7 @@
     },
     {
       "name": "oneclaude",
-      "description": "Every Claude subscription you have, as one pool: routing, usage, pace and agents under the prompt",
+      "description": "Every Claude subscription you have, used together: routing, usage, pace and agents under the prompt",
       "source": {
         "source": "url",
         "url": "https://github.com/heyJordanParker/oneclaude.git",
