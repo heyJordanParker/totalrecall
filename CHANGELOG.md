@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.12]
+
+### Changed
+- An agent that runs branches answers all Board threads of a project in one branch. Each thread had a branch of its own, so one project ran many sessions at once. A post now goes to the branch of its channel, at work or asleep, and never to the branch of another project.
+
 ## [0.12.11]
 
 ### Fixed

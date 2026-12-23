@@ -6,7 +6,7 @@ import { page } from './clip.js'
 import { holderOf, TwoChats, type Reach } from './holder.js'
 import type { Block, Device, FilterMetadata, FoldAnswer, FoldLine, HandedFold, Pulled, Recall as Shown, Zoom } from './protocol.js'
 import { initialState } from './state.js'
-import { decide, HEARD, threadIn } from './threads.js'
+import { channelKey, decide, HEARD, threadIn } from './threads.js'
 
 const NAME = 'totalrecall'
 const FILTER = 'totalrecall/Filter'
@@ -399,7 +399,7 @@ export const totalrecall = defineMod({
       return typeof mail.from === 'string' && isOpenSince(wroteAt.get(mail.from))
     }
 
-    type BoardEvent = { message?: { text?: unknown; thread?: string } }
+    type BoardEvent = { message?: { text?: unknown; thread?: string; channel?: string } }
     const eventIn = (text: string): BoardEvent | undefined => {
       const event = /^<board-event>([\s\S]*)<\/board-event>\s*$/.exec(text.trim())?.[1]
       return event === undefined ? undefined : (JSON.parse(event) as BoardEvent)
@@ -451,17 +451,22 @@ export const totalrecall = defineMod({
       hearsBoard = true
     }
     const refused = new Set<string>()
-    const endedHolderFor = async (call: BoardCall, attempt: string): Promise<string | undefined> => {
-      const holder = mod.state.session.conversations[threadIn(call) ?? '']
+    const isOfProject = async (thread: string, session: string): Promise<boolean> => {
+      const found = await board.thread(thread).catch(() => undefined)
+      return found !== undefined && mod.state.session.conversations[channelKey(found.message.channel)] === session
+    }
+    const yieldingHolderFor = async (call: BoardCall, attempt: string): Promise<string | undefined> => {
+      const thread = threadIn(call) ?? ''
+      const holder = mod.state.session.conversations[thread]
       if (holder === undefined || holder === call.session || isMain(holder)) return undefined
       if (call.method === 'thread' && !refused.has(attempt)) return undefined
-      return (await mayRun(holder)) ? undefined : holder
+      return !(await mayRun(holder)) || (await isOfProject(thread, call.session)) ? holder : undefined
     }
     const decideCall = async (call: BoardCall): Promise<BoardCallAnswer | undefined> => {
       if (!(await routesBranches())) return undefined
       const attempt = `${call.session} ${threadIn(call)}`
-      const ended = await endedHolderFor(call, attempt)
-      const decision = decide(call, mod.state.session.conversations, String(sessions.current.id), ended)
+      const yielding = await yieldingHolderFor(call, attempt)
+      const decision = decide(call, mod.state.session.conversations, String(sessions.current.id), yielding)
       if (decision === undefined) return undefined
       if ('refuse' in decision) {
         refused.add(attempt)
@@ -469,7 +474,7 @@ export const totalrecall = defineMod({
       }
       if ('lists' in decision) return { result: await inboxOf(call.args[0] as BoardInboxQuery | undefined, decision.lists) }
       refused.delete(attempt)
-      mod.state.session.conversations = { ...mod.state.session.conversations, [decision.takes]: call.session }
+      hold([decision.takes], call.session)
       return undefined
     }
 
@@ -496,9 +501,12 @@ export const totalrecall = defineMod({
     }
 
     const conversationOf = async (mail: Mail): Promise<string | undefined> => {
-      const thread = threadOf(mail)
-      if (thread !== undefined) return thread
+      const channel = eventIn(mail.text)?.message?.channel
+      if (channel !== undefined) return channelKey(channel)
       return typeof mail.from === 'string' ? agentOf(mail.from) : undefined
+    }
+    const hold = (held: readonly (string | undefined)[], holder: string): void => {
+      mod.state.session.conversations = { ...mod.state.session.conversations, ...Object.fromEntries(held.flatMap((conversation) => (conversation === undefined ? [] : [[conversation, holder]]))) }
     }
 
     const contextStart = async (): Promise<string | undefined> => {
@@ -533,12 +541,15 @@ export const totalrecall = defineMod({
       if (child !== undefined) return { session: child }
       const conversation = await conversationOf(mail)
       const branch = conversation === undefined ? undefined : mod.state.session.conversations[conversation]
-      const known = branch === undefined || branch === String(sessions.current.id) ? undefined : SessionId.parse(branch)
-      if (known !== undefined && mail.type === Prompt) return { session: known }
+      const known = branch === undefined ? undefined : SessionId.parse(branch)
+      if (known !== undefined && mail.type === Prompt) {
+        hold([threadOf(mail)], known)
+        return { session: known }
+      }
       if (mail.type !== Prompt) return known !== undefined && (await sessions.get(known).catch(() => undefined))?.isRunning === true ? { session: known } : undefined
       const id = SessionId.parse(crypto.randomUUID())
       branches.add(id)
-      if (conversation !== undefined) mod.state.session.conversations = { ...mod.state.session.conversations, [conversation]: String(id) }
+      hold([conversation, threadOf(mail)], id)
       void startBranch(id, mail, chosen).catch((error: unknown) => {
         branches.delete(id)
         release((holder) => holder === String(id))
