@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import { Prompt, SessionId, sessions } from '../node_modules/@cmodjs/core/mod.js'
-import { cleanUp, AGENT, records, setup, metadataOf, MAIL } from './kit.js'
+import { cleanUp, AGENT, records, released, setup, metadataOf, MAIL } from './kit.js'
 
 afterEach(cleanUp)
 
@@ -11,16 +11,48 @@ test('a child ends from its first turn, before its filter is in place', async ()
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
   await tested.endTurn()
   await tested.settle()
-  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+  expect(released(tested)).toEqual(['test-session'])
 })
 
-test('a child ends once its turn lands', async () => {
+test('a child whose turn is over is released, and does not end itself, so one a person has open stays', async () => {
   const { tested } = setup({ branchOf: 'source', status: 'ready', processStartedAt: '2025-12-30T23:55:00.000Z' })
   await tested.type('/totalrecall branched')
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
   await tested.endTurn()
   await tested.settle()
-  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+  expect(released(tested)).toEqual(['test-session'])
+  expect(tested.shown.ended).toEqual([])
+})
+
+const whenReleased = (tested: ReturnType<typeof setup>['tested'], answer: () => unknown): void => {
+  const call = tested.fakes.cmod.call
+  tested.fakes.cmod.call = (async (request: { method: string; input?: { action?: string } }) =>
+    request.method === 'cmod:act' && request.input?.action === 'release' ? answer() : call?.(request as never)) as never
+}
+
+test('a child a person has open is released again after it answers a second prompt', async () => {
+  const { tested } = setup({ branchOf: 'source', status: 'ready', processStartedAt: '2025-12-30T23:55:00.000Z' })
+  whenReleased(tested, () => null)
+  await tested.type('/totalrecall branched')
+  await tested.add({ type: Prompt, text: 'Ship the release notes' })
+  await tested.endTurn()
+  await tested.settle()
+  await tested.add({ type: Prompt, text: 'Now the changelog' })
+  await tested.endTurn()
+  await tested.settle()
+  expect(released(tested)).toEqual(['test-session', 'test-session'])
+})
+
+test('a child cmod does not release, as when a person resumed it in their own terminal, stays, and logs no fault', async () => {
+  const { tested } = setup({ branchOf: 'source', status: 'ready', processStartedAt: '2025-12-30T23:55:00.000Z' })
+  whenReleased(tested, () => Promise.reject(new Error('Session test-session runs in a process cmod did not open, so cmod does not release it.')))
+  await tested.type('/totalrecall branched')
+  await tested.add({ type: Prompt, text: 'Ship the release notes' })
+  await tested.endTurn()
+  await tested.settle()
+  expect(released(tested)).toEqual(['test-session'])
+  expect(tested.shown.ended).toEqual([])
+  expect(tested.shown.debug.filter((line) => line.includes('does not release it'))).toEqual([])
 })
 
 test('a child ends after a turn that began before its mods last reloaded, as its process ran that turn itself', async () => {
@@ -29,7 +61,7 @@ test('a child ends after a turn that began before its mods last reloaded, as its
   await tested.type('/totalrecall branched')
   await tested.endTurn()
   await tested.settle()
-  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+  expect(released(tested)).toContain('test-session')
 })
 
 test('a child stays when the turn it forked open ends before its own prompt runs', async () => {
@@ -38,7 +70,7 @@ test('a child stays when the turn it forked open ends before its own prompt runs
   await tested.add({ type: Prompt, text: 'Read the three files' })
   await tested.endTurn()
   await tested.settle()
-  expect(tested.shown.ended).toEqual([])
+  expect(released(tested)).toEqual([])
 })
 
 test('a child ends after its own prompt even when that prompt opened before its session started', async () => {
@@ -48,7 +80,7 @@ test('a child ends after its own prompt even when that prompt opened before its 
   await tested.startSession({ source: 'resume' })
   await tested.endTurn()
   await tested.settle()
-  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+  expect(released(tested)).toEqual(['test-session'])
 })
 
 const withBranchTimer = (tested: ReturnType<typeof setup>['tested']) => {
@@ -71,7 +103,7 @@ test('a child that never gets its message ends once a redirect can no longer rea
   await tested.start()
   await sessions.current.update({ metadata: { memory: 'user', history: 'branched' } })
   await lapse()
-  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+  expect(released(tested)).toEqual(['test-session'])
 })
 
 test('a child that never gets its message ends once its redirect window has passed since its process started, though its mods reloaded since', async () => {
@@ -79,7 +111,7 @@ test('a child that never gets its message ends once its redirect window has pass
   withBranchTimer(tested)
   await tested.start()
   await tested.settle()
-  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+  expect(released(tested)).toEqual(['test-session'])
 })
 
 test('a child whose own turn ended without ending it, as when its plugins reload at that moment, ends at its next look', async () => {
@@ -97,7 +129,7 @@ test('a child whose own turn ended without ending it, as when its plugins reload
   await tested.settle()
   isCut = false
   await lapse()
-  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+  expect(released(tested)).toEqual(['test-session'])
 })
 
 test('a child whose look hangs on a cmod call that never answers still ends at its next look', async () => {
@@ -120,7 +152,7 @@ test('a child whose look hangs on a cmod call that never answers still ends at i
   await tested.settle()
   await timers.shift()?.()
   await tested.settle()
-  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+  expect(released(tested)).toEqual(['test-session'])
 })
 
 test('a child that is busy when its redirect window closes looks again one window later', async () => {
@@ -131,7 +163,7 @@ test('a child that is busy when its redirect window closes looks again one windo
   await tested.start()
   await tested.settle()
   expect(timers.length).toBe(2)
-  expect(tested.shown.ended).toEqual([])
+  expect(released(tested)).toEqual([])
 })
 
 test('a child still on its message when a redirect can no longer reach it keeps working', async () => {
@@ -141,7 +173,7 @@ test('a child still on its message when a redirect can no longer reach it keeps 
   await sessions.current.update({ metadata: { memory: 'user', history: 'branched' } })
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
   await lapse()
-  expect(tested.shown.ended).toEqual([])
+  expect(released(tested)).toEqual([])
 })
 
 test('a child whose copy ends in the turn its parent had open still ends when no message reaches it', async () => {
@@ -150,7 +182,7 @@ test('a child whose copy ends in the turn its parent had open still ends when no
   await tested.start()
   await sessions.current.update({ metadata: { memory: 'user', history: 'branched' } })
   await lapse()
-  expect(tested.shown.ended.map(({ session }) => String(session))).toEqual(['test-session'])
+  expect(released(tested)).toEqual(['test-session'])
 })
 
 test('a session that is no child stays however long nothing reaches it', async () => {
@@ -159,7 +191,7 @@ test('a session that is no child stays however long nothing reaches it', async (
   await tested.start()
   await tested.type('/totalrecall branched')
   await lapse()
-  expect(tested.shown.ended).toEqual([])
+  expect(released(tested)).toEqual([])
 })
 
 test('a child whose background work still runs stays until a later turn ends with none', async () => {
@@ -168,7 +200,7 @@ test('a child whose background work still runs stays until a later turn ends wit
   await tested.add({ type: Prompt, text: 'Watch the deploy' })
   await tested.endTurn()
   await tested.settle()
-  expect(tested.shown.ended).toEqual([])
+  expect(released(tested)).toEqual([])
 })
 
 test('a child whose turn ends while a mail is still on its way to it stays for that mail', async () => {
@@ -177,7 +209,7 @@ test('a child whose turn ends while a mail is still on its way to it stays for t
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
   await tested.endTurn()
   await tested.settle()
-  expect(tested.shown.ended).toEqual([])
+  expect(released(tested)).toEqual([])
 })
 
 test('a fork with an agent of its own is no branch: it routes its mail and outlives its turns', async () => {
@@ -190,5 +222,5 @@ test('a fork with an agent of its own is no branch: it routes its mail and outli
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
   await tested.endTurn()
   await tested.settle()
-  expect(tested.shown.ended).toEqual([])
+  expect(released(tested)).toEqual([])
 })
