@@ -479,9 +479,20 @@ export const totalrecall = defineMod({
       return undefined
     }
 
+    let heard: { readonly session: string; readonly turn: Turn | undefined } | undefined
+    const hearTurn = (turn: Turn | undefined): void => {
+      heard = { session: String(sessions.current.id), turn }
+    }
+    sessions.current.onTurnStart(hearTurn)
+    sessions.current.onTurnEnd((ended) => {
+      if (heard?.turn === undefined || heard.turn.prompt.id === ended.prompt.id) hearTurn(undefined)
+    })
     const openTurn = async (): Promise<Turn | undefined> => {
-      const [turn] = await sessions.current.turns({ last: 1 })
-      return turn?.closedAt === undefined ? turn : undefined
+      if (heard?.session === String(sessions.current.id)) return heard.turn
+      const before = heard
+      const turn = await sessions.current.turn()
+      if (heard === before) hearTurn(turn)
+      return heard?.turn
     }
 
     const isOpenSince = async (at: string | undefined): Promise<boolean> => {
