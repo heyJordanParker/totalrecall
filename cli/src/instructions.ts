@@ -9,7 +9,7 @@ export type Lists = ReadonlyMap<List, string>
 export type Shared = { readonly rules: Rules; readonly lists: Lists }
 
 const REMINDER = /^\s*<system-reminder>\n([\s\S]*?)\s*<\/system-reminder>\s*$/
-const FILES = /\n\n(?=(?:Contents of|Instructions no longer present:) \/)/
+export const FILES = /\n\n(?=(?:Contents of|Instructions no longer present:) \/)/
 const PATH = /^(?:Contents of|Instructions no longer present:) (\/.*?)(?: \([^()\n]*\))?:?(?:\n|$)/
 const KIND = /^Contents of \/[^\n]* \([^()\n]*\):/
 const AUTO_MEMORY = /^Contents of [^\n]* \(user's auto-memory, persists across conversations\):/

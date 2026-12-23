@@ -1,0 +1,97 @@
+import type { FoldUsage } from '../../src/protocol.ts'
+import type { Body } from './filter.ts'
+import { blocksOf } from './history.ts'
+import { FILES } from './instructions.ts'
+import type { Block } from './pool.ts'
+
+type Piece = { readonly block: number; readonly opens: string; readonly hash: string }
+type Parts = { readonly settings: ReadonlyMap<string, string>; readonly tools: ReadonlyMap<string, string>; readonly system: readonly Piece[]; readonly start: readonly Piece[]; readonly billing: string }
+type Last = { at: number; readonly parts: Parts }
+export type Asked = { readonly reason: string; readonly sinceMs: number | undefined; readonly startShare: number }
+
+const OPENS_CHARACTERS = 60
+const BILLING = 'x-anthropic-billing-header'
+const REMINDER = /^\s*<system-reminder>\s*/
+
+const hashOf = (value: unknown): string => Bun.hash(JSON.stringify(value) ?? '').toString(36)
+const textOf = (block: Block): string => (block.type === 'text' ? String(block['text']) : JSON.stringify(block))
+const sizeOf = (blocks: readonly Block[]): number => blocks.reduce((total, block) => total + (block.type === 'image' ? 0 : textOf(block).length), 0)
+
+const piecesOf = (blocks: readonly Block[]): Piece[] =>
+  blocks.flatMap((block, index) => {
+    const text = textOf(block)
+    return text.split(FILES).map((piece) => ({ block: index + 1, opens: piece.replace(REMINDER, '').replace(/\s+/g, ' ').slice(0, OPENS_CHARACTERS).trimEnd(), hash: hashOf(piece) }))
+  })
+
+const isBilling = (block: Block): boolean => textOf(block).startsWith(BILLING)
+
+const changedPiece = (name: string, before: readonly Piece[], now: readonly Piece[]): string | undefined => {
+  const at = Array.from({ length: Math.max(before.length, now.length) }).findIndex((_, index) => before[index]?.hash !== now[index]?.hash)
+  if (at === -1) return undefined
+  const piece = now[at]
+  return piece === undefined ? `${name} block ${before[at]!.block} is gone: ${before[at]!.opens}` : `${name} block ${piece.block} changed: ${piece.opens}`
+}
+
+const changedTools = (before: ReadonlyMap<string, string>, now: ReadonlyMap<string, string>): string | undefined => {
+  if (hashOf([...before]) === hashOf([...now])) return undefined
+  const kinds = {
+    added: [...now.keys()].filter((name) => !before.has(name)),
+    removed: [...before.keys()].filter((name) => !now.has(name)),
+    changed: [...now].filter(([name, hash]) => before.has(name) && before.get(name) !== hash).map(([name]) => name),
+  }
+  const named = Object.entries(kinds).filter(([, names]) => names.length > 0).map(([kind, names]) => `${kind} ${names.join(', ')}`)
+  return `tools changed: ${named.length === 0 ? 'another order' : named.join('; ')}`
+}
+
+const changed = (before: Parts, now: Parts): string | undefined => {
+  const setting = [...now.settings].find(([name, hash]) => before.settings.get(name) !== hash)
+  if (setting !== undefined) return `the ${setting[0]} changed`
+  return changedTools(before.tools, now.tools) ?? changedPiece('system', before.system, now.system) ?? changedPiece('start', before.start, now.start) ?? (before.billing === now.billing ? undefined : 'only the billing line of Claude Code changed')
+}
+
+const readOf = (request: Body): { readonly parts: Parts; readonly startShare: number } => {
+  const { model, thinking, speed, tool_choice, output_config } = request
+  const tools = (request.tools ?? []).filter((tool) => tool['defer_loading'] !== true)
+  const system = typeof request.system === 'string' ? [{ type: 'text', text: request.system }] : (request.system ?? [])
+  const said = (request.messages ?? []).flatMap(blocksOf)
+  const view = said.findIndex((block) => block.type === 'text' && textOf(block).startsWith('<chat>\n'))
+  const start = view === -1 ? said : said.slice(0, view)
+  const before = JSON.stringify(tools).length + sizeOf(system)
+  const settings = { model, thinking, effort: (output_config as { effort?: string } | undefined)?.effort, speed, tool_choice }
+  return {
+    parts: {
+      settings: new Map(Object.entries(settings).map(([name, value]) => [name, hashOf(value)])),
+      tools: new Map(tools.map((tool) => [tool.name, hashOf(tool)])),
+      system: piecesOf(system.filter((block) => !isBilling(block))),
+      start: piecesOf(start),
+      billing: hashOf(system.filter(isBilling)),
+    },
+    startShare: (start.length === 0 ? before / 2 : before + sizeOf(start) / 2) / (before + sizeOf(said)),
+  }
+}
+
+export class Diagnostics {
+  private readonly last = new Map<string, Last>()
+
+  asked(agent: string, request: Body, isFirst: boolean, isWhole: boolean): Asked | undefined {
+    const [last, now] = [this.last.get(agent), Date.now()]
+    if (!isFirst) {
+      if (last !== undefined) last.at = now
+      return undefined
+    }
+    const { parts, startShare } = readOf(request)
+    if (!isWhole) this.last.set(agent, { at: now, parts })
+    const sinceMs = last === undefined ? undefined : now - last.at
+    if (isWhole) return { reason: 'it went through whole, as its messages wait for their summaries', sinceMs, startShare }
+    if (last === undefined) return { reason: 'no earlier turn since the program started', sinceMs, startShare }
+    return { reason: changed(last.parts, parts) ?? 'nothing before the view changed', sinceMs, startShare }
+  }
+
+  missed(session: string, asked: Asked | undefined, usage: FoldUsage | undefined): string | undefined {
+    if (asked === undefined || usage === undefined) return undefined
+    const { input_tokens = 0, cache_creation_input_tokens = 0, cache_read_input_tokens: read = 0 } = usage
+    const total = input_tokens + cache_creation_input_tokens + read
+    if (total === 0 || read / total >= asked.startShare) return undefined
+    return `totalrecall: a turn of ${session} read ${read} of ${total} tokens from the cache${asked.sinceMs === undefined ? '' : `, ${Math.round(asked.sinceMs / 60_000)} min after the last`}: ${asked.reason}`
+  }
+}

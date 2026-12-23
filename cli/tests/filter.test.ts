@@ -1037,6 +1037,43 @@ test('a turn the filter rewrote counts its cache use, and a request it passed co
   expect(tally.report()).toEqual(['totalrecall: 1 turns in the last hour read 99.0% of their 1000 input tokens from the cache'])
 })
 
+test('a turn that read nothing from the cache since its session loaded a tool names that tool in the log, and the next turn that reads its start writes no line', async () => {
+  const { filter } = setup()
+  const logged = jest.spyOn(console, 'error').mockImplementation(() => {})
+  const turn = async (id: string, read: number, messages: unknown[]): Promise<void> => {
+    const later = { name: 'CronCreate', description: 'Creates a job.', input_schema: { type: 'object' }, defer_loading: true }
+    await filter.request(DEVICE, { id, path: '/v1/messages', headers: HEADERS, body: { ...body(messages), tools: [...TOOLS, later] } })
+    await filter.response({ id, body: { type: 'message', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 10, cache_creation_input_tokens: 990 - read, cache_read_input_tokens: read } }, endOfStream: true })
+  }
+  const loads = [{ role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'ToolSearch', input: { query: 'cron' } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'tool_reference', tool_name: 'CronCreate' }] }] }]
+  const said = { role: 'assistant', content: [{ type: 'text', text: 'ok' }] }
+  await turn('r1', 0, [OPENING])
+  const second = [OPENING, ...loads, said, { role: 'user', content: [{ type: 'text', text: 'go on' }] }]
+  await turn('r2', 0, second)
+  await turn('r3', 980, [...second, said, { role: 'user', content: [{ type: 'text', text: 'and on' }] }])
+  const lines = logged.mock.calls.map(([line]) => String(line))
+  logged.mockRestore()
+  expect(lines).toEqual([
+    'totalrecall: a turn of s1 read 0 of 1000 tokens from the cache: no earlier turn since the program started',
+    'totalrecall: a turn of s1 read 0 of 1000 tokens from the cache, 0 min after the last: tools changed: added CronCreate',
+  ])
+})
+
+test('a branch’s turn that missed the cache is compared with the last turn of its agent, whatever session ran it', async () => {
+  const { filter } = setup()
+  const logged = jest.spyOn(console, 'error').mockImplementation(() => {})
+  const turn = async (session: string, effort: string, copyOf?: string): Promise<void> => {
+    const sent = { ...body([OPENING]), output_config: { effort } }
+    await filter.request(DEVICE, { id: session, path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-session-id': session }, body: sent }, copyOf === undefined ? { isBranched: true } : { copyOf })
+    await filter.response({ id: session, body: { type: 'message', content: [{ type: 'text', text: 'ok' }], usage: { cache_creation_input_tokens: 1000 } }, endOfStream: true })
+  }
+  await turn('main', 'high')
+  await turn('b', 'low', 'main')
+  const lines = logged.mock.calls.map(([line]) => String(line))
+  logged.mockRestore()
+  expect(lines.at(-1)).toBe('totalrecall: a turn of b read 0 of 1000 tokens from the cache, 0 min after the last: the effort changed')
+})
+
 test('a fold a recall session asks the model for passes the filter untouched, and the chat logs none of it', async () => {
   const { filter, chat } = setup()
   const fold = { model: 'claude-haiku-5-5', max_tokens: 32_000, system: SYSTEM_BLOCKS, messages: [{ role: 'user', content: [{ type: 'text', text: '<chat>\n</chat>' }, { type: 'text', text: 'Compaction: compress message 0 into one line' }] }] }

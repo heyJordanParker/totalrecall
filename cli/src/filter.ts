@@ -1,6 +1,7 @@
 import type { Branches } from './branches.ts'
 import type { Chat } from './chat.ts'
 import type { Compactor } from './compactor.ts'
+import { Diagnostics, type Asked } from './diagnostics.ts'
 import { blocksOf, instructionsAt, isCompaction, isContext, itemsOf, opensContext, saidText, senderName, turnStart, type ApiMessage, type Item, type Sender } from './history.ts'
 import { areSame, arranged, listsOf, reminder, rulesOf, toolsRun, type Rules, type Shared } from './instructions.ts'
 import { LISTS, type List } from './lists.ts'
@@ -23,8 +24,8 @@ export type Speaker = { readonly agent?: string; readonly isBranched?: boolean; 
 const CACHE_KEY = 'x-oneclaude-cache-key'
 
 export type Tool = { name: string; cache_control?: unknown; [field: string]: unknown }
-type Body = { system?: string | Block[]; tools?: Tool[]; messages?: ApiMessage[]; metadata?: unknown; [field: string]: unknown }
-type Pending = { readonly history: string; readonly device: string; readonly reply: Accumulator; readonly at: number; readonly turn: OpenTurn | undefined; usage?: FoldUsage | undefined }
+export type Body = { system?: string | Block[]; tools?: Tool[]; messages?: ApiMessage[]; metadata?: unknown; [field: string]: unknown }
+type Pending = { readonly history: string; readonly device: string; readonly reply: Accumulator; readonly at: number; readonly turn: OpenTurn | undefined; readonly asked: Asked | undefined; usage?: FoldUsage | undefined }
 type ReplyEvent = StreamEvent & { content?: Block[]; usage?: FoldUsage; message?: { usage?: FoldUsage } }
 type Span = { readonly from: number; readonly to: number }
 
@@ -103,6 +104,8 @@ const joined = (messages: ApiMessage[]): ApiMessage[] => {
   return out
 }
 
+const isFirstStep = (messages: readonly ApiMessage[]): boolean => !messages.slice(turnStart(messages) + 1).some((message) => message.role === 'assistant')
+
 type Held<T> = { readonly value: T; readonly last: T; readonly turns: number }
 
 const LATE = 'These messages reached this session earlier, and the chat logged them only now. What followed them is above, so check there before you act on one:'
@@ -126,6 +129,7 @@ export class Filter {
   private readonly speakers = new Map<string, Speaker>()
   private readonly requested = new Map<string, { readonly computer: string; readonly at: number; readonly previous?: number }>()
   private readonly answering = new Map<string, Promise<unknown>>()
+  private readonly diagnostics = new Diagnostics()
 
   constructor(
     private readonly chat: Chat,
@@ -173,14 +177,19 @@ export class Filter {
     }
     if (path !== MESSAGES) return {}
     const turn = await this.ingest(history, device, request.messages)
-    this.pending.set(id, { history, device, reply: new Accumulator(), at: this.sessions.keys(history).length, turn })
-    if (turn === undefined) return {}
+    const pending = { history, device, reply: new Accumulator(), at: this.sessions.keys(history).length, turn }
+    const asked = (sent: Body): Asked | undefined => this.diagnostics.asked(this.source(history), sent, isFirstStep(request.messages!), turn === undefined)
+    if (turn === undefined) {
+      this.pending.set(id, { ...pending, asked: asked(request) })
+      return {}
+    }
     turn.front ??= this.front(history, request)
     const rewritten = this.rewrite(request, turn.view, device, speaker.agent, turn.branches, this.opened(history, turn), history, turn.front)
     if (this.turns.get(history) === turn && turn.savedNotes !== turn.notes.length) {
       turn.savedNotes = turn.notes.length
       this.sessions.keepTurn(history, turn)
     }
+    this.pending.set(id, { ...pending, asked: asked(rewritten) })
     return { body: rewritten }
   }
 
@@ -199,6 +208,8 @@ export class Filter {
     if (!endOfStream) return
     this.pending.delete(id)
     this.tally?.add('turns', pending.usage)
+    const missed = this.diagnostics.missed(pending.history, pending.asked, pending.usage)
+    if (missed !== undefined) console.error(missed)
     for (let next = this.answering.get(pending.history); next !== undefined; next = this.answering.get(pending.history)) await next.catch(() => undefined)
     this.logReply(pending)
   }
@@ -300,8 +311,7 @@ export class Filter {
     const all = [...before, ...items.slice(start).flat()]
     const same = this.matched(history, all)
     const opening = items[start]?.[0]?.key
-    const isFirstRequest = !messages.slice(start + 1).some((message) => message.role === 'assistant')
-    if (!isFirstRequest) {
+    if (!isFirstStep(messages)) {
       await this.logFrom(history, all, same, before.length, true)
       if (this.passing.has(history)) return undefined
       return this.running(history, opening) ?? this.open(history, opening)
