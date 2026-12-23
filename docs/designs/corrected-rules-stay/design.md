@@ -42,7 +42,7 @@ None.
 ### Depends on
 
 - [The mod](../../../src/Module.md), as today.
-- `@cmodjs/core`'s documented tag: Claude reads each mod's note inside `<name_mod>`, as `docs/session.md` says. The program already reads that tag to tell a note from a person's words.
+- `@cmodjs/core`'s documented tag: Claude reads each mod's note inside `<name_mod>`, as the [session docs](../../../node_modules/@cmodjs/core/docs/session.md) of the library say. The program already reads that tag to tell a note from a person's words.
 
 ## Overlaps
 
