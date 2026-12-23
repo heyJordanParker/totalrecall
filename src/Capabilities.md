@@ -5,6 +5,7 @@
 - A person can set the recall an agent's sessions start with in that agent's file.
 - A person can give several agents one shared history.
 - A person can have each project's Board threads, and each other conversation with a session, answered in one branch, while the session goes on.
+- A person can keep a branch open after its answer, until they close it.
 - A person can talk to an agent as one agent, however many branches it runs.
 - A person can work on without the session's context ever filling up.
 - An agent can read any earlier message whole.
