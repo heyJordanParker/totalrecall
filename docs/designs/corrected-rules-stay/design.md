@@ -77,7 +77,7 @@ export const changedSince = (messages: readonly ApiMessage[], at: number, start:
 
 It will read the messages between the session's start and this turn, and take two kinds of part from the context Claude Code and the mods wrote there:
 
-- **A file's part**, `Contents of <path>` or `Instructions no longer present: <path>`. Only the last part of each path stays.
+- **A file's part**, `Contents of <path>` or `Instructions no longer present: <path>`. Only the last part of each path stays. The parts one message brought stay together, under the words Claude Code wrote before the first of them, such as "each replaces its earlier copy". Those words tell Claude which of two copies counts. The program keeps them whatever they say, and a message with no part left leaves none.
 - **A mod's note**, whole, inside its `<name_mod>` tag. A note that repeats the last one from that mod is left out, and of two equal notes only the later stays.
 
 These stay out:
@@ -110,6 +110,7 @@ Each turn after a change writes the changes once more. In the 203 turns above th
 
 - a file corrected in an earlier turn is in the next turn, once after the view, in its new text
 - a file corrected twice is there in its last text only
+- the words before a message's first part stay with the parts it still has, and go when it has none
 - a removed file is named as no longer present, and its corrected text is gone
 - a folder's CLAUDE.md from an earlier turn is in the next turn
 - cmod's "changed these rules" and "no longer apply" notes from an earlier turn are in the next turn, in their order
@@ -136,3 +137,5 @@ Checked before the release:
 
 - 1: the first.
 - 2: mods' notes stay too, and every change goes after the view, in the order it was sent.
+- 3: a link fixed.
+- 4: the words Claude Code writes before the changed files stay with them, from Jarvis's note at #th_isrqjtaen4ye-3xqlpj.
