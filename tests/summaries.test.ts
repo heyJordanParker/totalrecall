@@ -86,7 +86,7 @@ test('when more folds wait than one pull holds, the next pull goes at once, and 
   await tested.settle()
   expect(calls).toBe(5)
   expect(working).toEqual([[], [1, 2, 3]])
-  expect(timers.filter(({ ms }) => ms > 200 && ms <= 250)).toHaveLength(1)
+  expect(timers.filter(({ ms }) => ms === 250)).toHaveLength(1)
 })
 
 test('a session another session holds the folds for asks again only when the program says, and logs nothing', async () => {
