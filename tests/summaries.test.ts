@@ -167,6 +167,16 @@ test('a recall session asks cmod to compact it once it passes 80% of the window,
   expect(ran).toEqual([])
 })
 
+test('a turn a person stops past 80% of the window compacts nothing, and the next answered turn compacts the session once', async () => {
+  const { tested, turn, compacted } = await filling()
+  await tested.add({ type: Prompt, text: 'x'.repeat(4_000) })
+  await tested.endTurn({ reason: 'stopped' } as never)
+  await tested.settle()
+  expect(compacted()).toBe(0)
+  await turn('go on')
+  expect(compacted()).toBe(1)
+})
+
 test('the /compact turn that ends a full context does not compact the next one again', async () => {
   const { tested, turn, compacted } = await filling()
   await turn('x'.repeat(4_000))

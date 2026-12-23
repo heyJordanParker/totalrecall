@@ -606,7 +606,7 @@ export const totalrecall = defineMod({
         return
       }
       release(isMain)
-      if (chat() === null) return
+      if (turn.reason === 'stopped' || chat() === null) return
       const contexts = (await sessions.current.contexts()).length
       if (compactedAt === contexts) return
       const { contextWindow } = await sessions.current.usage()
