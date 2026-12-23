@@ -8,7 +8,7 @@ A person who talks to a branched agent pays for each of its branches, and each b
 - **17 December, how many:** "as long as this can sensibly get the related data to one branch, it's fine from my side", and "an orchestrator, its child agents, and its related tasks go to one branch, not multiple".
 - **23 December, what he sees now:** "we have like 10 projects active but more branches than that which is weird".
 
-So a branch keeps one project's work out of another's, and the tasks of one project share it. Until 0.11.1 the key was the agent whose thread it was, and each post of a person opened a branch. The change to the thread fixed that and broke the rule.
+So a branch keeps one project's work out of another's, and the tasks of one project share it.
 
 Counted from the telemetry of two branched agents, over 11 hours and 40 minutes on 23 December:
 
@@ -19,8 +19,6 @@ Counted from the telemetry of two branched agents, over 11 hours and 40 minutes 
 | Most branches at work at once | 18 | 11 |
 | The same with one for each channel | 10 | 7 |
 | Times a post started work while another branch of its channel worked | 213 of 659, 32% | 52 of 228, 23% |
-
-Six of their 249 branches worked on no thread at all, so other mail hardly opens any.
 
 The threads stay with their branches, too: at 13:55 UTC the first agent had 115 open threads on 94 branches, and the second 111 on 36.
 
@@ -79,28 +77,29 @@ None in `UX.md`. Two things change for a person who posts in a thread:
 
 1. **One Precedent?** Yes, Durable Objects.
 2. **Does it still hold?** Yes. A project's channel is a name, as a thread was.
-3. **From first principles:** two facts. Which branch works for a project, which lasts, and which session works on a thread now, which ends with its turn. Today one record holds the second as if it lasted.
-4. **Does today's Architecture support it?** Yes. `conversations`, in the agent's own session, maps a name to a session. A channel becomes one more name in it. A thread's entry keeps saying who worked there last, and counts for a new post only while that session works.
+3. **From first principles:** two facts. Which branch answers for a project, which lasts, and which session wrote last in a thread, so that two never answer it at once. Today the second decides where a post goes, too.
+4. **Does today's Architecture support it?** Yes. `conversations`, in the agent's own session, maps a name to a session. A channel becomes one more name in it, and alone picks the branch for a post. A thread's entry only decides who may write.
 
 **What picks the session for a Board post:**
 
 ```diff title="src/mod.tsx, beforeMail"
   a post in a thread
+  ├── the agent's own session wrote there in its open turn -> that session, as today
 - ├── a session holds the thread           -> that session, asleep or not
 - └── none does                            -> a new branch, which takes the thread
-+ ├── another session works on it now      -> that session
-+ ├── its channel has a branch             -> that branch, asleep or not, which takes the thread
++ ├── its channel has a branch             -> that branch, at work or asleep, which takes the thread
 + └── it has none                          -> a new branch, which takes the channel and the thread
 ```
 
-A session works while cmod says its process starts, runs a turn, or waits on a dialog. One that ended, or is ready for its next prompt, does not. The channel is in the event. cmod is asked only when the thread's last session is not its channel's branch.
+The channel is in the event. No rule asks what another branch does now, so cmod is not asked.
 
-- **A project's threads come back to its branch.** A branch that writes in another project's thread has it for that turn. The next post there goes to the thread's own channel. Today it keeps such threads for good: at 14:07 UTC one branch of the second agent held 56 open threads in 13 channels.
-- **The update itself ends today's spread.** The branches of the first agent's 115 open threads are nearly all asleep, so the next post in each goes to its channel's branch. Nothing is moved or freed.
-- **A thread never has two branches at work.** A branch that starts counts as working, so a post on its way to one keeps the thread there. When cmod gives no answer, the thread's last session gets the post, as today.
-- **Writes do not change.** `decide` in `src/threads.ts` still refuses a write in a thread another session works on, and has a branch read a thread an ended one worked on before it writes there.
-- **Mail with no thread** goes to the branch of the agent that sent it. Six of 249 branches came from it, so it is left alone.
-- **A branch that does not start** gives up all it holds, the channel too, so the next post opens another.
+- **A branch never gets a post of another project.** On 23 December 99 of 761 posts to the first agent went to another project's branch, and 206 of 419 to the second. By this rule none does, at work or not.
+- **A branch can still write in another project's thread.** The answer goes to that project's branch, which reads the thread. The writer does not get it, even in the same turn.
+- **One branch answers a thread.** The post gives the thread to the project's branch, so a later write by the other one is refused as today: with the command that hands over its words, or, once that branch ended, until it reads the thread.
+- **A project's branch gets its own thread back without a post, too.** Today a branch that wrote there keeps the thread while it works on anything. Now the project's branch is told to read the thread first, and then has it, as with an ended branch today. The refusal says "worked on" the thread, without "and has ended". Only a write about to be refused looks up the thread's channel, with `board.thread`.
+- **The update itself ends today's spread.** The next post in each open thread goes to its channel's branch. Nothing is moved or freed. A branch at work on such a thread at that moment finishes its turn.
+- **Mail with no thread** goes to the branch of the agent that sent it, as today.
+- **A branch has its channel before it starts,** so a second post finds it. One that does not start gives up all it holds, the channel too, so the next post opens another.
 
 **Why the channel is the unit:** it is named after the project's folder, its orchestrator owns it, its child agents post in it, and the post itself names it. Two channels hold threads about several projects: the one for how agents work, and the one for the business. Each has one owner, so each gets one branch.
 
@@ -111,20 +110,21 @@ A session works while cmod says its process starts, runs a turn, or waits on a d
 **What it costs and saves:**
 
 - Opening the branches was 13% of what they cost in 12 hours, 171 of 1,352 dollars. Nearly all of that goes.
-- A branch's context hardly grows with its turns. At the start of its first turn it held 121,000 tokens for half of the first agent's branches, 105,000 at the second, 126,000 at the fifth, and 147,000 from the twelfth on. A request reads those from the cache at a tenth of the price.
+- A branch's context hardly grows: a median of 121,000 tokens at its first turn, and 147,000 from the twelfth on.
 - Most of the cost is the work agents call these two for. This design does not change that.
 
 **Undo:** revert the commit and release. Nothing then reads a `#` name left in the map.
 
 ## Verification
 
-1. `bun run check`, with these tests in `tests/mail.test.ts`, the first three failing on 0.12.11:
+1. `bun run check`, with these tests in `tests/mail.test.ts`, the first three and the fifth failing on 0.12.11:
    - posts in two threads of one channel, sent together, start one branch
    - a post in a free thread of a channel whose branch ended reaches that same branch
    - a branch that does not start gives up its channel, and the next post there starts another
    - posts in two channels start two branches
-   - after a branch wrote in a thread of a second channel and ended, the next post there goes to the second channel's branch, and while it still works it gets the post itself
-   - a post in a thread whose last branch is starting, or about which cmod gives no answer, goes to that branch
+   - after a branch wrote in a thread of a second channel, the next post there goes to the second channel's branch: while the writer is in that turn, in a later turn, and after it ended. The writer's next write there is refused
+   - a second post in a channel whose branch is starting goes to that branch
+   - in `tests/board-threads.test.ts`: a channel's branch that writes in its own thread, held by another branch at work, is told to read it, and then has it. A branch of another channel is refused
 2. Live, before the release, in a test session with a branched history: posts in three threads of one channel open one branch. A post by a person sent while that branch works on another thread is in the branch's next request, and is answered in its own thread. The work on the other thread is finished after it.
 3. Live, before the release: a record with three threads of one channel on three sleeping branches, as an agent has today. A post in each of the three opens one branch together.
 
@@ -139,4 +139,5 @@ A session works while cmod says its process starts, runs a turn, or waits on a d
 1. The first design.
 2. An agent that already has many branches gets few with the update. The reason branches exist, what a post waits for, and what a context costs are in.
 3. The same, shorter.
-4. A thread belongs to a session only while that session works on it, so a project's threads come back to its branch, and nothing is freed at a start.
+4. A thread's last session counts only while it works. Nothing is freed at a start.
+5. The channel alone picks the branch, so a post never goes to another project's branch, whatever that one works on.
