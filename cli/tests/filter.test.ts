@@ -219,6 +219,27 @@ test('every request of a turn reads the same view, so the cache holds', async ()
   expectValidRoles(sent.messages)
 })
 
+test('a rule corrected in an earlier turn follows the view in every later turn, and leaves the start and the view as they were', async () => {
+  const rule = (text: string): string => `Contents of /rules/tone.md (the person's instructions for all projects):\n\n${text}`
+  const start = { type: 'text', text: `<system-reminder>\nThe instructions are shown below.\n\n${rule('Be formal.')}\n</system-reminder>` }
+  const correction = { type: 'text', text: `<system-reminder>\nEach replaces its earlier copy:\n\n${rule('Be brief.')}\n</system-reminder>` }
+  const turn = (text: string, ...context: object[]) => ({ role: 'user', content: [...context, { type: 'text', text }] })
+  const answer = { role: 'assistant', content: [{ type: 'text', text: 'ok' }] }
+  const opening = async (...corrections: object[]): Promise<Block[]> => {
+    const { filter } = setup()
+    const messages = [turn('say hi', start), SESSION_START, answer, turn('fix it', ...corrections), answer, turn('next')]
+    for (const [id, count] of [['r1', 2], ['r2', 4]] as const) {
+      await filter.request(DEVICE, { id, path: '/v1/messages', headers: HEADERS, body: body(messages.slice(0, count)) })
+      reply(filter, id, 'ok')
+    }
+    const sent = await filter.request(DEVICE, { id: 'r3', path: '/v1/messages', headers: HEADERS, body: body(messages) })
+    return (sent.body as { messages: { content: Block[] }[] }).messages[0]!.content
+  }
+  const plain = await opening()
+  expect(plain.map((block) => block['text'])).toEqual([start.text, 'SessionStart hook additional context: memory', '<chat>\n0+1|user: say hi\n1+1|claude: ok\n2+1|user: fix it\n3+1|claude: ok\n', '</chat>', `device: ${DEVICE}`, 'next'])
+  expect(await opening(correction)).toEqual([...plain.slice(0, 4), correction, ...plain.slice(4)])
+})
+
 test('a whole 4-line block carries the cache mark, and the open block the end tag', async () => {
   const { filter, chat } = setup()
   for (let k = 0; k < 6; k += 1) chat.log('user', `message ${k}`)

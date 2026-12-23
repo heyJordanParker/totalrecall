@@ -2,6 +2,7 @@ import type { Branches } from './branches.ts'
 import type { Chat } from './chat.ts'
 import type { Compactor } from './compactor.ts'
 import { blocksOf, instructionsAt, isCompaction, isContext, itemsOf, opensContext, saidText, senderName, turnStart, type ApiMessage, type Item, type Sender } from './history.ts'
+import { changedSince } from './instructions.ts'
 import { Accumulator, type Block, type StreamEvent } from './pool.ts'
 import { SYSTEM } from './prompt.ts'
 import { CACHE, chatBlocks, mark, markedEnd, unmarked, type CacheMark, type Place } from './render.ts'
@@ -337,7 +338,7 @@ export class Filter {
     const places: Place[] = instructions.length === 0 ? [] : [{ message: 0, block: instructions.length - 1 }]
     if (view.marked >= 0) places.push({ message: 0, block: instructions.length + view.marked })
     const here = { type: 'text', text: `device: ${device}${agent === undefined ? '' : `\nagent: ${agent}`}${branches}` }
-    const out: { role: string; content: Block[] }[] = [{ role: 'user', content: [...instructions, ...view.blocks, here, ...turn] }]
+    const out: { role: string; content: Block[] }[] = [{ role: 'user', content: [...instructions, ...view.blocks, ...changedSince(messages, at, start), here, ...turn] }]
     for (const message of joined(rest)) {
       const previous = out.at(-1)!
       if (previous.role === message.role && message.role !== 'assistant') previous.content.push(...blocksOf(message))

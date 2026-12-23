@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.9]
+
+### Fixed
+- A rule you change stays changed. A running session with recall followed the new text for one turn, then went back to the text from its start, with nothing that showed it. Now every later turn holds each instruction file that changed, each file that is gone, and each rule a mod sent, until the session compacts.
+
 ## [0.12.8]
 
 ### Fixed
