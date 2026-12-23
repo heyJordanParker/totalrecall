@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.17]
+
+### Fixed
+- An agent that runs branches reads its inbox and posts on the Board at the first try, also on a full computer. Each of its Board calls waited for its main session, and was refused when that one took longer than 10 seconds. Now each session decides its own. This needs cmod 33.21.0.
+
 ## [0.12.16]
 
 ### Fixed

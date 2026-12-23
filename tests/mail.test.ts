@@ -3,7 +3,7 @@ import { agents, fs, Note, Prompt, Reply, SessionId, sessions } from '../node_mo
 import type { FakeProvider, TestedMod } from '../node_modules/@cmodjs/core/testing.js'
 import type { TotalrecallState } from '../src/state.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
-import { cleanUp, AGENT, records, setup, MAIL, boardMail, PERSON, posted, starts, branched } from './kit.js'
+import { cleanUp, AGENT, records, setup, MAIL, boardMail, PERSON, posted, starts, branched, documents } from './kit.js'
 
 afterEach(cleanUp)
 
@@ -138,7 +138,7 @@ test('mail with no reply link from an agent the branched session wrote to in an 
 
 test('a reply to a branch that went to sleep before a reload resumes that branch instead of forking a new one', async () => {
   const { tested } = await branched({
-    state: { session: { conversations: { reviewer: 'child' } } },
+    stored: documents({ reviewer: 'child' }),
     sessions: [{ id: 'child', isRunning: false, metadata: { totalrecall: { memory: 'user', history: 'branched' } } }],
     mail: [{ id: 3, session: SessionId.parse('reviewer'), from: SessionId.parse('test-session'), sender: SessionId.parse('child'), text: 'Shipped.' }],
   })
@@ -205,11 +205,12 @@ test('a branch that fails to start is logged, and the next mail from that agent 
 })
 
 test('mail from another agent gets a branch of its own', async () => {
-  const { tested } = await branched({ sessions: [{ id: 'php', agent: 'ag_php', isRunning: true }, { id: 'shop', agent: 'ag_shop', isRunning: true }] })
+  const { tested, stored } = await branched({ sessions: [{ id: 'php', agent: 'ag_php', isRunning: true }, { id: 'shop', agent: 'ag_shop', isRunning: true }] })
   const php = (await tested.raise.beforeMail({ ...MAIL, from: 'php', fromTitle: 'php' } as never)) as { session: SessionId }
   const shop = (await tested.raise.beforeMail({ ...MAIL, id: 8, from: 'shop', fromTitle: 'shop' } as never)) as { session: SessionId }
+  await tested.settle()
   expect(shop.session).not.toBe(php.session)
-  expect(tested.state.session.conversations).toEqual({ ag_php: String(php.session), ag_shop: String(shop.session) })
+  expect(stored.holders()).toEqual({ ag_php: String(php.session), ag_shop: String(shop.session) })
 })
 
 test('mail from a worker an agent started reaches the branch working for that agent', async () => {
@@ -240,14 +241,14 @@ test('two posts by a person and one by an agent in one Board thread, sent togeth
 const sessionOf = (answer: unknown): string => (answer as { session: string }).session
 
 test('posts in two threads of one channel, sent together, start one branch, which is never the branch that answers their author’s mail', async () => {
-  const { tested } = await branched({ sessions: [{ id: 'php', agent: 'ag_php', isRunning: true }] })
+  const { tested, stored } = await branched({ sessions: [{ id: 'php', agent: 'ag_php', isRunning: true }] })
   const mailed = await tested.raise.beforeMail({ ...MAIL, from: 'php', fromTitle: 'php' } as never)
   const [first, second] = await Promise.all([posted(8, 'php-1', 'Rev 2 is up.', { profile: 'php' }), posted(9, 'php-2', 'Rev 5 is up.', { profile: 'php' })].map((mail) => tested.raise.beforeMail(mail)))
   await tested.settle()
   expect(second).toEqual(first)
   expect(sessionOf(first)).not.toBe(sessionOf(mailed))
   expect(starts(tested)).toBe(2)
-  expect(tested.state.session.conversations).toEqual({ ag_php: sessionOf(mailed), '#php': sessionOf(first), 'php-1': sessionOf(first), 'php-2': sessionOf(first) })
+  expect(stored.holders()).toEqual({ ag_php: sessionOf(mailed), '#php': sessionOf(first), 'php-1': sessionOf(first), 'php-2': sessionOf(first) })
 })
 
 test('posts in two channels start two branches', async () => {
@@ -282,12 +283,12 @@ test('a second post in a channel goes to its branch while that branch still star
 })
 
 test('a branch that fails to start gives up its channel, and the next post there starts another', async () => {
-  const { tested } = await branched()
+  const { tested, stored } = await branched()
   const { asked, restore } = startingWith(async () => Promise.reject(new Error('the computer has no room')))
   try {
     await tested.raise.beforeMail(posted(8, 'php-1', 'Is this past due?'))
     await tested.settle()
-    expect(tested.state.session.conversations).toEqual({})
+    expect(stored.holders()).toEqual({})
     await tested.raise.beforeMail(posted(9, 'php-2', 'And this one?'))
     await tested.settle()
     expect(asked).toHaveLength(2)
@@ -297,7 +298,7 @@ test('a branch that fails to start gives up its channel, and the next post there
 })
 
 test('three threads of one channel that three branches held before are answered by one new branch', async () => {
-  const { tested } = await branched({ state: { session: { conversations: { 'php-1': 'one', 'php-2': 'two', 'php-3': 'three' } } } })
+  const { tested } = await branched({ stored: documents({ 'php-1': 'one', 'php-2': 'two', 'php-3': 'three' }) })
   const answers = await Promise.all(['php-1', 'php-2', 'php-3'].map((thread, k) => tested.raise.beforeMail(posted(8 + k, thread, 'Is this past due?'))))
   await tested.settle()
   expect(new Set(answers.map(sessionOf)).size).toBe(1)
@@ -348,4 +349,38 @@ test('a reply asks cmod once for the mail it answers, so routing it waits on one
   await tested.raise.beforeMail({ ...MAIL, replyTo: 3, text: 'The 0.7 notes.' } as never)
   const methods = tested.calls.slice(calls).flatMap(({ call, args }) => (call === 'cmod.call' ? [(args[0] as { method: string; input?: { id?: number } }).method + (JSON.stringify((args[0] as { input?: unknown }).input ?? '').includes('"id":3') ? ':3' : '')] : []))
   expect(methods.filter((method) => method.endsWith(':3'))).toHaveLength(1)
+})
+
+test('a post reaches its channel’s branch while cmod answers nothing about who works where, and the thread is given to that branch once it does', async () => {
+  const { tested, stored } = await branched({ stored: documents({ '#php': 'one' }) })
+  const { get } = stored.methods
+  const answers = Promise.withResolvers<void>()
+  stored.methods.get = async (...asked) => answers.promise.then(() => get(...asked))
+  expect(await tested.raise.beforeMail(posted(8, 'php-1', 'Is this past due?'))).toEqual({ session: SessionId.parse('one') })
+  expect(stored.holders()).toEqual({ '#php': 'one' })
+  answers.resolve()
+  await tested.settle()
+  expect(stored.holders()).toEqual({ '#php': 'one', 'php-1': 'one' })
+})
+
+test('a branch’s channel is stored before the branch starts', async () => {
+  const { tested, stored } = await branched()
+  const { put } = stored.methods
+  const answers = Promise.withResolvers<void>()
+  stored.methods.put = async (...asked) => answers.promise.then(() => put(...asked))
+  const branch = await tested.raise.beforeMail(posted(8, 'php-1', 'Is this past due?'))
+  await tested.settle()
+  expect(starts(tested)).toBe(0)
+  answers.resolve()
+  await tested.settle()
+  expect(starts(tested)).toBe(1)
+  expect(stored.holders()).toEqual({ '#php': sessionOf(branch), 'php-1': sessionOf(branch) })
+})
+
+test('a holder cmod does not store is logged, and the message still reaches its branch', async () => {
+  const { tested, stored } = await branched({ stored: documents({ '#php': 'one' }) })
+  stored.methods.put = async () => Promise.reject(new Error('the disk is full'))
+  expect(await tested.raise.beforeMail(posted(8, 'php-1', 'Is this past due?'))).toEqual({ session: SessionId.parse('one') })
+  await tested.settle()
+  expect(tested.shown.debug.join('\n')).toContain('did not store which session works on php-1: the disk is full')
 })
