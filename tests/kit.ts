@@ -139,8 +139,10 @@ export const MAIL = { id: 7, session: 'test-session', from: 'reviewer', fromTitl
 export const boardMail = (id: number, event: object) => ({ ...MAIL, id, from: null, fromTitle: null, text: `<board-event>${JSON.stringify(event)}</board-event>` }) as never
 export const PERSON = { actor: 'person', principal: 'person' }
 
+export const channelOf = (thread: string): string => thread.split('-')[0]!
+
 export const posted = (id: number, thread: string, text: string, by: object = PERSON) =>
-  boardMail(id, { type: 'message.posted', payload: { by }, message: { id: `${thread}-${id}`, thread, re: thread, text } })
+  boardMail(id, { type: 'message.posted', payload: { by }, message: { id: `${thread}-${id}`, channel: channelOf(thread), thread, re: thread, text } })
 
 export const starts = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>): number =>
   tested.calls.filter(({ call, args }) => call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:start').length

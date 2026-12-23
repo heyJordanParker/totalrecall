@@ -2,7 +2,7 @@ import { afterEach, expect, test } from 'bun:test'
 import { Note, Prompt, SessionId, sessions } from '../node_modules/@cmodjs/core/mod.js'
 import type { FakeProvider, TestedMod } from '../node_modules/@cmodjs/core/testing.js'
 import type { TotalrecallState } from '../src/state.js'
-import { cleanUp, records, setup, posted, starts, branched } from './kit.js'
+import { cleanUp, records, setup, posted, starts, branched, channelOf } from './kit.js'
 
 afterEach(cleanUp)
 
@@ -10,7 +10,7 @@ const BOARD = {
   name: 'cmod/Board',
   mod: 'cmod',
   program: 'cmod',
-  methods: { thread: async (_session: string, id: string) => ({ message: { id, labels: {} }, replies: [], cursor: '' }) },
+  methods: { thread: async (_session: string, id: string) => ({ message: { id, channel: channelOf(id), labels: {} }, replies: [], cursor: '' }) },
 }
 
 const asked = async (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>, session: string, method: string, ...args: unknown[]): Promise<unknown> =>
@@ -48,7 +48,7 @@ test('a branched session that restarts while it holds a thread sends the next po
   const { session: branch } = (await tested.raise.beforeMail(posted(8, 'php-1', 'Rev 2 closes the gap.'))) as { session: string }
   await tested.settle()
   expect(starts(tested)).toBe(1)
-  expect(tested.state.session.conversations).toEqual({ 'php-1': branch, 'php-2': 'one' })
+  expect(tested.state.session.conversations).toEqual({ '#php': branch, 'php-1': branch, 'php-2': 'one' })
   expect(branch).not.toBe('test-session')
 })
 
@@ -70,7 +70,7 @@ const heldBy = (one: object) =>
   branched({ providers: [BOARD], sessions: [{ id: 'one', ...one }, { id: 'two', isRunning: true }, { id: 'three', isRunning: true }], state: { session: { conversations: { 'php-1': 'one' } } } })
 
 const ENDED = { isRunning: false }
-const READ_FIRST = { refuse: 'Another branch of you worked on #php-1 and has ended. Read it with cmod board read php-1, and it is yours. Then write what it still lacks.' }
+const READ_FIRST = { refuse: 'Another branch of you worked on #php-1. Read it with cmod board read php-1, and it is yours. Then write what it still lacks.' }
 const HAND_OVER = { refuse: 'another branch of you works on #php-1. Hand it your words: cmod sessions send one "<your words>"' }
 
 test('a label and a reply in the thread of an ended branch are both refused until the branch that writes them reads the thread', async () => {
@@ -80,12 +80,34 @@ test('a label and a reply in the thread of an ended branch are both refused unti
   expect(await labelThenReply(tested, 'two')).toEqual([undefined, undefined])
 })
 
-test('the next post in the thread of an ended branch reaches the branch that took the thread', async () => {
-  const { tested } = await heldBy(ENDED)
-  await labelThenReply(tested, 'two')
-  await read(tested, 'two')
-  expect(await tested.raise.beforeMail(posted(8, 'php-1', 'Answer me.'))).toEqual({ session: SessionId.parse('two') })
+const projects = (one: object) =>
+  branched({ providers: [BOARD], sessions: [{ id: 'one', ...one }, { id: 'two', isRunning: true }], state: { session: { conversations: { '#shop': 'one', '#php': 'two' } } } })
+
+test.each([['while it is in that turn', { isRunning: true, process: { status: 'running' } }], ['while it is in a later one', { isRunning: true, process: { status: 'ready' } }], ['after it ended', ENDED]])('a post in a thread of its own project reaches that project’s branch though another branch wrote there last, %s, and that one’s next write is refused', async (_, one) => {
+  const { tested } = await projects(one)
+  records({ one })
+  expect(await asked(tested, 'one', 'reply', 'php-1', { text: 'Does this touch the shop?' })).toBeUndefined()
+  expect(await tested.raise.beforeMail(posted(8, 'php-1', 'It does not.'))).toEqual({ session: SessionId.parse('two') })
+  expect(await asked(tested, 'one', 'reply', 'php-1', { text: 'Then I go on.' })).toEqual({ refuse: HAND_OVER.refuse.replace('send one', 'send two') })
   expect(starts(tested)).toBe(0)
+})
+
+test('a project’s branch that writes in its own thread, held by a branch at work, is told to read it, and then has it', async () => {
+  const { tested } = await projects({ isRunning: true })
+  await asked(tested, 'one', 'reply', 'php-1', { text: 'Does this touch the shop?' })
+  expect(await labelThenReply(tested, 'two')).toEqual([READ_FIRST, READ_FIRST])
+  expect(await read(tested, 'two')).toBeUndefined()
+  expect(await labelThenReply(tested, 'two')).toEqual([undefined, undefined])
+  expect(tested.state.session.conversations['php-1']).toBe('two')
+})
+
+test('a branch that writes in another project’s thread, held by that project’s branch at work, is refused, also after a read', async () => {
+  const { tested } = await projects({ isRunning: true })
+  await asked(tested, 'two', 'reply', 'php-1', { text: 'On it.' })
+  const handOver = { refuse: HAND_OVER.refuse.replace('send one', 'send two') }
+  expect(await labelThenReply(tested, 'one')).toEqual([handOver, handOver])
+  await read(tested, 'one')
+  expect(await labelThenReply(tested, 'one')).toEqual([handOver, handOver])
 })
 
 test('the branched session takes the thread of an ended branch by reading it too, and gives it up when its turn ends', async () => {

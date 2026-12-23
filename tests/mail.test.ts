@@ -8,7 +8,7 @@ import { cleanUp, AGENT, records, setup, MAIL, boardMail, PERSON, posted, starts
 afterEach(cleanUp)
 
 const unblocked = (id: number, thread: string) =>
-  boardMail(id, { type: 'task.unblocked', payload: { id: thread, thread, by: PERSON }, message: { id: thread, thread, re: null, text: 'Ship the release notes' } })
+  boardMail(id, { type: 'task.unblocked', payload: { id: thread, thread, by: PERSON }, message: { id: thread, channel: 'php', thread, re: null, text: 'Ship the release notes' } })
 
 test('mail right after an agent file change routes on the agent’s recall it had, and the next mail on the changed one, so no mail waits for the agent files to be read', async () => {
   const ticks: (() => unknown)[] = []
@@ -237,13 +237,72 @@ test('two posts by a person and one by an agent in one Board thread, sent togeth
   expect(starts(tested)).toBe(1)
 })
 
-test('a Board post reaches its thread’s own branch, never the branch that answers its author’s mail or another thread', async () => {
+const sessionOf = (answer: unknown): string => (answer as { session: string }).session
+
+test('posts in two threads of one channel, sent together, start one branch, which is never the branch that answers their author’s mail', async () => {
   const { tested } = await branched({ sessions: [{ id: 'php', agent: 'ag_php', isRunning: true }] })
   const mailed = await tested.raise.beforeMail({ ...MAIL, from: 'php', fromTitle: 'php' } as never)
-  const first = await tested.raise.beforeMail(posted(8, 'php-1', 'Rev 2 is up.', { profile: 'php' }))
-  const second = await tested.raise.beforeMail(posted(9, 'php-2', 'Rev 5 is up.', { profile: 'php' }))
+  const [first, second] = await Promise.all([posted(8, 'php-1', 'Rev 2 is up.', { profile: 'php' }), posted(9, 'php-2', 'Rev 5 is up.', { profile: 'php' })].map((mail) => tested.raise.beforeMail(mail)))
   await tested.settle()
-  expect(new Set([mailed, first, second].map((answer) => (answer as { session: string }).session)).size).toBe(3)
+  expect(second).toEqual(first)
+  expect(sessionOf(first)).not.toBe(sessionOf(mailed))
+  expect(starts(tested)).toBe(2)
+  expect(tested.state.session.conversations).toEqual({ ag_php: sessionOf(mailed), '#php': sessionOf(first), 'php-1': sessionOf(first), 'php-2': sessionOf(first) })
+})
+
+test('posts in two channels start two branches', async () => {
+  const { tested } = await branched()
+  const php = await tested.raise.beforeMail(posted(8, 'php-1', 'Is this past due?'))
+  const shop = await tested.raise.beforeMail(posted(9, 'shop-1', 'Is this past due?'))
+  await tested.settle()
+  expect(sessionOf(shop)).not.toBe(sessionOf(php))
+  expect(starts(tested)).toBe(2)
+})
+
+test('a post in a free thread of a channel whose branch ended reaches that same branch, woken', async () => {
+  const { tested } = await branched()
+  const first = (await tested.raise.beforeMail(posted(8, 'php-1', 'Is this past due?'))) as { session: SessionId }
+  await tested.settle()
+  await (await sessions.get(first.session)).end()
+  expect(await tested.raise.beforeMail(posted(9, 'php-2', 'And this one?'))).toEqual(first)
+  expect(starts(tested)).toBe(1)
+})
+
+test('a second post in a channel goes to its branch while that branch still starts', async () => {
+  const { tested } = await branched()
+  const { asked, restore } = startingWith(() => new Promise(() => undefined))
+  try {
+    const first = await tested.raise.beforeMail(posted(8, 'php-1', 'Is this past due?'))
+    await tested.settle()
+    expect(await tested.raise.beforeMail(posted(9, 'php-2', 'And this one?'))).toEqual(first)
+    expect(asked).toEqual([sessionOf(first)])
+  } finally {
+    restore()
+  }
+})
+
+test('a branch that fails to start gives up its channel, and the next post there starts another', async () => {
+  const { tested } = await branched()
+  const { asked, restore } = startingWith(async () => Promise.reject(new Error('the computer has no room')))
+  try {
+    await tested.raise.beforeMail(posted(8, 'php-1', 'Is this past due?'))
+    await tested.settle()
+    expect(tested.state.session.conversations).toEqual({})
+    await tested.raise.beforeMail(posted(9, 'php-2', 'And this one?'))
+    await tested.settle()
+    expect(asked).toHaveLength(2)
+  } finally {
+    restore()
+  }
+})
+
+test('three threads of one channel that three branches held before are answered by one new branch', async () => {
+  const { tested } = await branched({ state: { session: { conversations: { 'php-1': 'one', 'php-2': 'two', 'php-3': 'three' } } } })
+  const answers = await Promise.all(['php-1', 'php-2', 'php-3'].map((thread, k) => tested.raise.beforeMail(posted(8 + k, thread, 'Is this past due?'))))
+  await tested.settle()
+  expect(new Set(answers.map(sessionOf)).size).toBe(1)
+  expect(['one', 'two', 'three']).not.toContain(sessionOf(answers[0]))
+  expect(starts(tested)).toBe(1)
 })
 
 test('a child’s report reaches its branched session as a note, which starts no turn', async () => {
