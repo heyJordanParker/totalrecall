@@ -1,4 +1,4 @@
-import { blocksOf, withoutMail, type ApiMessage } from './history.ts'
+import { blocksOf, mailOnly, withoutMail, type ApiMessage } from './history.ts'
 import { LISTS, differenceOf, piecesOf, type List } from './lists.ts'
 import type { Block } from './pool.ts'
 
@@ -93,7 +93,7 @@ const wholeLists = (parts: readonly Part[]): Map<List, Part> => {
 
 const startEnd = (messages: readonly ApiMessage[], at: number): number => (messages[at + 1]?.role === 'system' ? at + 2 : at + 1)
 
-const sentBefore = (messages: readonly ApiMessage[], at: number, start: number): Part[] => partsOf(sentIn(messages, at, Math.max(startEnd(messages, at), start)))
+export const sentBefore = (messages: readonly ApiMessage[], at: number, start: number): Part[] => partsOf(sentIn(messages, at, Math.max(startEnd(messages, at), start)))
 
 const changesIn = (messages: readonly ApiMessage[], at: number, start: number) => {
   const from = startEnd(messages, at)
@@ -107,7 +107,7 @@ const changesIn = (messages: readonly ApiMessage[], at: number, start: number) =
     if (last.get(part.source) !== part.text && !wholes.has(part)) newest.set(part.key, part)
     last.set(part.source, part.text)
   }
-  return { sent, newest, last, late: [...whole.values()].filter((part) => !begun.includes(part)) }
+  return { sent, newest, last, whole, late: [...whole.values()].filter((part) => !begun.includes(part)) }
 }
 
 const changedSince = ({ sent, newest }: ReturnType<typeof changesIn>, rules?: Rules): Block[] =>
@@ -116,19 +116,19 @@ const changedSince = ({ sent, newest }: ReturnType<typeof changesIn>, rules?: Ru
     return kept.length === 0 ? [] : [reminder([words, ...kept.map(({ key, text }) => (rules?.files.get(key) === text ? `Contents of ${key}: the copy before the chat, which replaces every earlier one.` : text))])]
   })
 
-export const rulesOf = (messages: readonly ApiMessage[], at: number, start: number): Rules | undefined => {
+export const rulesOf = (messages: readonly ApiMessage[], at: number, sent: readonly Part[]): Rules | undefined => {
   const opening = blocksOf(messages[at]!).map(startFiles).find((sent) => sent !== undefined)
   if (opening === undefined) return undefined
   const files = new Map<string, string>()
-  for (const { key, text } of sentBefore(messages, at, start).filter(isFile)) {
+  for (const { key, text } of sent.filter(isFile)) {
     if (KIND.test(text)) files.set(key, text)
     else if (!text.startsWith('Contents of')) files.delete(key)
   }
   return { words: opening.words, files }
 }
 
-export const listsOf = (messages: readonly ApiMessage[], at: number, start: number): Lists =>
-  new Map([...wholeLists(sentBefore(messages, at, start))].map(([list, { text }]) => [list, text]))
+export const listsOf = (sent: readonly Part[]): Lists =>
+  new Map([...wholeLists(sent)].map(([list, { text }]) => [list, text]))
 
 export const toolsRun = (messages: readonly ApiMessage[], at: number, start: number): number =>
   messages.slice(at, start).flatMap(blocksOf).filter(({ type }) => type === 'tool_result').length
@@ -146,7 +146,13 @@ const ownStart = (block: Block, lists: ReadonlySet<string>, isLogged: (key: stri
   return [kept === text ? block : reminded === undefined ? { ...block, text: kept } : reminder([kept])]
 }
 
-export const arranged = (instructions: Block[], messages: readonly ApiMessage[], at: number, start: number, shared: Shared | undefined, isLogged: (key: string) => boolean): { readonly before: Block[]; readonly after: Block[] } => {
+const mailLeft = (block: Block, lists: ReadonlySet<string>, isLogged: (key: string) => boolean): Block[] => {
+  if (block.type !== 'text' || ownStart(block, lists, () => true).length === 0) return ownStart(block, lists, isLogged)
+  const mail = mailOnly(String(block['text']), isLogged)
+  return mail.length === 0 ? [] : [reminder(mail)]
+}
+
+export const arranged = (instructions: Block[], messages: readonly ApiMessage[], at: number, start: number, shared: Shared | undefined, isLogged: (key: string) => boolean, hasBranches = true): { readonly before: Block[]; readonly after: Block[] } => {
   const changes = changesIn(messages, at, start)
   if (shared === undefined) return { before: [...instructions, ...changes.late.map(({ text }) => reminder([text]))], after: changedSince(changes) }
   const { rules, lists } = shared
@@ -155,10 +161,13 @@ export const arranged = (instructions: Block[], messages: readonly ApiMessage[],
   const unlike = opening.flatMap((sent) => sent?.parts ?? []).filter(({ key, text }) => !changes.newest.has(key) && changes.last.get(key) === text && rules.files.get(key) !== text)
   const gone = [...rules.files.keys()].filter((path) => !changes.last.has(path))
   const differing = [...unlike.map(({ text }) => text), ...gone.map((path) => `Instructions no longer present: ${path}`)]
-  const mine = listsOf(messages, at, start)
-  const other = [...words, ...(differing.length === 0 ? [] : [REPLACES, ...differing]), ...[...lists].flatMap(([list, text]) => differenceOf(list, text, mine.get(list))), ...[...mine].flatMap(([list, text]) => (lists.has(list) ? [] : [text]))]
+  const mine = new Map([...changes.whole].map(([list, { text }]) => [list, text]))
+  const other = [...words, ...(differing.length === 0 ? [] : [REPLACES, ...differing]), ...[...lists].flatMap(([list, text]) => (hasBranches || mine.has(list) ? differenceOf(list, text, mine.get(list)) : [])), ...[...mine].flatMap(([list, text]) => (lists.has(list) ? [] : [text]))]
+  const own = instructions.filter((_, index) => opening[index] === undefined)
+  const sent = new Set(mine.values())
+  const isInChat = start === at ? (): boolean => false : isLogged
   return {
-    before: [reminder([rules.words, ...rules.files.values()]), ...[...lists.values()].map((text) => reminder([text]))],
-    after: [...(other.length === 0 ? [] : [reminder(other)]), ...instructions.filter((_, index) => opening[index] === undefined).flatMap((block) => ownStart(block, new Set(mine.values()), start === at ? () => false : isLogged)), ...changedSince(changes, rules)],
+    before: [reminder([rules.words, ...rules.files.values()]), ...[...lists.values()].map((text) => reminder([text])), ...(hasBranches ? [] : own.flatMap((block) => ownStart(block, sent, () => true)))],
+    after: [...(other.length === 0 ? [] : [reminder(other)]), ...own.flatMap((block) => (hasBranches ? ownStart : mailLeft)(block, sent, isInChat)), ...changedSince(changes, rules)],
   }
 }

@@ -78,6 +78,8 @@ const mailKey = (whole: string): string => `mail:${hash(whole)}`
 
 export const withoutMail = (text: string, isLogged: (key: string) => boolean): string => text.replace(MAIL, (whole) => (isLogged(mailKey(whole)) ? '' : whole))
 
+export const mailOnly = (text: string, isLogged: (key: string) => boolean): string[] => [...text.matchAll(MAIL)].flatMap(([whole]) => (isLogged(mailKey(whole)) ? [] : [whole]))
+
 const mailIn = (texts: readonly string[]): Item[] =>
   texts.flatMap((text) =>
     [...text.matchAll(MAIL)].map(([whole, attributes, body]) => {

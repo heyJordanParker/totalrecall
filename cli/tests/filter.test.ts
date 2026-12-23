@@ -364,6 +364,48 @@ test('branches with the same rules send the same text before the view, and each 
   expect(second.after).toEqual([...own('b').context!.map((text) => String(reminder(text)['text'])), 'SessionStart hook additional context: b'])
 })
 
+const MAILED = 'Note from the cmod plugin, not from the user:\n<cmod-message id="7" from="s2">\nShip it.\n</cmod-message>'
+const SURFACED = { type: 'text', text: 'The cmod plugin sent a message:\nMessage 7: Ship it.\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns, and it starts this turn in the user’s place.' }
+const EMPTIED = { role: 'user', content: [{ type: 'text', text: '<chat>\n0+1|user: say hi\n</chat>' }] }
+const STATUS = '# gitStatus\nOn branch main'
+const alone = (ask: ReturnType<typeof branching>, messages: readonly unknown[]) => ask('main', messages, 'main', false)
+const beforeEmptying = [...started({ context: [STATUS], hooks: LISTS }), typed('next')]
+const mailedAfterEmptying = [EMPTIED, { role: 'user', content: [reminder(MAILED), { type: 'text', text: shownFiles(RULES) }, reminder(STATUS), SURFACED] }]
+
+test('a session without branches keeps its files, lists, and notes before the chat through a /compact that a message ends, and the message follows the chat', async () => {
+  const ask = branching()
+  const before = await alone(ask, beforeEmptying)
+  expect(before.front).toEqual([shownFiles(RULES), ...LISTS.split('\n\nWhile')[0]!.split(/\n\n(?=Available|The following skills)/).map((list) => String(reminder(list)['text'])), String(reminder(STATUS)['text']), 'While auto mode is active:\n\nKeep going.'])
+  expect(before.after).toEqual([])
+  const mailed = await alone(ask, mailedAfterEmptying)
+  expect(mailed.front).toEqual(before.front.slice(0, -1))
+  expect(mailed.after).toEqual([String(reminder(MAILED)['text'])])
+  const later = await alone(ask, [...mailedAfterEmptying, ANSWERED, { role: 'system', content: [{ type: 'text', text: LISTS }] }, typed('next')])
+  expect(later.front).toEqual(mailed.front)
+  expect(later.after).toEqual([])
+})
+
+test('a list that differs after a /compact leaves the start of a session without branches as it was, and its difference follows the chat', async () => {
+  const ask = branching()
+  await alone(ask, beforeEmptying)
+  const mailed = await alone(ask, mailedAfterEmptying)
+  const later = await alone(ask, [...mailedAfterEmptying, ANSWERED, { role: 'system', content: [{ type: 'text', text: LISTS.replace('- commit: Commits.', '- commit: Commits.\n- build: Builds.') }] }, typed('next')])
+  expect(later.front).toEqual(mailed.front)
+  expect(later.after).toEqual([String(reminder('In this session, these entries replace or join the list of Skills before the chat:\n\n- build: Builds.')['text'])])
+})
+
+test('a message beside a note in one reminder follows the chat, and the note stays before it', async () => {
+  const ask = branching()
+  const both = [EMPTIED, { role: 'user', content: [{ type: 'text', text: shownFiles(RULES) }, reminder(`${modNote('Keep it short.')}\n\n${MAILED}`), SURFACED] }]
+  const sent = await alone(ask, both)
+  expect(sent.front.join('')).toContain('Keep it short.')
+  expect(sent.front.join('')).not.toContain('Ship it.')
+  expect(sent.after.join('')).toContain('Ship it.')
+  const later = await alone(ask, [...both, ANSWERED, typed('next')])
+  expect(later.front).toEqual(sent.front)
+  expect(later.after.join('')).not.toContain('Ship it.')
+})
+
 test('a branch that got a correction and one that started with it send the same text before the view', async () => {
   const ask = branching()
   const fresh = await ask('main', [...started({ hooks: '' }), typed('next')])
@@ -1133,7 +1175,7 @@ test('a turn that read nothing from the cache since its session loaded a tool na
   const lines = logged.mock.calls.map(([line]) => String(line))
   logged.mockRestore()
   expect(lines).toEqual([
-    'totalrecall: a turn of s1 read 0 of 1000 tokens from the cache: no earlier turn since the program started',
+    'totalrecall: a turn of s1 read 0 of 1000 tokens from the cache: no earlier turn of this agent is known',
     'totalrecall: a turn of s1 read 0 of 1000 tokens from the cache, 0 min after the last: tools changed: added CronCreate',
   ])
 })

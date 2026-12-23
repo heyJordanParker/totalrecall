@@ -18,7 +18,7 @@ export class Sessions {
     mkdirSync(folder, { recursive: true })
   }
 
-  private path(history: string, kind: 'keys' | 'logged' | 'turn' | 'tools' = 'keys'): string {
+  private path(history: string, kind: 'keys' | 'logged' | 'turn' | 'tools' | 'asked' = 'keys'): string {
     return join(this.folder, `${encodeURIComponent(history)}.${kind}`)
   }
 
@@ -79,6 +79,15 @@ export class Sessions {
     const path = this.path(history, 'turn')
     if (turn === undefined) return rmSync(path, { force: true })
     replace(path, turnText(turn))
+  }
+
+  asked(history: string): string | undefined {
+    const path = this.path(history, 'asked')
+    return existsSync(path) ? readFileSync(path, 'utf8') : undefined
+  }
+
+  keepAsked(history: string, asked: string): void {
+    replace(this.path(history, 'asked'), asked)
   }
 
   tools(history: string): Tool[] {
