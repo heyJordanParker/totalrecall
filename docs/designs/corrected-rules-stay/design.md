@@ -2,15 +2,22 @@
 
 ## Problem
 
-Jordan corrects how agents work by changing a rule file. Claude Code sends a changed instruction file to a running session once, in the turn after the change, with the words "each replaces its earlier copy". Without recall that note stays in the conversation. With recall, `Filter.rewrite` keeps the instructions of the session's start and the turn's own messages, and from the turns between only the tool changes. So the next turn has the old text again, with nothing that shows it, until the session compacts.
+Jordan corrects how agents work by changing a rule. A running session gets the change once, in the turn after it. Without recall that text stays in the conversation. With recall, `Filter.rewrite` keeps the instructions of the session's start and the turn's own messages, and from the turns between only the tool changes. So the next turn has the old rule again, with nothing that shows it, until the session compacts.
 
-From 2026-12-23T00:09Z to 2026-12-23T03:07Z, 178 of 332 turns of Jarvis and the project manager ran on old text, in 64 of their 90 sessions. The collaboration rules were old in all 178.
+A changed rule reaches a session in three forms, and all three are lost:
 
-Reproduced with a real request of one of Jarvis's branches: 268 messages, with a note in message 26 that corrects the collaboration and communication rules, and one in message 104 that replaces cmod's two rule files. Neither note is in the filter's answer.
+- **Claude Code sends a changed instruction file again**, with the words "each replaces its earlier copy", and names a removed one with "Instructions no longer present". It sends a folder's CLAUDE.md once, when Claude first reads a file there.
+- **cmod sends a mod's changed rules** in its note: "The cmod mod changed these rules, which apply from now on".
+- **rulebook sends its list again** when a session starts or resumes, a new rule after a tool call, and a file's own rules when Claude first reads that file.
 
-A folder's CLAUDE.md is lost the same way. Claude Code sends it once, when Claude first reads a file in that folder. It was gone in 11 of the 332 turns.
+What it cost Jarvis and the project manager:
 
-Source: #th_isrqjtaen4ye, from Jarvis's review at #th_4ozkn2ym2wru-3x1gpj.
+- **Rule files:** from 2026-12-23T00:09Z to 2026-12-23T03:07Z, 178 of 332 turns ran on old text.
+- **rulebook's rules:** from 2026-12-23T01:10Z to 2026-12-23T03:07Z, 173 of 203 turns ran without a rule rulebook had sent the session for all its work. In 31 of them no file was old, so counting files alone misses them.
+
+Reproduced with a real request of one of Jarvis's branches, 268 messages long. None of its later rules are in the filter's answer.
+
+Source: #th_isrqjtaen4ye, from Jarvis's reviews at #th_4ozkn2ym2wru-3x1gpj and #th_isrqjtaen4ye-3xivpj.
 
 ## The totalrecall program, `cli/`
 
@@ -26,7 +33,7 @@ None change. These lines stay as they are:
 
 ### Precedent
 
-UniiChat, as today, with no new deviation. Its every turn starts with the instructions as they are now, and this makes ours do the same.
+UniiChat, as today, with no new deviation. Its every turn starts with the instructions as they are now. Ours will hold the start's instructions and each later change to them.
 
 ### API changes
 
@@ -35,10 +42,11 @@ None.
 ### Depends on
 
 - [The mod](../../../src/Module.md), as today.
+- `@cmodjs/core`'s documented tag: Claude reads each mod's note inside `<name_mod>`, as `docs/session.md` says. The program already reads that tag to tell a note from a person's words.
 
 ## Overlaps
 
-None. Claude Code decides which instructions a session has and when it reads them again. The program only keeps what Claude Code sent.
+None. Claude Code and each mod decide what a session is told. The program only keeps what they sent, and reads no mod's wording.
 
 ## UX changes
 
@@ -46,48 +54,73 @@ None.
 
 ## Architecture
 
-1. **One Precedent?** Yes, UniiChat: one current set of instructions ahead of the view.
+1. **One Precedent?** Yes, UniiChat: the current instructions with every turn.
 2. **Does it still hold?** Yes.
-3. **From first principles:** a turn needs each instruction file once, as Claude Code last sent it. Claude Code sends the session's whole conversation with every request, so the program works the files out from that request and stores nothing.
-4. **Does today's Architecture support it?** Yes. `rewrite` already works the loaded tools out from the earlier turns this way.
+3. **From first principles:** a turn needs every instruction the session was given, and the newest has to win. Claude Code sends the session's whole conversation with every request, so the program works them out from that request and stores nothing.
+4. **Does today's Architecture support it?** Yes. `rewrite` already collects the loaded tools from the earlier turns this way.
+
+A turn will hold, in this order:
+
+```text
+the start's instructions        as today, byte for byte
+the view                        as today
+what changed since the start    new, in the order it was sent
+device and agent                as today
+the turn
+```
 
 A new `cli/src/instructions.ts` will hold one function:
 
 ```ts title="cli/src/instructions.ts"
-export const current = (start: Block[], earlier: Block[]): Block[]
+export const changedSince = (messages: readonly ApiMessage[], at: number, start: number): Block[]
 ```
 
-`start` holds the blocks `instructionsOf` returns today, and `earlier` the context blocks of the turns between the start and this turn. The function will read the parts Claude Code writes: `Contents of <path>` and `Instructions no longer present: <path>`.
+It will read the messages between the session's start and this turn, and take two kinds of part from the context Claude Code and the mods wrote there:
 
-- **A file sent again** takes the place of its earlier copy, so the turn holds one text of each file.
-- **A file sent for the first time**, such as a folder's CLAUDE.md, joins after the others.
-- **A file that is no longer present** leaves.
-- **With nothing sent since the start**, the blocks are the start's own, byte for byte, so those sessions keep their cache.
-- **Auto memory** stays out, as today.
+- **A file's part**, `Contents of <path>` or `Instructions no longer present: <path>`. Only the last part of each path stays.
+- **A mod's note**, whole, inside its `<name_mod>` tag. A note that repeats the last one from that mod is left out, and of two equal notes only the later stays.
 
-A note in the turn's own messages stays where Claude Code put it. The next turn has it in the instructions. So a turn's own requests never change what comes before the view, and the turn keeps its cache.
+These stay out:
+
+- **Messages from sessions and the Board**, which cmod sends inside `<cmod-message>`. The chat holds them, and a tag quoted in one is no instruction.
+- **A person's words and a tool's output**, for the same reason.
+- **Auto memory**, as today.
+- **Notes of the hooks in the dotfiles**, such as "Use /build now". They are for one turn. Those hooks sent an agent's own instructions until 2026-12-22T14Z, and the system prompt holds them since.
+
+With nothing sent since the start the function returns no block, so those sessions send the same bytes as today.
+
+### Why after the view
+
+- **The newest wins.** The parts keep the order they were sent in, after the start's copy, as Claude Code keeps them without recall. cmod's rules arrive both as files and as its note, so putting files before the view and notes after it could let an older text win.
+- **The start and the view stay cached.** Put before the view, each new note would make the turn write its whole view again, up to 128,000 bytes. A resumed session gets a note with the time in it at every resume.
+- **Branches keep equal starts**, which #th_4ozkn2ym2wru needs.
 
 ### What it costs
 
-After a correction, the session's next turn writes its instructions and view again, once. The notes kept whole after the start would cost the same and leave two texts of one rule in every turn, so they are ruled out.
-
-It also makes branches more alike: in the last two of those hours, Jarvis's branches held 9 different texts of the instructions at their starts, and 3 once each has the files it was sent. #th_4ozkn2ym2wru builds on that.
+Each turn after a change writes the changes once more. In the 203 turns above that is 32,560 characters at the median for Jarvis and 14,646 for the project manager, and 66,884 at most. It ends when the session compacts. A turn holds the old text of a rule beside the new one, as every session without recall does.
 
 ### What could go wrong
 
-- **Claude Code changes the words of the note.** Then the program finds no file in it and drops it, as today. The parts are the same in 2.1.355 and 2.1.357, the versions whose sessions were read.
-- **A rule's own text holds a line that starts with `Contents of /`** after an empty line. It splits that file in two parts, and joining them gives the same text, unless the file is then sent again. No instruction file holds one today.
+- **Claude Code changes the words of a file's part.** Then the program finds no part and drops the note, as today. The words are the same in 2.1.355 and 2.1.357, the versions whose sessions were read.
+- **A mod's note was for one moment**, such as rulebook's warning about one edit. It stays until the session compacts, as it does without recall.
 
 ## Verification
 
 `cd cli && bun test tests/instructions.test.ts tests/filter.test.ts`, with new tests that fail on today's code:
 
-- a rule corrected in an earlier turn is in the next turn once, in its new text, and its old text is gone
-- a rule corrected twice is there in its last text
-- a removed file is gone
+- a file corrected in an earlier turn is in the next turn, once after the view, in its new text
+- a file corrected twice is there in its last text only
+- a removed file is named as no longer present, and its corrected text is gone
 - a folder's CLAUDE.md from an earlier turn is in the next turn
-- a correction in the turn's own messages leaves everything before the view as it was
-- a session with no correction sends the same bytes as before
+- cmod's "changed these rules" and "no longer apply" notes from an earlier turn are in the next turn, in their order
+- a rulebook list that differs from the start's is in the next turn, whether it came with a prompt, a resume, or a tool call
+- a rulebook list equal to the last one adds nothing
+
+And tests that hold what must not change:
+
+- a session with no change sends the same bytes as before
+- a change leaves the start's instructions and the view as they were
+- a `<name_mod>` tag inside a message, a person's words, or a tool's output adds nothing
 - an auto memory index in a correction stays out
 
 `cd cli && bun test tests/cache.test.ts` still reads at least 95% for turns and for summaries.
@@ -97,8 +130,9 @@ It also makes branches more alike: in the last two of those hours, Jarvis's bran
 Checked before the release:
 
 - `cd cli && bun test` passes, with the new tests.
-- The real request above leaves the filter at its last turn with the corrected collaboration, communication, and cmod rules, each once, and without the two removed files. Today it holds none of the four.
+- The real request above leaves the filter at its turn from message 241 with all of these after the view, in the order they were sent: the corrected collaboration and communication rules, cmod's two rule files of 33.13.0, the two files of 33.12.2 named as no longer present, cmod's note, and rulebook's last list. Each file is there once. Today it holds none of them.
 
 ## Revisions
 
 - 1: the first.
+- 2: mods' notes stay too, and every change goes after the view, in the order it was sent.
