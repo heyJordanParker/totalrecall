@@ -8887,7 +8887,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-oTQMFo/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-1Zh4SJ/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -8905,7 +8905,7 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-oTQMFo/release/src/holder.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-1Zh4SJ/release/src/holder.ts
 class TwoChats extends Error {
 }
 var holderOf = async (devices, reach) => {
@@ -8930,10 +8930,10 @@ var holderOf = async (devices, reach) => {
   return first;
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-oTQMFo/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-1Zh4SJ/release/src/state.ts
 var initialState = { session: { conversations: {} } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-oTQMFo/release/src/threads.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-1Zh4SJ/release/src/threads.ts
 var HEARD = /^(inbox\.items|thread|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/;
 var channelKey = (channel) => `#${channel}`;
 var threadOf = (id) => /^th_[a-z2-7]{12}/.exec(id)?.[0] ?? id;
@@ -8962,12 +8962,13 @@ var decide = (call, holders, main, yielding) => {
   return { refuse: `${holder === main ? "your main session" : "another branch of you"} works on #${thread}. Hand it your words: cmod sessions send ${holder} "<your words>"` };
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-oTQMFo/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-1Zh4SJ/release/src/mod.tsx
 var NAME = "totalrecall";
 var FILTER = "totalrecall/Filter";
 var COMPACT_AT = 0.8;
 var REDIRECT_WAITS_MS = 600000;
-var SETTLE_SECONDS = 120;
+var FILTER_SECONDS = 30;
+var VIEW_WAITS_MS = 120000;
 var REPLY_WAITS_MS = 1000;
 var PULL_MS = 250;
 var RETRY_MS = [1000, 2000, 4000, 8000, 16000, 30000];
@@ -8983,7 +8984,7 @@ var recallIn = (value) => {
   return { ...memory === undefined ? {} : { memory }, ...team === undefined ? {} : { team }, ...history === undefined ? {} : { history }, ...agent === undefined ? {} : { agent } };
 };
 var recallOf = ({ settings: { recall, team, history } }) => recallIn({ memory: recall, team, history });
-var filterOf = (metadata) => ({ name: NAME, interface: FILTER, metadata, ..."strip" in metadata ? {} : { responses: true }, timeoutSeconds: SETTLE_SECONDS, failOpen: true });
+var filterOf = (metadata) => ({ name: NAME, interface: FILTER, metadata, ..."strip" in metadata ? {} : { responses: true }, timeoutSeconds: FILTER_SECONDS, failOpen: true });
 var mineIn = (filters) => filters.find(({ name }) => name === NAME);
 var isSame = (one, other) => JSON.stringify(one) === JSON.stringify(other);
 var isFor = (filter, metadata) => filter !== undefined && Object.entries(filterOf(metadata)).every(([key, value]) => isSame(value, filter[key]));
@@ -9298,7 +9299,7 @@ var totalrecall = defineMod({
         mod.log(`Claude Code compacts this session itself, as total recall's program did not answer with the chat's view: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" });
         return;
       });
-    }, { timeoutMs: SETTLE_SECONDS * 1000 });
+    }, { timeoutMs: VIEW_WAITS_MS });
     const lineages = new Map;
     const lineageOf = (session) => {
       const found = lineages.get(session) ?? sessions.get(SessionId.parse(session));
@@ -9627,7 +9628,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-oTQMFo/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-1Zh4SJ/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

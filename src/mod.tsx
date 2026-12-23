@@ -12,7 +12,8 @@ const NAME = 'totalrecall'
 const FILTER = 'totalrecall/Filter'
 const COMPACT_AT = 0.8
 const REDIRECT_WAITS_MS = 600_000
-const SETTLE_SECONDS = 120
+const FILTER_SECONDS = 30
+const VIEW_WAITS_MS = 120_000
 const REPLY_WAITS_MS = 1000
 const PULL_MS = 250
 const RETRY_MS = [1000, 2000, 4000, 8000, 16_000, 30_000]
@@ -37,7 +38,7 @@ const recallOf = ({ settings: { recall, team, history } }: Agent): Recall => rec
 type Chat = Exclude<FilterMetadata, { readonly strip: true }>
 type Filter = { readonly name: string; readonly metadata?: Readonly<Record<string, unknown>> }
 
-const filterOf = (metadata: FilterMetadata) => ({ name: NAME, interface: FILTER, metadata, ...('strip' in metadata ? {} : { responses: true }), timeoutSeconds: SETTLE_SECONDS, failOpen: true })
+const filterOf = (metadata: FilterMetadata) => ({ name: NAME, interface: FILTER, metadata, ...('strip' in metadata ? {} : { responses: true }), timeoutSeconds: FILTER_SECONDS, failOpen: true })
 const mineIn = (filters: readonly Filter[]): Filter | undefined => filters.find(({ name }) => name === NAME)
 const isSame = (one: unknown, other: unknown): boolean => JSON.stringify(one) === JSON.stringify(other)
 const isFor = (filter: Filter | undefined, metadata: FilterMetadata): boolean =>
@@ -349,7 +350,7 @@ export const totalrecall = defineMod({
           return undefined
         },
       )
-    }, { timeoutMs: SETTLE_SECONDS * 1000 })
+    }, { timeoutMs: VIEW_WAITS_MS })
 
     const lineages = new Map<string, Promise<Session>>()
     const lineageOf = (session: string): Promise<Session | undefined> => {

@@ -38,8 +38,8 @@ test('a recall change that fails at start is tried again until it lands, so the 
   expect(await shownRecall()).toEqual({ scope: 'user', isBranched: false })
 })
 
-const FILTERED = (metadata: object) => ({ name: 'totalrecall', interface: 'totalrecall/Filter', metadata, responses: true, timeoutSeconds: 120, failOpen: true })
-const STRIPPED = { name: 'totalrecall', interface: 'totalrecall/Filter', metadata: { strip: true }, timeoutSeconds: 120, failOpen: true }
+const FILTERED = (metadata: object) => ({ name: 'totalrecall', interface: 'totalrecall/Filter', metadata, responses: true, timeoutSeconds: 30, failOpen: true })
+const STRIPPED = { name: 'totalrecall', interface: 'totalrecall/Filter', metadata: { strip: true }, timeoutSeconds: 30, failOpen: true }
 const PROJECT = { status: 'ready', metadata: { totalrecall: { memory: 'project' } } }
 const setMemory = (memory: string) => sessions.current.update({ metadata: { memory } })
 
@@ -237,6 +237,15 @@ test('a restart shows the recall the pool took with nothing typed and no call, a
   expect(await shownRecall()).toEqual({ scope: 'project', isBranched: false })
   expect(await tested.callTool('date', { id: 0 })).toEqual({ result: 'Friday' })
   expect(oneclaude.calls).toBe(0)
+})
+
+test('a restart with a filter saved with a limit of 120 seconds adds it again with 30', async () => {
+  const filter = { ...await savedProject(), timeoutSeconds: 120 }
+  const { tested, oneclaude } = setup({ ...PROJECT, saved: filter, taken: filter })
+  await tested.start()
+  await tested.settle()
+  expect(oneclaude.calls).toBe(1)
+  expect(oneclaude.saved).toEqual([{ ...filter, timeoutSeconds: 30 }])
 })
 
 test('a restart during a try shows what the pool took, and Claude’s tools read the history oneclaude saved', async () => {

@@ -30,7 +30,7 @@ test('zoom with a subagent’s name reads that subagent’s own session through 
 test('/totalrecall puts the session through the filter on the global history, and gives Claude zoom and date', async () => {
   const { tested, filters, asked } = setup()
   expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is on. This session\'s history is everything.' })
-  expect(filters.at(-1)).toEqual({ method: 'addFilter', input: { name: 'totalrecall', interface: 'totalrecall/Filter', metadata: metadataOf(filters), responses: true, timeoutSeconds: 120, failOpen: true } })
+  expect(filters.at(-1)).toEqual({ method: 'addFilter', input: { name: 'totalrecall', interface: 'totalrecall/Filter', metadata: metadataOf(filters), responses: true, timeoutSeconds: 30, failOpen: true } })
   expect(metadataOf(filters)['device']).toStartWith('mac-studio:/')
   expect(metadataOf(filters)['history']).toBe('everything')
   expect(await tested.callTool('zoom', { id: 0, n: 1 })).toEqual({ result: [{ type: 'text', text: '0+1|user: hello' }] })
@@ -61,7 +61,7 @@ test('turning it off mid-session keeps the filter only to take its tools out', a
   const { tested, filters } = setup()
   await tested.type('/totalrecall')
   expect(await tested.type('/totalrecall')).toMatchObject({ text: 'Total recall is off in this session.' })
-  expect(filters.at(-1)).toEqual({ method: 'addFilter', input: { name: 'totalrecall', interface: 'totalrecall/Filter', metadata: { strip: true }, timeoutSeconds: 120, failOpen: true } })
+  expect(filters.at(-1)).toEqual({ method: 'addFilter', input: { name: 'totalrecall', interface: 'totalrecall/Filter', metadata: { strip: true }, timeoutSeconds: 30, failOpen: true } })
 })
 
 test('a session that runs an agent whose file sets a memory starts on that agent’s history', async () => {
