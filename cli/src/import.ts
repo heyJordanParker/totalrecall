@@ -11,7 +11,7 @@ import type { Sessions } from './sessions.ts'
 
 export type Source = { readonly key: string; readonly name: string; readonly app: string; readonly where: string; readonly lastAt?: string; readonly read: () => Entry[] }
 export type Device = { readonly id: string; readonly name: string }
-export type Listed = { readonly id: string; readonly title?: string; readonly project: string; readonly lastAt: string; readonly device: Device }
+export type Listed = { readonly id: string; readonly harness: string; readonly title?: string; readonly project: string; readonly lastAt: string; readonly device: Device }
 type Picture = { readonly mediaType?: string; readonly data?: string }
 export type Message = {
   readonly type: string
@@ -120,10 +120,14 @@ const reportOf = (message: Message, names: ReadonlyMap<string, string>): Entry[]
   return message.result === undefined ? entryOf('echo', String(message.text ?? ''), message.at) : entryOf('work', `[${name}] ${message.result}`, message.at)
 }
 
-const claudeCode = (session: Listed, cmod: Cmod): Source => ({
-  key: `claude-code:${session.id}`,
+const APPS: Readonly<Record<string, string>> = { 'claude-code': 'Claude Code' }
+
+const sessionOf = (key: string): string => key.slice(key.indexOf(':') + 1)
+
+const listedSession = (session: Listed, cmod: Cmod): Source => ({
+  key: `${session.harness}:${session.id}`,
   name: session.title || session.id,
-  app: 'Claude Code',
+  app: APPS[session.harness] ?? session.harness,
   where: `session in ${session.project} on ${session.device.name}`,
   lastAt: session.lastAt,
   read: () => {
@@ -287,7 +291,7 @@ export const sources = (exports: readonly string[], claude: Cmod = cmod, home = 
   const device = claude.device()
   const codexHome = environment['CODEX_HOME'] ?? join(home, '.codex')
   return [
-    ...claude.sessions().filter((session) => session.device.id === device.id).map((session) => claudeCode(session, claude)),
+    ...claude.sessions().filter((session) => session.device.id === device.id).map((session) => listedSession(session, claude)),
     ...[join(codexHome, 'sessions'), join(codexHome, 'archived_sessions')].flatMap(sessionFiles).map((path) => codex(path, device.name)),
     ...exports.flatMap(exported),
   ]
@@ -337,15 +341,15 @@ export class Imports {
   }
 
   has(session: string): boolean {
-    return this.done[`claude-code:${session}`] !== undefined
+    return Object.keys(this.done).some((key) => sessionOf(key) === session)
   }
 
   add(imported: readonly Imported[]): number {
-    const logged = new Set(this.state().logged.map((session) => `claude-code:${session}`))
+    const logged = new Set(this.state().logged)
     const entries: Entry[] = []
     const lasts = new Map<string, string>()
     for (const { key, entries: given } of imported) {
-      if (logged.has(key)) continue
+      if (logged.has(sessionOf(key))) continue
       const last = this.done[key]
       const [note, ...rest] = given
       const fresh = rest.filter((entry) => last === undefined || (entry.date ?? '') > last)
@@ -404,7 +408,7 @@ export const runImport = async (
   listed = sources,
 ): Promise<void> => {
   const state = (await post('/imported', {})) as ImportState
-  const logged = new Set(state.logged.map((session) => `claude-code:${session}`))
+  const logged = new Set(state.logged)
   const found = listed(exports)
   const unread: string[] = []
   const read = (source: Source): Entry[] => {
@@ -421,7 +425,7 @@ export const runImport = async (
   let skipped = 0
   found.forEach((source, k) => {
     if (process.stderr.isTTY) process.stderr.write(`\rReading session ${counted(k + 1)} of ${counted(found.length)}…`)
-    if (logged.has(source.key)) {
+    if (logged.has(sessionOf(source.key))) {
       skipped += 1
       return
     }

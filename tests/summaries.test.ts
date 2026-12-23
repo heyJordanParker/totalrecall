@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import { Prompt } from '../node_modules/@cmodjs/core/mod.js'
-import { cleanUp, VIEW, setup } from './kit.js'
+import { acted, cleanUp, VIEW, setup } from './kit.js'
 
 afterEach(cleanUp)
 
@@ -143,36 +143,36 @@ test('a recall session whose program does not answer lets Claude Code compact it
   expect(await tested.raise.beforeContextEnd()).toBeUndefined()
 })
 
-test('a recall session compacts Claude Code’s own copy once it passes 80% of the window', async () => {
+const filling = async () => {
   const { tested, ran } = setup()
   tested.fakes.session.usage = (async () => ({ startedAt: Date.now(), context: { window: 1_000 }, rateLimits: [] })) as never
+  tested.fakes.tool.call = (async () => ({ result: '' })) as never
   await tested.type('/totalrecall')
-  await tested.add({ type: Prompt, text: 'short' })
-  await tested.endTurn()
-  await tested.settle()
+  const turn = async (...prompts: string[]): Promise<void> => {
+    for (const text of prompts) await tested.add({ type: Prompt, text })
+    await tested.endTurn()
+    await tested.settle()
+  }
+  const compacted = (): number => acted(tested, 'compact').length
+  return { tested, ran, turn, compacted }
+}
+
+test('a recall session asks cmod to compact it once it passes 80% of the window, and runs no command of its harness', async () => {
+  const { ran, turn, compacted } = await filling()
+  await turn('short')
+  expect(compacted()).toBe(0)
+  await turn('x'.repeat(4_000))
+  expect(compacted()).toBe(1)
   expect(ran).toEqual([])
-  await tested.add({ type: Prompt, text: 'x'.repeat(4_000) })
-  await tested.endTurn()
-  await tested.settle()
-  expect(ran).toEqual(['compact'])
 })
 
 test('the /compact turn that ends a full context does not compact the next one again', async () => {
-  const { tested, ran } = setup()
-  tested.fakes.session.usage = (async () => ({ startedAt: Date.now(), context: { window: 1_000 }, rateLimits: [] })) as never
-  await tested.type('/totalrecall')
-  await tested.add({ type: Prompt, text: 'x'.repeat(4_000) })
-  await tested.endTurn()
-  await tested.settle()
-  expect(ran).toEqual(['compact'])
-  await tested.add({ type: Prompt, text: '/compact' })
-  await tested.add({ type: Prompt, text: '<chat>\n0+1|user: hello\n</chat>' })
-  await tested.endTurn()
-  await tested.settle()
+  const { tested, turn, compacted } = await filling()
+  await turn('x'.repeat(4_000))
+  expect(compacted()).toBe(1)
+  await turn('/compact', '<chat>\n0+1|user: hello\n</chat>')
   await tested.compact()
-  expect(ran).toEqual(['compact'])
-  await tested.add({ type: Prompt, text: 'x'.repeat(4_000) })
-  await tested.endTurn()
-  await tested.settle()
-  expect(ran).toEqual(['compact', 'compact'])
+  expect(compacted()).toBe(1)
+  await turn('x'.repeat(4_000))
+  expect(compacted()).toBe(2)
 })

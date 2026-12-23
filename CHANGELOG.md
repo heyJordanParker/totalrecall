@@ -2,6 +2,12 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.15]
+
+### Fixed
+- A long session with recall compacts in any harness, not only in Claude Code. total recall typed Claude Code's `/compact`, and now asks cmod to compact the session.
+- `totalrecall import` records each session under the harness that ran it, such as `opencode`. It recorded every session cmod lists as one of Claude Code's. A session you imported before is not imported again.
+
 ## [0.12.14]
 
 ### Added
