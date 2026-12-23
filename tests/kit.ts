@@ -16,6 +16,7 @@ export const cleanUp = (): void => {
 }
 
 export const AGENT = 'ag_architect'
+const ARCHITECT = [{ name: 'architect', settings: { recall: 'user', history: 'branched' } }]
 
 export const records = (fields: Record<string, Record<string, unknown>>): void => {
   const before = sessions.get
@@ -27,11 +28,51 @@ export const records = (fields: Record<string, Record<string, unknown>>): void =
   }) as typeof sessions.get
 }
 
+const nameAgent = (): void => {
+  const before = sessions.get
+  sessions.get = (async (id: SessionId) => {
+    const found = await before.call(sessions, id)
+    return String(found.forkedFrom ?? found.id) === 'test-session' ? new Proxy(found, { get: (record, key) => (key === 'agent' ? AGENT : Reflect.get(record, key)) }) : found
+  }) as typeof sessions.get
+}
+
 const asBranchOf = (source: string): void => records({ 'test-session': { forkedFrom: SessionId.parse(source), agent: AGENT }, [source]: { agent: AGENT } })
 
-export const setup = (options: { folds?: object[]; lostPulls?: boolean[]; setUpAt?: string; onDevice?: { id: string; name: string }; alsoOn?: { id: string; name: string };  isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string; saved?: object; taken?: object } = {}) => {
+type Stored = { id: string; revision: { edits: number; hash: string }; isDeleted: boolean; body: { holder?: string; at?: string } }
+
+export const documents = (held: Record<string, string> = {}, at = '2025-12-31T00:00:00.000Z', list = AGENT) => {
+  const stored = new Map<string, Stored>()
+  const put = async (_: string, { id, body, base, isDeleted = false }: { id: string; body: Stored['body']; base: Stored['revision'] | null; isDeleted?: boolean }): Promise<Stored> => {
+    const last = stored.get(id)
+    const isNewest = last === undefined ? base === null : base === null ? last.isDeleted : base.hash === last.revision.hash
+    if (!isNewest) throw new Error(`${id} has a newer revision.`)
+    const edits = (last?.revision.edits ?? 0) + 1
+    const written = { id, revision: { edits, hash: `${edits}-${crypto.randomUUID()}` }, isDeleted, body }
+    stored.set(id, written)
+    return written
+  }
+  const kept = (prefix: string): Stored[] => [...stored.values()].filter(({ id, isDeleted }) => !isDeleted && id.startsWith(prefix))
+  for (const [name, holder] of Object.entries(held)) stored.set(`${list}/${name}`, { id: `${list}/${name}`, revision: { edits: 1, hash: '1' }, isDeleted: false, body: { holder, at } })
+  const methods = {
+    create: async () => ({}),
+    setRevisionLimit: async () => null,
+    get: async (_: string, id: string) => kept(id).find((each) => each.id === id) ?? null,
+    all: async (_: string, { prefix = '' }: { prefix?: string } = {}) => kept(prefix),
+    put,
+  }
+  return {
+    provider: { name: 'cmod/Database', mod: 'cmod', program: 'documents', methods: Object.fromEntries(Object.keys(methods).map((name) => [name, (...args: never[]) => (methods[name as keyof typeof methods] as (...given: never[]) => unknown)(...args)])) },
+    methods,
+    holders: (): Record<string, string> => Object.fromEntries(kept(`${list}/`).map(({ id, body }) => [id.slice(list.length + 1), body.holder!])),
+  }
+}
+export type Documents = ReturnType<typeof documents>
+
+
+export const setup = (options: { stored?: Documents; folds?: object[]; lostPulls?: boolean[]; setUpAt?: string; onDevice?: { id: string; name: string }; alsoOn?: { id: string; name: string };  isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string; saved?: object; taken?: object } = {}) => {
   if (options.branchOf !== undefined) asBranchOf(options.branchOf)
   setSystemTime(new Date(options.setUpAt ?? '2025-12-31T00:00:00.000Z'))
+  const stored = options.stored ?? documents()
   const filters: { method: string; input: object }[] = []
   const asked: { method: string; args: unknown[]; device: string }[] = []
   const folds = [...(options.folds ?? [])]
@@ -89,7 +130,7 @@ export const setup = (options: { folds?: object[]; lostPulls?: boolean[]; setUpA
     ...(options.state === undefined ? {} : { state: options.state }),
     ...(options.status === undefined ? (options.sessions === undefined ? {} : { sessions: options.sessions as never }) : { sessions: [{ id: 'test-session', isRunning: true, process: { pid: 4242, startedAt: options.processStartedAt ?? '2026-12-11T09:00:00.000Z', status: options.status, hasBackgroundWork: options.hasBackgroundWork ?? false }, ...(options.metadata === undefined ? {} : { metadata: options.metadata }), ...(options.messages === undefined ? {} : { messages: options.messages }) }, ...(options.sessions ?? [])] as never }),
     ...(options.mail === undefined ? {} : { mail: options.mail as never }),
-    providers: [{ name: 'oneclaude/Filters', mod: 'oneclaude', methods: { state: async () => (oneclaude.silence === undefined ? { saved: oneclaude.saved, taken: oneclaude.taken } : oneclaude.silence === 'fails' ? Promise.reject(new Error('oneclaude stopped.')) : new Promise(() => {})) } }, ...(options.providers ?? [])] as never,
+    providers: [{ name: 'oneclaude/Filters', mod: 'oneclaude', methods: { state: async () => (oneclaude.silence === undefined ? { saved: oneclaude.saved, taken: oneclaude.taken } : oneclaude.silence === 'fails' ? Promise.reject(new Error('oneclaude stopped.')) : new Promise(() => {})) } }, ...(options.providers ?? []), stored.provider] as never,
     ...(options.isServing === false ? {} : { programs: (options.alsoOn === undefined ? [copy] : [copy, { ...copy, device: options.alsoOn }]) as never }),
     dependencies: {
       oneclaude: {
@@ -124,7 +165,7 @@ export const setup = (options: { folds?: object[]; lostPulls?: boolean[]; setUpA
     return {}
   }) as never
   tested.fakes.session.usage = (async () => ({ startedAt: Date.now(), context: { window: 1_000_000, breakdown: { agents: agents.map((agent) => ({ agentType: agent.name, source: 'userSettings' })) } }, rateLimits: [] })) as never
-  return { tested, filters, asked, ran, oneclaude, pool, pulls, working, lines }
+  return { tested, stored, filters, asked, ran, oneclaude, pool, pulls, working, lines }
 }
 
 export const CHECKER = '5f0c8a52-7d4e-4c3b-9a61-2e8d4f1b7c90'
@@ -151,9 +192,18 @@ export const acted = (tested: TestedMod<TotalrecallState, readonly FakeProvider[
 
 export const released = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>): string[] => acted(tested, 'release')
 
-export const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; state?: { session: TotalrecallState['session'] } } = {}) => {
-  const set = setup({ ...given, status: 'ready', agents: [{ name: 'architect', settings: { recall: 'user', history: 'branched' } }] })
+export const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; stored?: Documents; state?: { session: TotalrecallState['session'] } } = {}) => {
+  nameAgent()
+  const set = setup({ ...given, status: 'ready', agents: ARCHITECT })
   await claudeCodeOf(set.tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await set.tested.settle()
   return set
+}
+
+export const branchOf = async (main: string, id: string, given: { stored: Documents; providers?: object[]; sessions?: object[] }) => {
+  records({ [id]: { forkedFrom: SessionId.parse(main), agent: AGENT }, [main]: { agent: AGENT } })
+  const { tested } = setup({ ...given, agents: ARCHITECT })
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'fork', session_id: id, agent_type: 'architect' })
+  await tested.settle()
+  return tested
 }

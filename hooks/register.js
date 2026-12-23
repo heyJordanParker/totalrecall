@@ -392,7 +392,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "33.20.1";
+var coreVersion = "33.21.0";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -4065,7 +4065,7 @@ var agentsInterface = "cmod/Agents";
 var programsInterface = "cmod/Programs";
 var filesInterface = "cmod/Files";
 var boardInterface = "cmod/Board";
-var interfaceMethods = { providers: "cmod:providers", provider: "cmod:provider", provided: "cmod:provided", listen: "cmod:listenProvided", unlisten: "cmod:unlistenProvided", tell: "cmod:tellProvided", ask: "cmod:askProvided", heard: "cmod:heard" };
+var interfaceMethods = { providers: "cmod:providers", provider: "cmod:provider", provided: "cmod:provided", listen: "cmod:listenProvided", started: "cmod:startedProvided", unlisten: "cmod:unlistenProvided", tell: "cmod:tellProvided", ask: "cmod:askProvided", heard: "cmod:heard" };
 var providerHoldMs = hookMs / 4;
 function checkInterfaceName(name) {
   if (!interfaceName.test(name))
@@ -4191,6 +4191,13 @@ function createProviders({ name, call, changed, after, report, held, sessionOf }
   });
   return {
     provided: () => [...provided.keys()],
+    async started(error) {
+      await Promise.allSettled([...listening.values()].flatMap((pending) => [...pending]));
+      await toCmod(interfaceMethods.started, error === undefined ? {} : { error }).catch((failure) => {
+        if (!isNoMethod(cmodPluginName, interfaceMethods.started, failure))
+          report(failure);
+      });
+    },
     cancel: (replyTo) => replyingTo.get(replyTo)?.abort(new Error(`${name}: the cmod plugin cancelled this listener.`)),
     provide(named, methods) {
       checkInterfaceName(named);
@@ -7984,21 +7991,29 @@ async function createMod(definition, runtime) {
         await runCmod(claude, ["program", definition.name, "--remove-service", "--", program], session);
     }
   };
-  await failsAs("its state did not load", () => modState.load());
-  await failsAs("its options did not load", () => modOptions.load(root));
-  const missing = modOptions.missing;
-  if (missing.length > 0)
-    throw new MissingOptions(missing, missing.map((key) => definition.options?.[key]?.title ?? key));
-  agentType = await failsAs("its session info did not load", async () => (await claude.session.info()).agentType);
-  await failsAs("the details of its session did not load", () => followCurrent(session, undefined));
-  if (definition.name !== cmodPluginName)
-    await heardSession();
-  bind(imports);
-  const returned = await failsAs("its setup function threw", () => definition.setup(mod));
-  conversations?.ready();
-  api = apiOf(definition.name, returned);
-  await failsAs("its open panes did not load", () => area.restorePanes());
-  await client.subscribed();
+  try {
+    await failsAs("its state did not load", () => modState.load());
+    await failsAs("its options did not load", () => modOptions.load(root));
+    const missing = modOptions.missing;
+    if (missing.length > 0)
+      throw new MissingOptions(missing, missing.map((key) => definition.options?.[key]?.title ?? key));
+    agentType = await failsAs("its session info did not load", async () => (await claude.session.info()).agentType);
+    await failsAs("the details of its session did not load", () => followCurrent(session, undefined));
+    if (definition.name !== cmodPluginName)
+      await heardSession();
+    bind(imports);
+    const returned = await failsAs("its setup function threw", () => definition.setup(mod));
+    conversations?.ready();
+    api = apiOf(definition.name, returned);
+    await failsAs("its open panes did not load", () => area.restorePanes());
+    await client.subscribed();
+    if (definition.name !== cmodPluginName)
+      provided.started();
+  } catch (error) {
+    if (definition.name !== cmodPluginName)
+      provided.started(messageOf(error));
+    throw error;
+  }
   area.started();
   removeUndeclaredServices().catch((error) => report({ id: "program:services", message: "Could not stop a service it no longer runs", error }));
   return { mod, added, imports, raise: client.raise, settingsLoaded, area };
@@ -9035,7 +9050,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-q3ohYT/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-f8JZ6E/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -9053,7 +9068,7 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-q3ohYT/release/src/holder.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-f8JZ6E/release/src/holder.ts
 class TwoChats extends Error {
 }
 var holderOf = async (devices, reach) => {
@@ -9078,10 +9093,82 @@ var holderOf = async (devices, reach) => {
   return first;
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-q3ohYT/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-f8JZ6E/release/src/holders.ts
+var DATABASE = "mod:totalrecall";
+var REVISIONS_KEPT = 10;
+var foundIn = (stored) => stored === null ? undefined : { ...stored.body, stored };
+var storedHolders = () => {
+  const open = async () => {
+    const [{ id }, found] = await Promise.all([device.read(), providers("cmod/Database")]);
+    const database = found.find((each) => each.device?.id === id);
+    if (database === undefined)
+      throw new Error("cmod keeps no documents on this computer.");
+    await database.create({ name: DATABASE, isReplicated: false });
+    await database.setRevisionLimit(DATABASE, REVISIONS_KEPT);
+    return database;
+  };
+  let opened;
+  const database = () => {
+    const now = opened ??= open();
+    now.catch(() => {
+      if (opened === now)
+        opened = undefined;
+    });
+    return now;
+  };
+  const writing = new Map;
+  const inTurn = (list, name, work) => {
+    const id = `${list}/${name}`;
+    const answer = (writing.get(id) ?? Promise.resolve()).then(work, work);
+    writing.set(id, answer);
+    const end = () => {
+      if (writing.get(id) === answer)
+        writing.delete(id);
+    };
+    answer.then(end, end);
+    return answer;
+  };
+  const find = async (list, name) => foundIn(await (await database()).get(DATABASE, `${list}/${name}`));
+  const write = async (list, name, found, holder) => {
+    const body = holder === undefined ? {} : { holder, at: new Date().toISOString() };
+    try {
+      await (await database()).put(DATABASE, { id: `${list}/${name}`, base: found?.stored.revision ?? null, body, isDeleted: holder === undefined });
+      return true;
+    } catch (error) {
+      if ((await find(list, name))?.stored.revision.hash === found?.stored.revision.hash)
+        throw error;
+      return false;
+    }
+  };
+  return {
+    inTurn,
+    find,
+    take: write,
+    all: async (list) => {
+      const stored = await (await database()).all(DATABASE, { prefix: `${list}/` });
+      return Object.fromEntries(stored.map(({ id, body }) => [id.slice(list.length + 1), body.holder]));
+    },
+    give: (list, name, holder) => inTurn(list, name, async () => {
+      for (;; ) {
+        const found = await find(list, name);
+        if (found?.holder === holder || await write(list, name, found, holder))
+          return;
+      }
+    }),
+    giveUp: (list, name, holder) => inTurn(list, name, async () => {
+      for (;; ) {
+        const found = await find(list, name);
+        if (found?.holder !== holder || await write(list, name, found, undefined))
+          return;
+      }
+    })
+  };
+};
+
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-f8JZ6E/release/src/state.ts
 var initialState = { session: { conversations: {} } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-q3ohYT/release/src/threads.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-f8JZ6E/release/src/threads.ts
 var HEARD = /^(inbox\.items|thread|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/;
 var channelKey = (channel) => `#${channel}`;
 var threadOf = (id) => /^th_[a-z2-7]{12}/.exec(id)?.[0] ?? id;
@@ -9110,7 +9197,7 @@ var decide = (call, holders, main, yielding) => {
   return { refuse: `${holder === main ? "your main session" : "another branch of you"} works on #${thread}. Hand it your words: cmod sessions send ${holder} "<your words>"` };
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-q3ohYT/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-f8JZ6E/release/src/mod.tsx
 var NAME = "totalrecall";
 var FILTER = "totalrecall/Filter";
 var COMPACT_AT = 0.8;
@@ -9136,6 +9223,7 @@ var filterOf = (metadata) => ({ name: NAME, interface: FILTER, metadata, ..."str
 var mineIn = (filters) => filters.find(({ name }) => name === NAME);
 var isSame = (one, other) => JSON.stringify(one) === JSON.stringify(other);
 var isFor = (filter, metadata) => filter !== undefined && Object.entries(filterOf(metadata)).every(([key, value]) => isSame(value, filter[key]));
+var messageOf2 = (error) => error instanceof Error ? error.message : String(error);
 var chatIn = (filter) => filter === undefined || filter.metadata === undefined || ("strip" in filter.metadata) ? null : filter.metadata;
 var shownIn = (chat) => chat === null ? null : { scope: chat.history === "everything" ? "global" : chat.history.split("/")[0], isBranched: chat.branched === true };
 var spokenIn2 = (message) => {
@@ -9245,10 +9333,28 @@ var totalrecall = defineMod({
       const agent = await agentNamed(type);
       return agent === null ? {} : recallOf(agent);
     };
+    let agentChanges = 0;
+    let isWatchingAgents = false;
+    const watchAgents = () => {
+      if (isWatchingAgents)
+        return;
+      isWatchingAgents = true;
+      agents.onChange(() => {
+        const change = ++agentChanges;
+        Promise.all([...read.keys()].map(async (type) => [type, await readRecall(type)])).then((changed) => {
+          if (change !== agentChanges)
+            return;
+          for (const [type, recall] of changed)
+            read.set(type, Promise.resolve(recall));
+          reconcile("agent file change");
+        }, (error) => mod.log(`recall keeps each agent's settings from before an agent file changed, as reading the agent files failed: ${String(error)}`, { level: "warning" }));
+      });
+    };
     const agentRecall = () => {
       const type = own().agent ?? sessions.current.agentType;
       if (type === undefined)
         return Promise.resolve({});
+      watchAgents();
       const known = read.get(type) ?? readRecall(type);
       read.set(type, known);
       return known.catch((error) => {
@@ -9367,12 +9473,13 @@ var totalrecall = defineMod({
       show(now);
     };
     const pass = async (trigger) => {
+      readAhead().catch((error) => mod.log(`the next message reads again which branch answers it: ${messageOf2(error)}`, { level: "warning" }));
       const choice = wantedChat().then((wanted) => {
         chosen = wanted;
         addTools();
         return wanted;
       });
-      const [hasLooked, wanted] = await Promise.all([look().then(() => true, () => false), choice, hearBoard()]);
+      const [hasLooked, wanted] = await Promise.all([look().then(() => true, () => false), choice]);
       const before = shownIn(chat());
       const metadata = wanted ?? (saved !== undefined || hasTools ? { strip: true } : undefined);
       if (hasLooked && (metadata === undefined || isFor(saved, metadata)))
@@ -9458,10 +9565,10 @@ var totalrecall = defineMod({
         return;
       });
     };
-    const branchParent = async () => {
-      const self = await lineageOf(String(sessions.current.id));
+    const parentOf = async (branch) => {
+      const self = await lineageOf(branch);
       if (self === undefined)
-        throw new Error(`cmod gave no record of session ${sessions.current.id}`);
+        throw new Error(`cmod gave no record of session ${branch}`);
       if (self.forkedFrom === undefined || self.agent === undefined)
         return;
       const source = await lineageOf(String(self.forkedFrom));
@@ -9469,12 +9576,8 @@ var totalrecall = defineMod({
         throw new Error(`cmod gave no record of session ${self.forkedFrom}`);
       return source.agent === self.agent ? String(self.forkedFrom) : undefined;
     };
-    const mayRun = async (session) => {
-      const found = await sessions.get(SessionId.parse(session)).catch(() => {
-        return;
-      });
-      return found === undefined || found.isRunning || found.process?.status === "starting";
-    };
+    const branchParent = () => parentOf(String(sessions.current.id));
+    const mayRun = async (session, since = new Date().toISOString()) => sessions.get(SessionId.parse(session)).then((found) => found.isRunning || found.process?.status === "starting", (error) => messageOf2(error) !== `no session ${session} on any of your devices.` || Date.now() - Date.parse(since) < REDIRECT_WAITS_MS);
     const branches = new Set;
     const isMine = async (session) => {
       if (typeof session !== "string" || session === sessions.current.id)
@@ -9497,12 +9600,12 @@ var totalrecall = defineMod({
       return;
     };
     const isOwn = (earlier) => earlier.from === sessions.current.id && earlier.sender === undefined;
-    const askedHere = async (mail, answered) => {
+    const askedHere = async (mail, answered, held) => {
       if (typeof mail.replyTo === "number")
         return answered.some(isOwn);
       const thread = threadOf(mail);
       if (thread !== undefined)
-        return mod.state.session.conversations[thread] === String(sessions.current.id) && await openTurn() !== undefined;
+        return held.get(thread) === String(sessions.current.id) && await openTurn() !== undefined;
       return typeof mail.from === "string" && isOpenSince(wroteAt.get(mail.from));
     };
     const eventIn = (text) => {
@@ -9523,16 +9626,55 @@ var totalrecall = defineMod({
         wroteAt.set(to, new Date().toISOString());
       return;
     });
-    const release = (isReleased) => {
-      const { conversations } = mod.state.session;
-      const kept = Object.entries(conversations).filter(([conversation, holder]) => !isReleased(holder, conversation));
-      if (kept.length < Object.keys(conversations).length)
-        mod.state.session.conversations = Object.fromEntries(kept);
+    const holders = storedHolders();
+    const listOf = async (session) => (await lineageOf(session))?.agent ?? session;
+    const readHeld = async (session) => {
+      const list = await listOf(session);
+      const stored = await holders.all(list);
+      const old = Object.entries(mod.state.session.conversations);
+      if (old.length === 0)
+        return new Map(Object.entries(stored));
+      await Promise.all(old.map(async ([name, holder]) => stored[name] === undefined && holders.take(list, name, undefined, holder)));
+      mod.state.session.conversations = {};
+      return new Map(Object.entries(await holders.all(list)));
     };
-    const isMain = (holder) => holder === String(sessions.current.id);
-    const routesBranches = async () => {
+    let kept;
+    const heldHere = () => {
+      const session = String(sessions.current.id);
+      if (kept?.session === session)
+        return kept.held;
+      const held = readHeld(session);
+      kept = { session, held };
+      held.catch(() => {
+        if (kept?.held === held)
+          kept = undefined;
+      });
+      return held;
+    };
+    const written = (write, name) => write.catch((error) => mod.log(`cmod did not store which session works on ${name}: ${messageOf2(error)}`, { level: "warning" }));
+    const hold = async (held, names, holder) => {
+      const list = listOf(String(sessions.current.id));
+      const given = names.filter((name) => name !== undefined);
+      for (const name of given)
+        held.set(name, holder);
+      await Promise.all(given.map(async (name) => written(holders.give(await list, name, holder), name)));
+    };
+    const release = (session, held, holder) => {
+      const list = listOf(session);
+      for (const [name, each] of held) {
+        if (each !== holder)
+          continue;
+        held.delete(name);
+        written(list.then((own) => holders.giveUp(own, name, holder)), name);
+      }
+    };
+    const hasBranches = async () => {
       const { memory, isBranched } = await memoryOf();
-      return memory !== undefined && isBranched && await branchParent() === undefined;
+      return memory !== undefined && isBranched;
+    };
+    const readAhead = async () => {
+      if (await hasBranches() && await branchParent() === undefined)
+        await heldHere();
     };
     const inboxOf = async (query, isListed) => {
       const page = await board.inbox.items(query);
@@ -9545,47 +9687,58 @@ var totalrecall = defineMod({
       }
       return { ...page, items, older };
     };
-    let hearsBoard = false;
-    const hearBoard = async () => {
-      if (!await routesBranches() || hearsBoard)
-        return;
-      board.beforeCall({ method: HEARD }, decideCall);
-      hearsBoard = true;
-    };
     const refused = new Set;
-    const isOfProject = async (thread, session) => {
+    const isOfProject = async (thread, list, session) => {
       const found = await board.thread(thread).catch(() => {
         return;
       });
-      return found !== undefined && mod.state.session.conversations[channelKey(found.message.channel)] === session;
+      return found !== undefined && (await holders.find(list, channelKey(found.message.channel)))?.holder === session;
     };
-    const yieldingHolderFor = async (call, attempt) => {
-      const thread = threadIn(call) ?? "";
-      const holder = mod.state.session.conversations[thread];
-      if (holder === undefined || holder === call.session || isMain(holder))
+    const isBranch = (session) => parentOf(session).then((parent) => parent !== undefined, () => true);
+    const yields = async (thread, list, session, { holder, at }) => holder !== session && (!await mayRun(holder, at) || await isBranch(holder) && await isOfProject(thread, list, session));
+    const decideHere = async (call) => {
+      const thread = threadIn(call);
+      if (call.method !== "inbox.items" && (thread === undefined || call.method === "thread" && !refused.has(thread)))
         return;
-      if (call.method === "thread" && !refused.has(attempt))
-        return;
-      return !await mayRun(holder) || await isOfProject(thread, call.session) ? holder : undefined;
-    };
-    const decideCall = async (call) => {
-      if (!await routesBranches())
-        return;
-      const attempt = `${call.session} ${threadIn(call)}`;
-      const yielding = await yieldingHolderFor(call, attempt);
-      const decision = decide(call, mod.state.session.conversations, String(sessions.current.id), yielding);
-      if (decision === undefined)
-        return;
-      if ("refuse" in decision) {
-        refused.add(attempt);
-        return decision;
+      const session = String(sessions.current.id);
+      const main = await branchParent() ?? session;
+      const [held, list] = [main === session ? await heldHere() : undefined, await listOf(session)];
+      if (thread === undefined) {
+        const decision = decide(call, await holders.all(list), main);
+        return decision !== undefined && "lists" in decision ? { result: await inboxOf(call.args[0], decision.lists) } : undefined;
       }
-      if ("lists" in decision)
-        return { result: await inboxOf(call.args[0], decision.lists) };
-      refused.delete(attempt);
-      hold([decision.takes], call.session);
-      return;
+      return holders.inTurn(list, thread, async () => {
+        for (;; ) {
+          const found = await holders.find(list, thread);
+          const holder = found?.holder;
+          const mainNow = holder === undefined || holder === session || await isBranch(holder) ? main : holder;
+          const decision = decide(call, holder === undefined ? {} : { [thread]: holder }, mainNow, found !== undefined && await yields(thread, list, session, found) ? holder : undefined);
+          if (decision !== undefined && "refuse" in decision) {
+            refused.add(thread);
+            return decision;
+          }
+          if (decision === undefined || !("takes" in decision))
+            return;
+          held?.set(thread, session);
+          if (await holders.take(list, thread, found, session)) {
+            refused.delete(thread);
+            return;
+          }
+          if (held?.get(thread) === session)
+            held.delete(thread);
+        }
+      });
     };
+    const decideCall = async (call) => await hasBranches() ? decideHere(call).catch((error) => ({ refuse: `total recall could not read which session works there: ${messageOf2(error)}` })) : undefined;
+    let hearing;
+    const hearBoard = () => {
+      const session = String(sessions.current.id);
+      if (hearing?.session === session)
+        return;
+      hearing?.calls.remove();
+      hearing = { session, calls: board.beforeCall({ method: HEARD, session: sessions.current.id }, decideCall) };
+    };
+    hearBoard();
     let heard;
     const hearTurn = (turn) => {
       heard = { session: String(sessions.current.id), turn };
@@ -9626,17 +9779,13 @@ var totalrecall = defineMod({
         return channelKey(channel);
       return typeof mail.from === "string" ? agentOf(mail.from) : undefined;
     };
-    const hold = (held, holder) => {
-      mod.state.session.conversations = { ...mod.state.session.conversations, ...Object.fromEntries(held.flatMap((conversation) => conversation === undefined ? [] : [[conversation, holder]])) };
-    };
     const contextStart = async () => {
       const [first] = await (await sessions.current.context()).turns();
       return first === undefined ? undefined : (await first.messages()).at(-1)?.id;
     };
-    const startBranch = async (id, mail, { memory, team }) => {
+    const startBranch = async (id, mail, { memory, team }, isStored) => {
       const { agentType } = sessions.current;
-      await hearBoard();
-      const [at, agent] = await Promise.all([contextStart(), agentType === undefined ? null : agentNamed(agentType)]);
+      const [at, agent] = await Promise.all([contextStart(), agentType === undefined ? null : agentNamed(agentType), isStored]);
       await sessions.start({
         id,
         parent: sessions.current.id,
@@ -9658,16 +9807,17 @@ var totalrecall = defineMod({
       if (mail.from === sessions.current.id || await isMine(mail.from))
         return;
       const answered = typeof mail.replyTo === "number" ? await sessions.current.mail({ id: mail.replyTo }) : [];
-      if (await askedHere(mail, answered))
+      const held = await heldHere();
+      if (await askedHere(mail, answered, held))
         return mail.type === Prompt && await openTurn() !== undefined ? { type: Note } : undefined;
       const child = await childFor(answered);
       if (child !== undefined)
         return { session: child };
       const conversation = await conversationOf(mail);
-      const branch = conversation === undefined ? undefined : mod.state.session.conversations[conversation];
+      const branch = conversation === undefined ? undefined : held.get(conversation);
       const known = branch === undefined ? undefined : SessionId.parse(branch);
       if (known !== undefined && mail.type === Prompt) {
-        hold([threadOf(mail)], known);
+        hold(held, [threadOf(mail)], known);
         return { session: known };
       }
       if (mail.type !== Prompt)
@@ -9676,10 +9826,10 @@ var totalrecall = defineMod({
         }))?.isRunning === true ? { session: known } : undefined;
       const id = SessionId.parse(crypto.randomUUID());
       branches.add(id);
-      hold([conversation, threadOf(mail)], id);
-      startBranch(id, mail, chosen).catch((error) => {
+      const session = String(sessions.current.id);
+      startBranch(id, mail, chosen, hold(held, [conversation, threadOf(mail)], id)).catch((error) => {
         branches.delete(id);
-        release((holder) => holder === String(id));
+        release(session, held, id);
         mod.log(`branch ${id} did not start, so its mail goes back to its sender: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" });
       });
       return { session: id };
@@ -9726,7 +9876,12 @@ var totalrecall = defineMod({
           await endBranch();
         return;
       }
-      release(isMain);
+      if (kept !== undefined) {
+        const { session, held } = kept;
+        held.then((names) => release(session, names, session), () => {
+          return;
+        });
+      }
       if (turn.reason === "stopped" || chat() === null)
         return;
       const contexts = (await sessions.current.contexts()).length;
@@ -9771,28 +9926,20 @@ var totalrecall = defineMod({
         return `Total recall is set to ${now.memory ?? "off"}${now.memory !== undefined && now.isBranched ? ", branched" : ""} in this session, and applies as soon as oneclaude has it.${problem === undefined ? "" : ` The last try failed: ${problem}`}`;
       }
     }));
-    sessions.current.onSessionStart(() => reconcile("SessionStart"));
+    sessions.current.onSessionStart(() => {
+      hearBoard();
+      reconcile("SessionStart");
+    });
     (async () => {
       for await (const event of sessions.current.subscribe())
         if (event.kind === "change" && event.part === "metadata")
           reconcile("metadata change");
     })().catch((error) => mod.log(`stopped hearing metadata changes: ${String(error)}`));
-    let agentChanges = 0;
-    agents.onChange(() => {
-      const change = ++agentChanges;
-      Promise.all([...read.keys()].map(async (type) => [type, await readRecall(type)])).then((changed) => {
-        if (change !== agentChanges)
-          return;
-        for (const [type, recall] of changed)
-          read.set(type, Promise.resolve(recall));
-        reconcile("agent file change");
-      }, (error) => mod.log(`recall keeps each agent's settings from before an agent file changed, as reading the agent files failed: ${String(error)}`, { level: "warning" }));
-    });
     reconcile("setup");
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-q3ohYT/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-f8JZ6E/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
