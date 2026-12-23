@@ -149,6 +149,8 @@ export const acted = (tested: TestedMod<TotalrecallState, readonly FakeProvider[
     return method === 'cmod:act' && input.action === act ? [input.session] : []
   })
 
+export const released = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>): string[] => acted(tested, 'release')
+
 export const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; state?: { session: TotalrecallState['session'] } } = {}) => {
   const set = setup({ ...given, status: 'ready', agents: [{ name: 'architect', settings: { recall: 'user', history: 'branched' } }] })
   await claudeCodeOf(set.tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
