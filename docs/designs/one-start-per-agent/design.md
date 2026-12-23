@@ -1,30 +1,36 @@
-# The branches of one agent share one start
+# The branches of one agent share the rules before the view
 
 ## Problem
 
-Jordan pays for every token a turn sends, and a token read from the cache costs a tenth of a new one. The view of the chat is up to 128,000 bytes of every request. The branches of one agent read the same chat, so a branch could read the view that another branch already sent. Most can not, because the cache reads a view only when everything before it is the same, and two things before it differ:
+Jordan pays for every token a turn sends, and a token written to the cache costs twenty times one read from it. The view of the chat is about 100,000 characters of every request. The branches of one agent read the same chat, so a branch could read the view another branch already sent. Most can not, because the cache reads a view only when everything before it is the same.
 
-- **The start.** Each branch keeps the instructions from its own start: the CLAUDE.md files, the hooks' text, the lists of tools and Skills, and the last commits. In the measured hours, 45 branches of the agent with the most branches held 14 different starts, and 21 branches of the second held 4.
-- **The loaded tools.** A tool that one branch found by search joins its tool list, which comes before everything else.
+What stands before the view today is the start of the branch's own session: the instruction files, the git status, the hooks' text, and each mod's note. A few hundred characters of it are different in each session, so the whole view is written again. The instruction files differ too. Each session keeps the text from its own start, and gets every later change after the view.
 
 It happens in most turns of the two agents that run branches, for as long as they run them.
 
-Measured by replaying the kept chats from 2026-12-23T01:10Z to 2026-12-23T03:01Z with the program's own view code, and each branch's real start, tools, Claude Code version, and Anthropic account:
-
-| Share of the view read from the cache | Second most branches, 58 turns | Most branches, 145 turns |
-| --- | --- | --- |
-| 0.12.8 | 46% | 23% |
-| One start and one set of loaded tools per agent | 81% | 52% |
-
-The replay counts no mail in a start, which part 3 below makes true.
-
 Source: #th_4ozkn2ym2wru, from Jordan's goal that branches run on their main session's cache.
+
+### Measured
+
+I replayed the kept chats from 2026-12-23T01:10Z to 2026-12-23T06:20Z through the program's own view code, with each branch's real start, later changes, loaded tools, Claude Code version, and Anthropic account. That is 278 turns of the agent with the most branches and 114 of the second.
+
+- **The rules are the same nearly everywhere.** The starts held 8 and 4 different texts of the instruction files. Counted with the changes each session got since, 95% of the turns hold the text most branches hold at that time.
+- **That text rarely changes.** Under the rule below it changed once for each agent in the five hours, when a rule was corrected.
+- **What belongs to one session is small.** It is 10,000 characters a turn, against 39,000 for the files.
+
+| First request of each turn | Most branches | Second most |
+| --- | --- | --- |
+| Share of the view read from the cache, 0.12.9 | 28% | 45% |
+| The same, with this design | 48% | 72% |
+| Cost against 0.12.9 | 31% less | 43% less |
+
+The cost counts every character of the start, the view, and what follows the view, at the cache's prices. It is lower for a second reason: 0.12.9 sends a corrected file after the view in every turn, about 15,000 to 20,000 characters, and this design sends most of them once, before it.
 
 ### What this does not solve
 
-- **Version.** Main sessions that still run Claude Code 2.1.355 share with no branch on 2.1.356. A restart of the main session ends that, and it is worth 3 points to one agent and none to the other.
-- **Account.** oneclaude picks the account, and each account has its own cache. One account would bring the agent with the most branches from 52% to 65%.
-- **A few turns start 40 tokens shorter** than others with the same instructions and version. Not traced.
+- **A tool one branch loaded by search** joins its tool list, which comes before everything. Sharing the list would save 6% to 15% more. It would show a session tools it never loaded, so it is left out.
+- **The account.** oneclaude picks it, and each account has its own cache.
+- **A session that Claude Code never told of a change.** It keeps the old text, as it does without recall.
 
 ## The totalrecall program, `cli/`
 
@@ -40,12 +46,11 @@ None change. These lines stay as they are:
 
 ### Precedent
 
-UniiChat, as today. Its chat has one system prompt and one tool list, ahead of the view, for every turn. Here each Claude Code session writes its own, which its Precedent.md does not name yet:
+UniiChat, as today. Its chat has one text of instructions before the view, for every turn. Ours comes closer to that:
 
 ```diff title="cli/Precedent.md"
-+- Deviation: the start and the loaded tools an agent's turns share are the newest its sessions sent
-+  <- UniiChat writes its one prompt and tool list itself, and here each Claude Code session writes
-+  its own.
++- Deviation: the instruction files before the view are the text an agent's branches share, and what
++  only one session holds follows the view <- UniiChat has one session, and writes its one text itself.
 ```
 
 ### API changes
@@ -58,68 +63,84 @@ None.
 
 ## Overlaps
 
-None. Claude Code writes each start and each tool. This program chooses which of them an agent's turn carries.
+None. Claude Code and each mod decide what a session is told. The program chooses only where it stands in the request.
 
 ## UX changes
 
-None. A turn of an older branch now holds the newest instructions its agent has, where it held the ones from its own start.
+None.
 
 ## Architecture
 
-1. **One Precedent?** Yes, UniiChat: one start and one tool list for one chat.
-2. **Does it still hold?** Yes, and better than today, where one agent has up to 14 starts at once.
-3. **From first principles:** a turn needs its agent's instructions and tools, and they are facts of the agent, not of a branch. So each is stored once per agent.
-4. **Does today's Architecture support it?** No. The filter works both out again from each session's own messages. The change gives them one owner, `cli/src/starts.ts`.
+1. **One Precedent?** Yes, UniiChat: one text of instructions before the view.
+2. **Does it still hold?** Yes, and better than today, where one agent sends up to 8.
+3. **From first principles:** a turn needs exactly what its own session was told. The cache needs equal text first. So the equal part goes before the view, and every difference after it. Each session's text comes from its own request, and nothing is written to disk.
+4. **Does today's Architecture support it?** Yes. `cli/src/instructions.ts` already splits the start and the changes into files and notes. The filter already keeps a view for each turn.
 
-`Starts` will keep one file per agent in the history's folder, named by the main session, as `.logged` is:
+A turn will hold, in this order:
 
-```ts title="cli/src/starts.ts"
-class Starts {
-  learn(agent: string, start: readonly Block[], loaded: readonly Tool[]): void
-  of(agent: string): { start: Block[]; tools: Tool[] } | undefined
-}
+```text
+the shared instruction files       the same for every branch of the agent
+the view                           as today
+the rest of this session's start   git status, hooks' text, mods' notes, and each file unlike the shared one
+what changed since the start       as in 0.12.9, in the order it was sent
+device and agent, then the turn    as today
 ```
 
-1. **The start.** `learn` takes a start this agent never had before as its new one, and forgets the tools loaded until then. A start the agent had before changes nothing, so an older branch never brings an old start back. The file holds the newest start and a hash of each earlier one.
-2. **The tools.** Every request teaches the tools its session loaded, with their definitions, because Claude Code sends a definition only after that session loaded it. The request's own list comes first, without the loaded ones, then the agent's loaded tools in the order they were first loaded. A tool that Claude Code took away from a session stays hidden in that session.
-3. **Mail is no part of a start.** A branch often opens with a mail, which cmod puts among the instructions. It moves to the turn it opened. Later turns read it in the chat, where it is logged already.
-4. **A turn keeps what it began with.** The filter takes the start and the tools when it takes the turn's view, and holds all three to the turn's end, so no turn loses its own cache.
+### Which text is shared
 
-It applies to the sessions that share a cache key today: a branched session and its branches. Every other session keeps its own start.
+The filter keeps one set of shared files for each main session and its branches, in memory. A session's rules are the files of its start, each in the last text the session got.
+
+1. The first turn's rules become the shared ones.
+2. Later they change only when two turns in a row hold the same other rules. So one session with an old text moves nothing, and a corrected rule moves it at the second turn that has it.
+3. A turn keeps the shared files it began with to its end, as it keeps its view.
+
+The choice decides only the cost. It never decides what a session is told, because every difference follows the view. So the program needs no answer to which text is newest.
+
+### How a difference is said
+
+- **A file with another text** follows the view whole.
+- **A shared file this session does not have** is named after the view with Claude Code's own words, `Instructions no longer present: <path>`.
+- **A change whose text is the shared one** leaves its place as one line: `Contents of <path>: the copy before the chat, which replaces every earlier one.` The line keeps the order, so an older note of a mod never comes after the newer file it was replaced by.
+- **A file Claude Code sent only later**, such as a folder's CLAUDE.md, is never shared. It stays where it is today.
+
+A program that restarts has no shared files, so each agent's next turn sets them. That writes the view once more at most.
 
 ### What was ruled out
 
-- **The main session's start for every branch.** It reads the same share, but a main session runs for days, so each new branch would lose the instructions that changed since.
-- **A branch's own start after the view.** It writes about 16,000 tokens again nearly every turn, which is as much as the change saves.
-- **Loaded tools after the view.** 0.4.1 did that, and wrote about 8,000 tokens again each turn, until 71822fc moved them.
-- **The start each session sent last.** An older branch would bring its old start back. It reads 70% and 45%.
+- **Revision 1, one whole start per agent.** It had to know which start is the newest, and no request says so. It could give a session rules from before a correction.
+- **The whole start after the view.** It costs more than today for the agent with the most branches, because the 39,000 characters of files are written in every turn.
+- **The mods' notes before the view too.** cmod's note holds the time, so it differs in each session. The replay saves nothing more: 28,000 characters less after the view for every ten turns, and more views written.
 
 ### What could go wrong
 
-- **Claude calls a tool that its own session never loaded.** Claude Code 2.1.357 runs it. Checked with a local stand-in for Anthropic that called `CronList` in a session that had not loaded it: the result was "No scheduled jobs."
-- **An MCP server is connected in one branch and not in another.** The other branch sees the tool, and its call returns Claude Code's own error. The tool leaves the list with the agent's next new start.
-- **The first turns after the update.** No start is known yet, so each open branch's start counts as new once, and each such turn writes its view again, as most do today.
-- **Instructions go back to an exact earlier text**, commits and hooks included. The agent keeps the later one until its next new start.
+- **Claude Code changes how it writes a file's part.** Then the program finds no files, and the whole start stays before the view, as today.
+- **Claude reads the git status and the hooks' text after the chat instead of before it.** The text is the same, and closer to the turn.
 
 ## Verification
 
-1. `cd cli && bun test tests/filter.test.ts`, with new tests that fail on today's code:
-   - two branches with different starts send the same blocks up to the view, and those are the newer start
-   - an older branch's next turn does not bring its start back
-   - a tool one branch loaded is in the other's next turn, with its definition and in the same place
-   - a mail that opened a branch is in that turn, and in no start
-   - a start learned during a turn changes that turn's later requests in nothing
-   - a session with no branches keeps its own start
-2. `cd cli && bun test tests/starts.test.ts`: a restarted program still knows the agent's start and tools.
-3. `cd cli && bun test tests/cache.test.ts`: still at least 95% for turns and for summaries. Its fake Anthropic also runs two branches of one agent with different starts and tools, and the second reads the first one's view.
+`cd cli && bun test tests/instructions.test.ts tests/filter.test.ts`, with new tests that fail on today's code:
+
+- two branches with the same files and other git status, hooks, and notes send the same bytes up to the end of the view
+- a branch that got a correction later, and a branch that started with it, send the same bytes up to the end of the view
+- everything a session was told is in its request: each file in its last text, each note, and the git status
+- a session with another text of a file has that text after the view
+- a shared file the session does not have is named as no longer present
+- a corrected file that is now shared leaves its line, in its place between two notes
+- one turn with other rules does not change the shared files, and a second one in a row does
+- a request later in a turn keeps the shared files the turn began with
+- the branches of one agent never share with another agent's
+
+`cd cli && bun test tests/cache.test.ts`: turns and summaries still read at least 95%. Two branches of one agent with different git status also read each other's view.
 
 ## Done when
 
-All are checked before the release.
+Checked before the release:
 
 - `cd cli && bun test` passes, with the new tests.
-- In the kept chats of a day, replayed through the built `Starts` with each branch's real start, tools, version, and account, the agent with the second most branches reads at least 81% of the view from the cache, and the one with the most at least 52%.
+- The replay above, run through the built `Filter` on the same 392 turns, costs at least 25% less than 0.12.9 for the agent with the most branches, and at least 35% less for the second. Both builds run on the same turns, accounts, and versions, so only the change can move the number.
+- For each of those turns, the built request holds every instruction file, note, and git status that 0.12.9's request holds, in its last text.
 
 ## Revisions
 
 - 1: the first.
+- 2: the branches share only the files whose text they all hold, and every difference follows the view. It picks no newest start, shares no tools, and counts its cost.
