@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.16]
+
+### Fixed
+- A branch you have open no longer closes under you. A branch ended itself seconds after its answer, also while you read it or typed in it. Now it stays while a pane shows it or it holds text you have not sent, and it ends once you close its last pane. A branch nobody opened still ends after its answer. This needs cmod 33.20.0.
+
 ## [0.12.15]
 
 ### Fixed
