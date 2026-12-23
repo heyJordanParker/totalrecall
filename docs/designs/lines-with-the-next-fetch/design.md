@@ -80,13 +80,14 @@ None.
 - fetch, start the model calls, and fetch again at once
 - each finished line               -> a request of its own
 + something is in work or finished -> one fetch a second, with every line finished since the last
++ the last answer was full          -> the next fetch at once, as today
 + nothing is                       -> one fetch that waits up to 20 s for the next summary, as today
 ```
 
-- **At most 60 requests a minute while it works,** and 3 while it rests, whatever the number of summaries. Today each finished line costs one, and a fetch comes on top.
+- **At most 60 requests a minute while it works,** and 3 while it rests, as long as what waits fits one answer. Today each finished line costs one, and a fetch comes on top.
 - **A fetch while something is in work or finished does not wait.** The program takes the lines first, which frees the summaries built on them, and then hands out what is there. So a merged summary can go out in the same answer its two parts came in with.
-- **A line waits up to a second in the session.** Today it goes at once and then waits for `cmod serve`. Asking for the address alone took half of the fetches 481 ms or more.
-- **A fetch holds up to 3 MiB, as today.** At one a second that carries more than the busiest minute counted: 1,312 summaries, each with a view of up to 128,000 bytes, are 2.7 MiB a second.
+- **A line waits for the next fetch: up to a second, or as long as a slow fetch takes.** Today it goes at once and then waits for `cmod serve`. Asking for the address took 1.4 s on average over 38,346 calls, and an older trace had fetches 3.3 to 13 s apart for a reason nobody found. So the build measures the time of each fetch first, and is not pushed when a line gets slower.
+- **A fetch holds up to 3 MiB, as today.** The busiest minute counted, 1,312 summaries with views of up to 128,000 bytes, needs 2.7 MiB a second before JSON escapes them. An answer says when it left summaries behind for its size, and then the next fetch goes at once. So an import or a burst is not held to one answer a second, and makes more than 60 requests in that minute.
 
 **What happens when it fails:**
 
@@ -107,14 +108,17 @@ None.
    - a fetch with two lines brings the summary that merges them
    - the lines of a failed fetch go with the next one, and no model is asked again
    - a fetch without `lines` is refused, and takes the summaries from nobody
-2. Before the release, on a test copy with its own chat on the other computer and a session on the Mac, at 2 messages a second for 3 minutes, today's version and this one: the requests to the program in each minute, and for half of the summaries the time from message to line.
+   - when more waits than one answer holds, the next fetch goes at once
+2. Before the release, on a test copy with its own chat on the other computer and a session on the Mac, at 2 messages a second for 3 minutes, today's version and this one: the requests to the program in each minute, how long each fetch takes, the bytes and the CPU time of `cmod serve` on the Mac, and for half of the summaries the time from message to line. The bytes say whether the size of the summaries loads `cmod serve` more than their number does.
 
 ## Done when
 
 - In that run the session makes at most 60 requests a minute to the program.
 - Half of the lines are in the chat as soon as with today's version, or sooner.
+- The CPU time of `cmod serve` in that run is lower than with today's version.
 - The tests above pass.
 
 ## Revisions
 
 1. The first design.
+2. A full answer is followed at once, and the run before the release also measures each fetch and what `cmod serve` spends.
