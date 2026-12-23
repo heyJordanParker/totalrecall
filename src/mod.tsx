@@ -4,7 +4,7 @@ import { slashCommand } from '../node_modules/@cmodjs/core/jobs/slash-command.js
 import { tool } from '../node_modules/@cmodjs/core/jobs/tool.js'
 import { page } from './clip.js'
 import { holderOf, TwoChats, type Reach } from './holder.js'
-import type { Block, Device, FilterMetadata, FoldAnswer, HandedFold, Pulled, Recall as Shown, Zoom } from './protocol.js'
+import type { Block, Device, FilterMetadata, FoldAnswer, FoldLine, HandedFold, Pulled, Recall as Shown, Zoom } from './protocol.js'
 import { initialState } from './state.js'
 import { decide, HEARD, threadIn } from './threads.js'
 
@@ -14,6 +14,7 @@ const COMPACT_AT = 0.8
 const REDIRECT_WAITS_MS = 600_000
 const SETTLE_SECONDS = 120
 const REPLY_WAITS_MS = 1000
+const PULL_MS = 1000
 const RETRY_MS = [1000, 2000, 4000, 8000, 16_000, 30_000]
 
 const MEMORIES = ['global', 'user', 'project', 'local'] as const
@@ -94,14 +95,7 @@ export const totalrecall = defineMod({
     }
 
     const working = new Set<number>()
-    const land = async (id: number, answer: FoldAnswer, tries = 0): Promise<void> =>
-      ask('/line', { id, answer }).then(
-        () => void working.delete(id),
-        (error: unknown) => {
-          if (tries === 0) mod.log(`a summary's line did not reach the program, and goes again until it does: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })
-          mod.after(RETRY_MS[Math.min(tries, RETRY_MS.length - 1)]!, () => void land(id, answer, tries + 1))
-        },
-      )
+    const lines: FoldLine[] = []
     const fold = async ({ id, system, content, maxTokens, effort, thinking }: HandedFold): Promise<void> => {
       working.add(id)
       const result = await model.complete({ model: 'haiku', system, prompt: [{ role: 'user', content }], maxTokens, effort, thinking }).catch((error: unknown) => {
@@ -110,21 +104,27 @@ export const totalrecall = defineMod({
       })
       const answer: FoldAnswer =
         result === undefined ? { isAnswered: false, reason: 'refused' } : result.isAnswered ? { isAnswered: true, text: result.text, usage: result.usage } : { isAnswered: false, reason: result.reason, ...('status' in result ? { status: result.status } : {}), usage: result.usage }
-      await land(id, answer)
+      working.delete(id)
+      lines.push({ id, answer })
     }
     let failedPulls = 0
     const pullFolds = async (): Promise<void> => {
       for (;;) {
-        const pulled = await ask<Pulled>('/fold', { session: String(sessions.current.id), working: [...working] }).then(
+        const at = Date.now()
+        const sent = lines.splice(0)
+        const pulled = await ask<Pulled>('/folds', { session: String(sessions.current.id), working: [...working], lines: sent }).then(
           (next) => ((failedPulls = 0), next),
           (error: unknown) => {
+            lines.unshift(...sent)
             if (failedPulls === 0) mod.log(`summaries wait for the program, which did not hand one out: ${error instanceof Error ? error.message : String(error)}`, { level: 'warning' })
             return { waitMs: RETRY_MS[Math.min(failedPulls++, RETRY_MS.length - 1)]! }
           },
         )
         if ('folds' in pulled) for (const each of pulled.folds) void fold(each)
-        else if (pulled.waitMs > 0) {
-          mod.after(pulled.waitMs, () => void pullFolds())
+        const isIdle = working.size === 0 && lines.length === 0
+        const waitMs = 'waitMs' in pulled ? pulled.waitMs : pulled.isMore || isIdle ? 0 : at + PULL_MS - Date.now()
+        if (waitMs > 0) {
+          mod.after(waitMs, () => void pullFolds())
           return
         }
       }

@@ -29,7 +29,7 @@ export const records = (fields: Record<string, Record<string, unknown>>): void =
 
 const asBranchOf = (source: string): void => records({ 'test-session': { forkedFrom: SessionId.parse(source), agent: AGENT }, [source]: { agent: AGENT } })
 
-export const setup = (options: { folds?: object[]; lostPulls?: boolean[]; lostLines?: number; setUpAt?: string; onDevice?: { id: string; name: string }; alsoOn?: { id: string; name: string };  isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string; saved?: object; taken?: object } = {}) => {
+export const setup = (options: { folds?: object[]; lostPulls?: boolean[]; setUpAt?: string; onDevice?: { id: string; name: string }; alsoOn?: { id: string; name: string };  isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string; saved?: object; taken?: object } = {}) => {
   if (options.branchOf !== undefined) asBranchOf(options.branchOf)
   setSystemTime(new Date(options.setUpAt ?? '2025-12-31T00:00:00.000Z'))
   const filters: { method: string; input: object }[] = []
@@ -38,8 +38,7 @@ export const setup = (options: { folds?: object[]; lostPulls?: boolean[]; lostLi
   const lostPulls = [...(options.lostPulls ?? [])]
   const pulls: string[] = []
   const working: unknown[] = []
-  let lostLines = options.lostLines ?? 0
-  const lines: { id: unknown; answer: unknown }[] = []
+  const lines: unknown[] = []
   const device = options.onDevice?.name ?? 'mac-studio'
   const answers: Record<string, (body: Record<string, unknown>) => { args: unknown[]; answer: unknown }> = {
     '/zoom': ({ history, zoom }) => ({ args: [history, zoom], answer: [{ type: 'text', text: '0+1|user: hello' }] }),
@@ -53,16 +52,12 @@ export const setup = (options: { folds?: object[]; lostPulls?: boolean[]; lostLi
     fetch: ({ path, body }: { path: string; body?: string }) => {
       const input = JSON.parse(body ?? '{}') as Record<string, unknown>
       if (path === '/holds') return { status: 200, text: JSON.stringify({ holds: true, home: null }) }
-      if (path === '/fold') {
+      if (path === '/folds') {
         pulls.push(String(input['session']))
         working.push(input['working'])
         if (lostPulls.shift() === true) return { status: 502, text: 'The connection closed.' }
+        lines.push(input['lines'])
         return { status: 200, text: JSON.stringify(folds.shift() ?? { waitMs: 30_000 }) }
-      }
-      if (path === '/line') {
-        if (lostLines-- > 0) return { status: 502, text: 'The connection closed.' }
-        lines.push({ id: input['id'], answer: input['answer'] })
-        return { status: 200, text: '{}' }
       }
       const answered = answers[path]?.(JSON.parse(body ?? '{}') as Record<string, unknown>)
       if (answered === undefined) return { status: 404, text: 'No such route.' }
