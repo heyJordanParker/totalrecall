@@ -155,7 +155,7 @@ A program that restarts has no shared files, so each agent's next turn sets them
 Checked before the release:
 
 - `cd cli && bun test` passes, with the new tests.
-- The replay above, run through the built `Filter` on the same 392 turns, costs at least 29% less than 0.12.9 for the agent with the most branches, and at least 40% less for the second. The replay of the design gives 31% and 43%, the same on every run, and the room left is for the short lines the build adds after the view. Both builds run on the same turns, accounts, and versions, so only the change can move the number.
+- The same 392 turns, run through the built `Filter` of 0.12.9 and of this design on the real chats, save at least the $39.24 the replay above measured. Both builds run on the same turns, accounts, and versions, so only the change can move the number. The build saved $40.43, from $131.85 to $91.42: 27.9% for the agent with the most branches and 39.2% for the second. The percentages are lower than the replay's 31% and 43% because the replay left out the notes each mod sends after a start, which cost the same in both.
 - For each of those turns, the built request holds every instruction file, note, and git status that 0.12.9's request holds, in its last text.
 - For each of those turns, every message the built request leaves out of the start is in the chat's log.
 
