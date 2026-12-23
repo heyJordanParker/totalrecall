@@ -66,9 +66,20 @@ There are four lists: tools to load, agents, the instructions of MCP servers, an
 
 A list is up to 60,000 characters, and two sessions of one agent often hold two versions with a few other lines. If each kept its own before the view, it would write the whole view again. So the branches share lists as they share rule files:
 
-- **The first version of each list** the program reads for an agent stands before the view for all its branches. It stays until the program restarts.
+- **One version of each list** stands before the view for all an agent's branches. It starts as the first one the program reads.
+- **It moves to a newer version once 5 turns in a row hold that version.** One branch that still holds an old list does not move it, and an old list never stays. A rule file moves the same way, after 2 in a row. A move writes the view again, and a list has more versions in use at once than the rule files, so it waits for 5.
 - **A session with another version** gets the difference after the view: its lines the shared list lacks, under words that say they replace or join it, and the names it does not have. This is 1,500 to 2,500 characters a turn.
 - **A session Claude Code has sent no list yet** gets one line after the view that says the lists before the chat are not yet its own. Its real lists come later in that same turn.
+
+### When Claude Code changes the words of a list
+
+The program finds a list by its first words. When they change, it finds none, and says so to the agent and in its log:
+
+- **When it speaks.** The request has the tool that needs the list (`Skill`, `Agent`, or `ToolSearch`), the session ran a tool in an earlier turn since its start or last compaction, and the conversation holds no such list. By then Claude Code has sent it.
+- **What the agent reads**, after the view, in every such turn: `This turn has no list of Skills: totalrecall found none in what Claude Code sent. Tell the person.` The list's name changes with the list.
+- **What the log says:** the same, once for each session and list.
+
+In the transcripts of the recall sessions that ran in the last 24 hours, 2,669 turns came after a turn of their own that ran a tool. Claude Code had sent the Skills list by then in 2,654. The other 15 are in 3 sessions, 14 of them on Claude Code versions before the current 2.1.355. In those the warning would have been true as well: the agent had no list. A branch's first turn has no earlier turn of its own, so it gets the line above instead.
 
 A session without branches keeps its own lists before the view, with no difference to say.
 
@@ -80,12 +91,21 @@ The same 392 turns as in the design of the shared start, first request of each t
 | --- | --- | --- | --- |
 | 0.12.9, lists lost | $87.52 | $28.06 | $115.58 |
 | 0.12.10, lists lost | $60.30 | $16.04 | $76.34 |
-| **This design** | **$70.53** | **$20.22** | **$90.75** |
+| **This design** | **$70.97** | **$20.86** | **$91.83** |
 | Each session's own lists before the view | $88.04 | $29.26 | $117.30 |
-| Shared, changed when 2 turns in a row differ, as files are | $80.69 | $23.81 | $104.50 |
-| Shared, changed after 5 in a row | $70.97 | $20.86 | $91.83 |
 
-Every request then reads the lists from the cache, 1.3 cents each. For the 21,277 requests of that day it is $280 at the API's prices. A session without recall pays the same, because Claude Code sends the lists in each of its requests.
+The first version decides part of the price, so the same turns ran again with each agent's oldest and newest real version first, as another restart would give:
+
+| Moves after | First version as it was | Oldest first | Newest first |
+| --- | --- | --- | --- |
+| 3 turns in a row | $94.94 | $96.69 | $96.61 |
+| **5 turns in a row** | **$91.83** | **$98.36** | **$97.71** |
+| 10 turns in a row | $90.70 | $111.90 | $103.82 |
+| Never | $90.75 | $112.30 | $101.35 |
+
+A bad first version costs $6.53 once after a restart, then the price is the first column's. 3 in a row would save $1.67 of that, and cost $3.11 more in every such 5 hours.
+
+Every request then reads the lists from the cache, 1.3 cents each. For the 21,277 requests of that day it is $280 at the API's prices, and about $70 more for what its 2,959 turns write. A session without recall pays for its lists too, because Claude Code sends them in each of its requests.
 
 ### What was ruled out
 
@@ -94,8 +114,8 @@ Every request then reads the lists from the cache, 1.3 cents each. For the 21,27
 
 ### What could go wrong
 
-- **Claude Code changes the first words of a list.** Then the program finds none, and the turn runs without it, as today. A test on a real request's words fails when they no longer match a kept one.
-- **The shared list grows old.** Its difference grows with it, and never past the list's own size. Every release restarts the program.
+- **Claude Code changes the first words of a list.** The turn runs without it, and its agent and the log say so from the next turn on.
+- **The versions never repeat 5 times in a row.** Then the shared list stays, and the difference is what a turn pays, never more than the list's own size.
 
 ## Verification
 
@@ -107,6 +127,9 @@ Every request then reads the lists from the cache, 1.3 cents each. For the 21,27
 - two branches with other versions of a list send the same bytes up to the end of the view, and each request says that branch's own lines and missing names
 - the shared list with its difference gives exactly the session's own list
 - a session with no list yet gets the one line
+- a version that 5 turns in a row hold becomes the shared one, and 4 turns do not move it
+- a list with other first words, after a turn that ran a tool: the next turn names the missing list, and the log holds it once
+- the same turn without the `Skill` tool names no missing Skills
 - a session without branches has its own lists, and no difference
 - a person's words or a tool's output that quote a list add nothing
 
@@ -118,9 +141,11 @@ Checked before the release:
 
 - `cd cli && bun test` passes, with the new tests.
 - The 5 kept real requests, with one turn more, hold every Skill, agent, and tool of their newest lists through the built `Filter`. Today none holds any.
-- The 392 turns through both built `Filter`s, on the real chats, cost at most $16 more than 0.12.10. The replay above gives $14.41.
+- The 392 turns through both built `Filter`s, on the real chats, cost at most $24 more than 0.12.10 from each of the three first versions. The replay above gives $15.49, $22.02, and $21.37.
+- The 5 kept real requests with the first words of the Skills list changed name the missing list.
 - For each of those turns, the shared lists with their difference give exactly the lists Claude Code had sent that session.
 
 ## Revisions
 
 - 1: the first.
+- 2: the shared list moves after 5 turns in a row, priced from three first versions, and a list the program can not find is named to the agent and in the log.
