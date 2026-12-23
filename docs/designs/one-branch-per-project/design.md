@@ -8,7 +8,7 @@ A person who talks to a branched agent pays for each of its branches, and each b
 - **17 December, how many:** "as long as this can sensibly get the related data to one branch, it's fine from my side", and "an orchestrator, its child agents, and its related tasks go to one branch, not multiple".
 - **23 December, what he sees now:** "we have like 10 projects active but more branches than that which is weird".
 
-So a branch keeps one project's work out of another's, and the tasks of one project share it. Until 0.11.1 the key was the agent whose thread it was. That opened a new branch for each post of a person, and two branches answered one thread. The change to the thread fixed that and broke the rule.
+So a branch keeps one project's work out of another's, and the tasks of one project share it. Until 0.11.1 the key was the agent whose thread it was, and each post of a person opened a branch. The change to the thread fixed that and broke the rule.
 
 Counted from the telemetry of two branched agents, over 11 hours and 40 minutes on 23 December:
 
@@ -98,17 +98,15 @@ The channel is in the event, so no call is added. The channel's name in the map 
 **What stays as it is:**
 
 - **A thread never has two branches.** Its holder is looked up first, and `decide` in `src/threads.ts` still refuses a write in a thread another session holds. No line of it changes.
-- **A thread that moves to another channel** stays with its holder.
 - **Mail with no thread** goes to the branch of the agent that sent it. Six of 249 branches came from it, so it is left alone.
 - **A branch that does not start** gives up all it holds, the channel too, so the next post opens another.
 - **A branch ends after its turn and wakes for its next message.** So a project's branch uses nothing while nobody writes to it.
 
-**A person's post does not wait for the other thread's work to end.** cmod hands a message to a running session at its next tool call, as it does today when two posts reach one branch. The branch reads it there, inside its turn. The median stretch of work was 3 minutes for the first agent and 1.4 for the second, and the longest 43 and 25.
+**A person's post does not wait for the other thread's work to end.** cmod hands a message to a running session at its next tool call, as it does today when two posts reach one branch. The branch reads it there, inside its turn.
 
 **What it costs and saves:**
 
-- Opening the branches was 13% of what they cost in 12 hours, 171 of 1,352 dollars. With one branch for each channel nearly all of that goes.
-- A post that enters a running turn starts no turn of its own. A new turn often writes its part of the chat to the cache again: 563 of them did, for 417 dollars. How many of those go is unknown before it runs.
+- Opening the branches was 13% of what they cost in 12 hours, 171 of 1,352 dollars. Nearly all of that goes.
 - A branch's context hardly grows with its turns. At the start of its first turn it held 121,000 tokens for half of the first agent's branches, 105,000 at the second, 126,000 at the fifth, and 147,000 from the twelfth on. A request reads those from the cache at a tenth of the price.
 - Most of the cost is the work agents call these two for. This design does not change that.
 
@@ -118,7 +116,7 @@ The channel is in the event, so no call is added. The channel's name in the map 
 
 **Why work does not seep:** a branch holds one turn at a time, and earlier turns drop out of its context when the next one opens, as every recall turn's do. A thread that comes in later finds the chat's summaries and no open work of another thread. Only posts that arrive inside a running turn share it, 32% and 23% of them by the table above, and those are of one project.
 
-**Undo:** revert the commit and release. A `#` name left in the map is then read by nothing.
+**Undo:** revert the commit and release. Nothing then reads a `#` name left in the map.
 
 ## Verification
 
