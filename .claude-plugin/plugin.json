@@ -1,6 +1,6 @@
 {
   "name": "totalrecall",
-  "version": "0.12.15",
+  "version": "0.12.16",
   "description": "Claude remembers everything: every session you turn it on in shares one chat that never ends.",
   "author": {
     "name": "Jordan Parker",
@@ -10,7 +10,7 @@
   "dependencies": [
     {
       "name": "cmod",
-      "version": ">=33.8.0"
+      "version": ">=33.20.1"
     },
     {
       "name": "oneclaude",
