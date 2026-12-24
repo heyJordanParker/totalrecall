@@ -3,11 +3,13 @@ import type { BoardCall } from '../node_modules/@cmodjs/core/mod.js'
 export type Holders = Readonly<Record<string, string>>
 export type Decision = { readonly refuse: string } | { readonly takes: string } | { readonly lists: (thread: string) => boolean } | undefined
 
-export const HEARD = /^(inbox\.items|thread|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/
+export const HEARD = /^(inbox\.items|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/
 
 export const channelKey = (channel: string): string => `#${channel}`
 
 const threadOf = (id: string): string => /^th_[a-z2-7]{12}/.exec(id)?.[0] ?? id
+
+export const idsOf = (thread: string): object => ({ args: new RegExp(`^${thread.replace(/\W/g, '\\$&')}`) })
 
 export const threadIn = ({ method, args: [target] }: BoardCall): string | undefined => {
   if (typeof target === 'string') return method === 'tasks.create' ? undefined : threadOf(target)
