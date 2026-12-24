@@ -15,6 +15,7 @@ export const cleanUp = (): void => {
   sessions.get = get
 }
 
+const HERE = '3043f03e21e649498c090b10de6b410d'
 export const AGENT = 'ag_architect'
 const ARCHITECT = [{ name: 'architect', settings: { recall: 'user', history: 'branched' } }]
 
@@ -124,7 +125,9 @@ export const setup = (options: { stored?: Documents; folds?: object[]; lostPulls
     },
   }
   const agents = options.agents ?? []
-  const files = Object.fromEntries(agents.map((agent) => [`/test/home/.agents/agents/${agent.name}.md`, `---\nname: ${agent.name}\ndescription: ${agent.name}\n${Object.entries(agent.settings).map(([key, value]) => `${key}: ${value}\n`).join('')}---\nYou are the ${agent.name}.\n`]))
+  const agentFiles = Object.fromEntries(agents.map((agent) => [`/test/home/.agents/agents/${agent.name}.md`, `---\nname: ${agent.name}\ndescription: ${agent.name}\n${Object.entries(agent.settings).map(([key, value]) => `${key}: ${value}\n`).join('')}---\nYou are the ${agent.name}.\n`]))
+  const runsHere = options.isServing !== false && options.onDevice === undefined
+  const files = { ...agentFiles, ...(runsHere ? { '/test/home/.local/share/cmod/instances/totalrecall/totalrecall.json': JSON.stringify({ address: `unix:/test/programs/${HERE}/totalrecall/totalrecall.sock` }) } : {}) }
   const tested = testMod(totalrecall, {
     files,
     ...(options.state === undefined ? {} : { state: options.state }),
@@ -153,7 +156,7 @@ export const setup = (options: { stored?: Documents; folds?: object[]; lostPulls
       } as never,
     },
   })
-  tested.fakes.device.read = async () => ({ id: DeviceId.parse('3043f03e21e649498c090b10de6b410d'), name: 'mac-studio', os: 'darwin', arch: 'arm64' })
+  tested.fakes.device.read = async () => ({ id: DeviceId.parse(HERE), name: 'mac-studio', os: 'darwin', arch: 'arm64' })
   tested.fakes.process.spawn = (() => {
     const output = (async function* () {
       yield { stream: 'stdout', text: 'held\n' }

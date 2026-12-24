@@ -392,7 +392,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "33.21.0";
+var coreVersion = "33.22.1";
 var oldestCmodVersion = "20.13.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -2373,7 +2373,7 @@ function createModBoard({ served, session, isPersonActing }) {
       claim: async (target, options) => served().tasksClaim(await asCaller(), target, options),
       renew: async (claim, lease) => served().tasksRenew(await asCaller(), claim.task.id, proof(claim), lease),
       release: async (claim) => served().tasksRelease(await asCaller(), claim.task.id, proof(claim)),
-      complete: async (claim, result) => served().tasksComplete(await asCaller(), claim.task.id, proof(claim), result),
+      complete: async (target, result) => served().tasksComplete(await asCaller(), typeof target === "string" ? target : target.task.id, typeof target === "string" ? undefined : proof(target), result),
       fail: async (claim, reason) => served().tasksFail(await asCaller(), claim.task.id, proof(claim), reason),
       block: async (target, given, options) => {
         const id = typeof target === "string" ? target : target.task.id;
@@ -4075,6 +4075,7 @@ function methodName(name, method) {
   return `${name}.${method}`;
 }
 var cancellableMark = Symbol("cancellable");
+var forwardPath = "/programs/";
 var unforwardedHeaders = new Set(["host", "content-length", "connection", "authorization"]);
 function providerClient(name, identity, call, listen) {
   return new Proxy(identity, {
@@ -8500,7 +8501,7 @@ var board = {
     claim: (target, options) => bound().board.tasks.claim(target, options),
     renew: (claim, lease) => bound().board.tasks.renew(claim, lease),
     release: (claim) => bound().board.tasks.release(claim),
-    complete: (claim, result) => bound().board.tasks.complete(claim, result),
+    complete: (target, result) => bound().board.tasks.complete(target, result),
     fail: (claim, reason) => bound().board.tasks.fail(claim, reason),
     block: (target, given, options) => typeof given === "string" ? bound().board.tasks.block(target, given, options) : bound().board.tasks.block(target, given),
     unblock: (id, options) => bound().board.tasks.unblock(id, options),
@@ -8720,6 +8721,23 @@ function program(options) {
       await track(file);
     };
     const serveds = () => interfaces.serveProvider(programsInterface);
+    const forwardedTo = new Map;
+    const forwarded = async (device) => {
+      const kept = forwardedTo.get(device);
+      if (kept !== undefined)
+        return kept;
+      const asking = serveds().forward(mod.name, basename3(executable), device);
+      forwardedTo.set(device, asking);
+      try {
+        const address = await asking;
+        if (!address.url.startsWith(`http://localhost${forwardPath}${encodeURIComponent(device)}/`))
+          forwardedTo.delete(device);
+        return address;
+      } catch (error) {
+        forwardedTo.delete(device);
+        throw error;
+      }
+    };
     const notElected = (call) => new Error(`${mod.name}: ${call} needs the ${executable} program to run as singleInstance or isService, because only one copy of a program runs on each device.`);
     const follow = async (file) => {
       isFollowing = true;
@@ -8801,10 +8819,14 @@ function program(options) {
       get state() {
         return state;
       },
-      ready(options) {
-        if (options?.device !== undefined)
-          return isElected ? serveds().forward(mod.name, basename3(executable), options.device) : Promise.reject(notElected(`ready({ device })`));
-        return state === "running" && isFollowing ? instanceFile().then(track).then(answer) : answer();
+      async ready(options) {
+        const here = () => state === "running" && isFollowing ? instanceFile().then(track).then(answer) : answer();
+        if (options?.device === undefined)
+          return here();
+        if (!isElected)
+          throw notElected(`ready({ device })`);
+        const own = await claude.device.read();
+        return options.device === own.id || options.device === own.name ? here() : forwarded(options.device);
       },
       devices() {
         return isElected ? serveds().devices(mod.name, basename3(executable)) : Promise.reject(notElected("devices()"));
@@ -9050,7 +9072,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-D5NJDZ/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IY446X/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -9068,7 +9090,7 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-D5NJDZ/release/src/holder.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IY446X/release/src/holder.ts
 class TwoChats extends Error {
 }
 var holderOf = async (devices, reach) => {
@@ -9093,7 +9115,7 @@ var holderOf = async (devices, reach) => {
   return first;
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-D5NJDZ/release/src/holders.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IY446X/release/src/holders.ts
 var DATABASE = "mod:totalrecall";
 var REVISIONS_KEPT = 10;
 var foundIn = (stored) => stored === null ? undefined : { ...stored.body, stored };
@@ -9165,10 +9187,10 @@ var storedHolders = () => {
   };
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-D5NJDZ/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IY446X/release/src/state.ts
 var initialState = { session: { conversations: {} } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-D5NJDZ/release/src/threads.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IY446X/release/src/threads.ts
 var HEARD = /^(inbox\.items|thread|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/;
 var channelKey = (channel) => `#${channel}`;
 var threadOf = (id) => /^th_[a-z2-7]{12}/.exec(id)?.[0] ?? id;
@@ -9197,7 +9219,7 @@ var decide = (call, holders, main, yielding) => {
   return { refuse: `${holder === main ? "your main session" : "another branch of you"} works on #${thread}. Hand it your words: cmod sessions send ${holder} "<your words>"` };
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-D5NJDZ/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IY446X/release/src/mod.tsx
 var NAME = "totalrecall";
 var FILTER = "totalrecall/Filter";
 var COMPACT_AT = 0.8;
@@ -9939,7 +9961,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-D5NJDZ/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IY446X/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
