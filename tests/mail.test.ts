@@ -3,7 +3,7 @@ import { agents, fs, Note, Prompt, Reply, SessionId, sessions } from '../node_mo
 import type { FakeProvider, TestedMod } from '../node_modules/@cmodjs/core/testing.js'
 import type { TotalrecallState } from '../src/state.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
-import { cleanUp, AGENT, records, setup, MAIL, boardMail, PERSON, posted, starts, branched, documents } from './kit.js'
+import { cleanUp, AGENT, records, setup, MAIL, boardMail, PERSON, posted, starts, branched, documents, type Documents } from './kit.js'
 
 afterEach(cleanUp)
 
@@ -383,4 +383,123 @@ test('a holder cmod does not store is logged, and the message still reaches its 
   expect(await tested.raise.beforeMail(posted(8, 'php-1', 'Is this past due?'))).toEqual({ session: SessionId.parse('one') })
   await tested.settle()
   expect(tested.shown.debug.join('\n')).toContain('did not store which session works on php-1: the disk is full')
+})
+
+const WAITING = { pid: 4343, startedAt: '2025-12-31T00:00:00.000Z', status: 'waiting', hasBackgroundWork: false }
+const RUNNING = { ...WAITING, status: 'running' }
+
+const LOST = 'lost'
+const following = (id: string, first: object | undefined) => {
+  let now = first
+  const changes = new Set<ReturnType<typeof Promise.withResolvers<string>>>()
+  async function* subscribe() {
+    let next = Promise.withResolvers<string>()
+    changes.add(next)
+    yield { kind: 'snapshot', session: { process: now } }
+    for (;;) {
+      const part = await next.promise
+      changes.delete(next)
+      next = Promise.withResolvers<string>()
+      changes.add(next)
+      if (part === LOST) throw new Error('cmod answered 502.')
+      yield { kind: 'change', part }
+    }
+  }
+  records({ [id]: { get process() { return now }, subscribe } })
+  return (process: object, part = 'status'): void => {
+    now = process
+    for (const each of changes) each.resolve(part)
+  }
+}
+
+const withBranch = async (process: object, given: { stored?: Documents; mail?: object[] } = {}) => {
+  const change = following('one', process)
+  const { tested } = await branched({ stored: documents({ '#php': 'one' }), sessions: [{ id: 'one', forkedFrom: 'test-session', isRunning: true }], ...given })
+  return { tested, tell: async (now: object, part?: string) => (change(now, part), tested.settle()) }
+}
+
+test.each([
+  ['stood at a question before the mod started', WAITING, undefined],
+  ['comes to a question later', RUNNING, WAITING],
+])('two posts sent together in a channel whose branch %s start one new branch, which has the channel', async (_, before, after) => {
+  const stored = documents({ '#php': 'one', 'php-1': 'one' })
+  const { tested, tell } = await withBranch(before, { stored })
+  if (after !== undefined) await tell(after)
+  const [first, second] = await Promise.all([posted(8, 'php-1', 'Is this past due?'), posted(9, 'php-2', 'Answer me.')].map((mail) => tested.raise.beforeMail(mail)))
+  await tested.settle()
+  expect(sessionOf(first)).not.toBe('one')
+  expect(second).toEqual(first)
+  expect(starts(tested)).toBe(1)
+  expect(stored.holders()).toEqual({ '#php': sessionOf(first), 'php-1': sessionOf(first), 'php-2': sessionOf(first) })
+})
+
+test.each(['status', 'running'])('a branch whose question was answered gets the next post in its channel, heard as its %s', async (part) => {
+  const { tested, tell } = await withBranch(WAITING)
+  await tell(RUNNING, part)
+  expect(await tested.raise.beforeMail(posted(8, 'php-1', 'Is this past due?'))).toEqual({ session: SessionId.parse('one') })
+  expect(starts(tested)).toBe(0)
+})
+
+test('a branch that comes to a question while cmod answers nothing gives way once cmod answers again', async () => {
+  const { tested, tell } = await withBranch(RUNNING)
+  const rests: (() => unknown)[] = []
+  tested.fakes.clock.after = ((ms: number, fire: () => unknown) => {
+    const timer = ms < 1000 ? setTimeout(fire, ms) : undefined
+    if (ms === 1000) rests.push(fire)
+    return { cancel: () => clearTimeout(timer) }
+  }) as never
+  await tell(WAITING, LOST)
+  expect(rests).toHaveLength(1)
+  rests[0]!()
+  await tested.settle()
+  expect(sessionOf(await tested.raise.beforeMail(posted(8, 'php-1', 'Is this past due?')))).not.toBe('one')
+})
+
+test('a reply to a mail a branch sent goes to a new branch while that branch stands at a question', async () => {
+  const { tested } = await withBranch(WAITING, { mail: [{ id: 3, session: SessionId.parse('reviewer'), from: SessionId.parse('test-session'), sender: SessionId.parse('one'), text: 'Which notes?' }] })
+  const answer = await tested.raise.beforeMail({ ...MAIL, from: 'reviewer', fromTitle: 'reviewer', replyTo: 3, text: 'The 0.7 notes.' } as never)
+  expect(answer).toEqual({ session: expect.any(String) })
+  expect(sessionOf(answer)).not.toBe('one')
+})
+
+test('a note for a branch that stands at a question stays in the branched session', async () => {
+  const { tested } = await withBranch(WAITING)
+  expect(await tested.raise.beforeMail({ ...(posted(8, 'php-1', 'Rev 2 is up.') as object), type: 'note' } as never)).toBeUndefined()
+  expect(starts(tested)).toBe(0)
+})
+
+test('the branched session keeps the mail of its own branch that stands at a question', async () => {
+  const { tested } = await withBranch(WAITING)
+  expect(await tested.raise.beforeMail({ ...MAIL, from: 'one', fromTitle: 'one' } as never)).toBeUndefined()
+})
+
+const mainAtWork = async (process: object = RUNNING) => {
+  const change = following('test-session', process)
+  const stored = documents({ '#php': 'one', 'php-1': 'test-session', 'php-2': 'test-session' })
+  const { tested } = await branched({ stored, sessions: [{ id: 'one', forkedFrom: 'test-session', isRunning: true }], messages: [{ type: Prompt, text: 'Review php-1' }] })
+  return { tested, stored, tell: async (now: object) => (change(now), tested.settle()) }
+}
+const TO_ONE = { session: SessionId.parse('one') }
+
+test.each([['came to a question', RUNNING, WAITING], ['stood at a question before the mod started', WAITING, undefined]])('a post in a thread the main session wrote in during its open turn goes to its channel’s branch once the main session %s', async (_, main, after) => {
+  const { tested, stored, tell } = await mainAtWork(main)
+  if (after !== undefined) await tell(after)
+  expect(await tested.raise.beforeMail(posted(8, 'php-1', 'Rev 2 is up.'))).toEqual(TO_ONE)
+  await tested.settle()
+  expect(stored.holders()['php-1']).toBe('one')
+})
+
+test('a post in a thread the main session wrote in during its open turn joins that turn as a note while the main session works', async () => {
+  const { tested } = await mainAtWork()
+  expect(await tested.raise.beforeMail(posted(8, 'php-1', 'Rev 2 is up.'))).toEqual({ type: Note })
+})
+
+test('after the answer to its question the main session gets the posts of the threads it still holds, and not of the one a branch took', async () => {
+  const { tested, stored, tell } = await mainAtWork()
+  await tell(WAITING)
+  const [found] = (await stored.methods.all('', { prefix: `${AGENT}/php-1` }))
+  await stored.methods.put('', { id: found!.id, base: found!.revision, body: { holder: 'one' } })
+  await tell(RUNNING)
+  expect(await tested.raise.beforeMail(posted(8, 'php-2', 'Rev 2 is up.'))).toEqual({ type: Note })
+  expect(await tested.raise.beforeMail(posted(9, 'php-1', 'Rev 2 is up.'))).toEqual(TO_ONE)
 })

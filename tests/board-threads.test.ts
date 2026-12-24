@@ -153,6 +153,26 @@ test('a label and a reply in the thread of an ended branch are both refused unti
   expect(await labelThenReply(asked, 'two')).toEqual([undefined, undefined])
 })
 
+const WAITING = { isRunning: true, process: { pid: 4343, startedAt: '2025-12-31T00:00:00.000Z', status: 'waiting', hasBackgroundWork: false } }
+
+test.each(['two', 'test-session'])('a thread whose branch stands at a question goes to %s once it reads the thread, and the branch’s next write there is refused after the answer', async (writer) => {
+  const { asked, holders } = heldBy(WAITING)
+  expect(await labelThenReply(asked, writer)).toEqual([READ_FIRST, READ_FIRST])
+  expect(await read(asked, writer)).toBeUndefined()
+  expect(await labelThenReply(asked, writer)).toEqual([undefined, undefined])
+  expect(holders()['php-1']).toBe(writer)
+  expect(await asked('one', 'reply', 'php-1', { text: 'I go on.' })).toEqual(REFUSED)
+})
+
+test('a branch takes the thread of a main session that stands at a question by reading it', async () => {
+  const { asked, holders } = agent({ sessions: [{ id: 'one', isRunning: true }], stored: documents({ 'php-1': 'test-session' }) })
+  records({ 'test-session': { ...WAITING, agent: AGENT } })
+  expect(await labelThenReply(asked, 'one')).toEqual([READ_FIRST, READ_FIRST])
+  await read(asked, 'one')
+  expect(await labelThenReply(asked, 'one')).toEqual([undefined, undefined])
+  expect(holders()['php-1']).toBe('one')
+})
+
 const projects = (one: object) =>
   agent({ sessions: [{ id: 'one', ...one }, { id: 'two', isRunning: true }], stored: documents({ '#shop': 'one', '#php': 'two' }) })
 
@@ -229,7 +249,7 @@ test('a session that got the thread by a post after its write was refused no lon
   expect(await isAsked(await sessionOf('two'), 'two', 'thread', 'php-1')).toBe(false)
 })
 
-test.each([['runs', { isRunning: true }], ['is starting', { isRunning: false, process: { status: 'starting' } }]])('a write in the thread of a branch that %s is refused with the command that hands it the words, also after a read', async (_, one) => {
+test.each([['runs', { isRunning: true }], ['is in a turn', { isRunning: true, process: { status: 'running' } }], ['rests', { isRunning: true, process: { status: 'ready' } }], ['is starting', { isRunning: false, process: { status: 'starting' } }]])('a write in the thread of a branch that %s is refused with the command that hands it the words, also after a read', async (_, one) => {
   const { asked } = heldBy(ENDED)
   records({ one })
   expect(await labelThenReply(asked, 'two')).toEqual([HAND_OVER, HAND_OVER])

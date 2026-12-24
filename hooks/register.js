@@ -9072,7 +9072,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sB2Dwv/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-olasa9/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -9090,7 +9090,7 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sB2Dwv/release/src/holder.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-olasa9/release/src/holder.ts
 class TwoChats extends Error {
 }
 var holderOf = async (devices, reach) => {
@@ -9115,7 +9115,7 @@ var holderOf = async (devices, reach) => {
   return first;
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sB2Dwv/release/src/holders.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-olasa9/release/src/holders.ts
 var DATABASE = "mod:totalrecall";
 var REVISIONS_KEPT = 10;
 var foundIn = (stored) => stored === null ? undefined : { ...stored.body, stored };
@@ -9187,12 +9187,13 @@ var storedHolders = () => {
   };
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sB2Dwv/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-olasa9/release/src/state.ts
 var initialState = { session: { conversations: {} } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sB2Dwv/release/src/threads.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-olasa9/release/src/threads.ts
 var HEARD = /^(inbox\.items|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/;
 var channelKey = (channel) => `#${channel}`;
+var isThread = (name) => name.startsWith("th_");
 var threadOf = (id) => /^th_[a-z2-7]{12}/.exec(id)?.[0] ?? id;
 var idsOf = (thread) => ({ args: new RegExp(`^${thread.replace(/\W/g, "\\$&")}`) });
 var threadIn = ({ method, args: [target] }) => {
@@ -9220,7 +9221,7 @@ var decide = (call, holders, main, yielding) => {
   return { refuse: `${holder === main ? "your main session" : "another branch of you"} works on #${thread}. Hand it your words: cmod sessions send ${holder} "<your words>"` };
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sB2Dwv/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-olasa9/release/src/mod.tsx
 var NAME = "totalrecall";
 var FILTER = "totalrecall/Filter";
 var COMPACT_AT = 0.8;
@@ -9600,25 +9601,30 @@ var totalrecall = defineMod({
       return source.agent === self.agent ? String(self.forkedFrom) : undefined;
     };
     const branchParent = () => parentOf(String(sessions.current.id));
-    const mayRun = async (session, since = new Date().toISOString()) => sessions.get(SessionId.parse(session)).then((found) => found.isRunning || found.process?.status === "starting", (error) => messageOf2(error) !== `no session ${session} on any of your devices.` || Date.now() - Date.parse(since) < REDIRECT_WAITS_MS);
+    const isWaiting = (process) => process?.status === "waiting";
+    const isUnknown = (session, error) => messageOf2(error) === `no session ${session} on any of your devices.`;
+    const statusOf = async (session, since = new Date().toISOString()) => sessions.get(SessionId.parse(session)).then(({ isRunning, process }) => isWaiting(process) ? "waits" : isRunning || process?.status === "starting" ? "works" : "ended", (error) => !isUnknown(session, error) || Date.now() - Date.parse(since) < REDIRECT_WAITS_MS ? "works" : "ended");
     const branches = new Set;
-    const isMine = async (session) => {
+    const statusOfMine = async (session) => {
       if (typeof session !== "string" || session === sessions.current.id)
-        return false;
+        return "ended";
       if (branches.has(session))
-        return mayRun(session);
+        return statusOf(session);
       const lineage = await lineageOf(session);
       if (lineage === undefined)
-        return false;
+        return "ended";
       if (lineage.parent !== sessions.current.id && (lineage.forkedFrom !== sessions.current.id || lineage.agent !== (await lineageOf(String(sessions.current.id)))?.agent))
-        return false;
-      return (await sessions.get(session).catch(() => {
+        return "ended";
+      const found = await sessions.get(session).catch(() => {
         return;
-      }))?.isRunning === true;
+      });
+      if (found?.isRunning !== true)
+        return "ended";
+      return isWaiting(found.process) ? "waits" : "works";
     };
     const childFor = async (answered) => {
       for (const child of new Set(answered.flatMap((earlier) => typeof earlier.sender === "string" ? [earlier.sender] : [])))
-        if (await isMine(child))
+        if (await statusOfMine(child) === "works")
           return child;
       return;
     };
@@ -9628,7 +9634,7 @@ var totalrecall = defineMod({
         return answered.some(isOwn);
       const thread = threadOf(mail);
       if (thread !== undefined)
-        return held.get(thread) === String(sessions.current.id) && await openTurn() !== undefined;
+        return held.get(thread) === String(sessions.current.id) && !waiting.has(String(sessions.current.id)) && await openTurn() !== undefined;
       return typeof mail.from === "string" && isOpenSince(wroteAt.get(mail.from));
     };
     const eventIn = (text) => {
@@ -9649,6 +9655,70 @@ var totalrecall = defineMod({
         wroteAt.set(to, new Date().toISOString());
       return;
     });
+    const waiting = new Set;
+    const followed = new Map;
+    const follow = (session, answered) => {
+      let isFollowed = true;
+      const hear = (isNowWaiting) => {
+        if (!isFollowed)
+          return;
+        if (isNowWaiting)
+          waiting.add(session);
+        else if (waiting.delete(session))
+          answered();
+      };
+      let reading;
+      let isStale = false;
+      const readAgain = async () => {
+        while (isStale && isFollowed) {
+          isStale = false;
+          hear(await statusOf(session) === "waits");
+        }
+      };
+      let failures = 0;
+      const listen = async () => {
+        for await (const event of (await sessions.get(SessionId.parse(session))).subscribe()) {
+          if (!isFollowed)
+            return;
+          failures = 0;
+          if (event.kind === "snapshot")
+            hear(isWaiting(event.session.process));
+          else if (event.part === "status" || event.part === "running") {
+            isStale = true;
+            reading ??= readAgain().finally(() => reading = undefined);
+          }
+        }
+      };
+      const listenOn = () => void listen().catch((error) => {
+        if (!isFollowed)
+          return;
+        if (isUnknown(session, error)) {
+          followed.delete(session);
+          return;
+        }
+        if (failures === 0)
+          mod.log(`cmod did not tell whether session ${session} waits at a question, and is asked again: ${messageOf2(error)}`, { level: "warning" });
+        mod.after(RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)], listenOn);
+      });
+      listenOn();
+      return () => {
+        isFollowed = false;
+        waiting.delete(session);
+      };
+    };
+    const followHolders = (held) => {
+      const main = String(sessions.current.id);
+      const now = new Set([main, ...[...held].flatMap(([name, holder]) => isThread(name) ? [] : [holder])]);
+      for (const [session, end] of followed) {
+        if (now.has(session))
+          continue;
+        followed.delete(session);
+        end();
+      }
+      for (const session of now)
+        if (!followed.has(session))
+          followed.set(session, follow(session, () => session === main ? dropTaken(held, main) : undefined));
+    };
     const holders = storedHolders();
     const listOf = async (session) => (await lineageOf(session))?.agent ?? session;
     const readHeld = async (session) => {
@@ -9668,7 +9738,7 @@ var totalrecall = defineMod({
         return kept.held;
       const held = readHeld(session);
       kept = { session, held };
-      held.catch(() => {
+      held.then(followHolders, () => {
         if (kept?.held === held)
           kept = undefined;
       });
@@ -9689,6 +9759,18 @@ var totalrecall = defineMod({
           continue;
         held.delete(name);
         written(list.then((own) => holders.giveUp(own, name, holder)), name);
+      }
+      followHolders(held);
+    };
+    const dropTaken = (held, main) => {
+      const list = listOf(main);
+      for (const [name, holder] of held) {
+        if (holder !== main)
+          continue;
+        written(list.then((own) => holders.inTurn(own, name, async () => {
+          if ((await holders.find(own, name))?.holder !== main && held.get(name) === main)
+            held.delete(name);
+        })), name);
       }
     };
     const hasBranches = async () => {
@@ -9723,7 +9805,7 @@ var totalrecall = defineMod({
       return found !== undefined && (await holders.find(list, channelKey(found.message.channel)))?.holder === session;
     };
     const isBranch = (session) => parentOf(session).then((parent) => parent !== undefined, () => true);
-    const yields = async (thread, list, session, { holder, at }) => holder !== session && (!await mayRun(holder, at) || await isBranch(holder) && await isOfProject(thread, list, session));
+    const yields = async (thread, list, session, { holder, at }) => holder !== session && (await statusOf(holder, at) !== "works" || await isBranch(holder) && await isOfProject(thread, list, session));
     const decideHere = async (call) => {
       const thread = threadIn(call);
       if (call.method !== "inbox.items" && (thread === undefined || call.method === "thread" && !refused.has(thread)))
@@ -9839,7 +9921,7 @@ var totalrecall = defineMod({
         return;
       if (typeof mail.task === "string")
         return;
-      if (mail.from === sessions.current.id || await isMine(mail.from))
+      if (mail.from === sessions.current.id || await statusOfMine(mail.from) !== "ended")
         return;
       const answered = typeof mail.replyTo === "number" ? await sessions.current.mail({ id: mail.replyTo }) : [];
       const held = await heldHere();
@@ -9850,7 +9932,7 @@ var totalrecall = defineMod({
         return { session: child };
       const conversation = await conversationOf(mail);
       const branch = conversation === undefined ? undefined : held.get(conversation);
-      const known = branch === undefined ? undefined : SessionId.parse(branch);
+      const known = branch === undefined || waiting.has(branch) ? undefined : SessionId.parse(branch);
       if (known !== undefined && mail.type === Prompt) {
         hold(held, [threadOf(mail)], known);
         return { session: known };
@@ -9862,7 +9944,7 @@ var totalrecall = defineMod({
       const id = SessionId.parse(crypto.randomUUID());
       branches.add(id);
       const session = String(sessions.current.id);
-      startBranch(id, mail, chosen, hold(held, [conversation, threadOf(mail)], id)).catch((error) => {
+      startBranch(id, mail, chosen, hold(held, [conversation, threadOf(mail)], id)).then(() => followHolders(held)).catch((error) => {
         branches.delete(id);
         release(session, held, id);
         mod.log(`branch ${id} did not start, so its mail goes back to its sender: ${error instanceof Error ? error.message : String(error)}`, { level: "warning" });
@@ -9974,7 +10056,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sB2Dwv/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-olasa9/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
