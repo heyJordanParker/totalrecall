@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.20]
+
+### Fixed
+- An agent that runs branches reads the chat from the prompt cache also when its sessions started with different versions of its agent file. Each switch between two of them wrote the whole prompt again, about 125,000 tokens. The sessions now share one system prompt, and a session with another one reads its own after the chat.
+
 ## [0.12.19]
 
 ### Fixed
