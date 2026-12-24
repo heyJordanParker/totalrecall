@@ -9072,7 +9072,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-FoNvb9/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sB2Dwv/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -9090,7 +9090,7 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-FoNvb9/release/src/holder.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sB2Dwv/release/src/holder.ts
 class TwoChats extends Error {
 }
 var holderOf = async (devices, reach) => {
@@ -9115,7 +9115,7 @@ var holderOf = async (devices, reach) => {
   return first;
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-FoNvb9/release/src/holders.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sB2Dwv/release/src/holders.ts
 var DATABASE = "mod:totalrecall";
 var REVISIONS_KEPT = 10;
 var foundIn = (stored) => stored === null ? undefined : { ...stored.body, stored };
@@ -9187,13 +9187,14 @@ var storedHolders = () => {
   };
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-FoNvb9/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sB2Dwv/release/src/state.ts
 var initialState = { session: { conversations: {} } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-FoNvb9/release/src/threads.ts
-var HEARD = /^(inbox\.items|thread|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/;
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sB2Dwv/release/src/threads.ts
+var HEARD = /^(inbox\.items|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/;
 var channelKey = (channel) => `#${channel}`;
 var threadOf = (id) => /^th_[a-z2-7]{12}/.exec(id)?.[0] ?? id;
+var idsOf = (thread) => ({ args: new RegExp(`^${thread.replace(/\W/g, "\\$&")}`) });
 var threadIn = ({ method, args: [target] }) => {
   if (typeof target === "string")
     return method === "tasks.create" ? undefined : threadOf(target);
@@ -9219,7 +9220,7 @@ var decide = (call, holders, main, yielding) => {
   return { refuse: `${holder === main ? "your main session" : "another branch of you"} works on #${thread}. Hand it your words: cmod sessions send ${holder} "<your words>"` };
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-FoNvb9/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sB2Dwv/release/src/mod.tsx
 var NAME = "totalrecall";
 var FILTER = "totalrecall/Filter";
 var COMPACT_AT = 0.8;
@@ -9709,7 +9710,12 @@ var totalrecall = defineMod({
       }
       return { ...page, items, older };
     };
-    const refused = new Set;
+    const refused = new Map;
+    const hearReads = (thread) => board.beforeCall({ method: "thread", session: sessions.current.id, ...idsOf(thread) }, decideCall);
+    const forget = (thread) => {
+      refused.get(thread)?.remove();
+      refused.delete(thread);
+    };
     const isOfProject = async (thread, list, session) => {
       const found = await board.thread(thread).catch(() => {
         return;
@@ -9736,14 +9742,17 @@ var totalrecall = defineMod({
           const mainNow = holder === undefined || holder === session || await isBranch(holder) ? main : holder;
           const decision = decide(call, holder === undefined ? {} : { [thread]: holder }, mainNow, found !== undefined && await yields(thread, list, session, found) ? holder : undefined);
           if (decision !== undefined && "refuse" in decision) {
-            refused.add(thread);
+            if (!refused.has(thread))
+              refused.set(thread, hearReads(thread));
             return decision;
           }
+          if (holder === session)
+            forget(thread);
           if (decision === undefined || !("takes" in decision))
             return;
           held?.set(thread, session);
           if (await holders.take(list, thread, found, session)) {
-            refused.delete(thread);
+            forget(thread);
             return;
           }
           if (held?.get(thread) === session)
@@ -9759,6 +9768,10 @@ var totalrecall = defineMod({
         return;
       hearing?.calls.remove();
       hearing = { session, calls: board.beforeCall({ method: HEARD, session: sessions.current.id }, decideCall) };
+      for (const [thread, reads] of refused) {
+        reads.remove();
+        refused.set(thread, hearReads(thread));
+      }
     };
     hearBoard();
     let heard;
@@ -9961,7 +9974,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-FoNvb9/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-sB2Dwv/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

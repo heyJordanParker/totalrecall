@@ -16,6 +16,15 @@ type Tested = Awaited<ReturnType<typeof branchOf>>
 const callIn = async (tested: Tested, session: string, method: string, ...args: unknown[]): Promise<unknown> =>
   (await (tested.providers as unknown as { ask(event: string, payload: object): Promise<unknown[]> }[])[1]!.ask('Call', { session, method, args }))[0]
 
+const ANSWER = 'cmod:reply'
+const methodsOf = (tested: Tested): string[] => tested.calls.flatMap(({ call, args }) => (call === 'cmod.call' ? [(args[0] as { method: string }).method] : []))
+const isAsked = async (tested: Tested, session: string, method: string, ...args: unknown[]): Promise<boolean> => {
+  const answers = (): number => methodsOf(tested).filter((each) => each === ANSWER).length
+  const before = answers()
+  await callIn(tested, session, method, ...args)
+  return answers() > before
+}
+
 const agent = (given: Parameters<typeof branched>[0] = {}) => {
   const sessions = (given.sessions ?? []).map((each) => ({ forkedFrom: 'test-session', agent: AGENT, ...each }))
   const shared = { stored: documents(), providers: [BOARD], ...given, sessions }
@@ -27,7 +36,7 @@ const agent = (given: Parameters<typeof branched>[0] = {}) => {
     return found
   }
   const asked = async (session: string, method: string, ...args: unknown[]): Promise<unknown> => callIn(await sessionOf(session), session, method, ...args)
-  return { stored: shared.stored, main: () => sessionOf('test-session'), asked, holders: shared.stored.holders }
+  return { stored: shared.stored, sessionOf, main: () => sessionOf('test-session'), asked, holders: shared.stored.holders }
 }
 
 const REFUSED = { refuse: expect.stringContaining('works on #') }
@@ -194,6 +203,32 @@ test('a branch that reads the thread of an ended branch with no refused write th
   expect(holders()).toEqual({ 'php-1': 'one' })
 })
 
+test('a read of a thread asks the session that reads nothing, unless its write there was refused and it does not have the thread yet', async () => {
+  const { asked, sessionOf } = heldBy(ENDED)
+  const two = await sessionOf('two')
+  const reads = (id: string): Promise<boolean> => isAsked(two, 'two', 'thread', id, { limit: 5 })
+  expect(await reads('php-1')).toBe(false)
+  await labelThenReply(asked, 'two')
+  expect([await reads('php-2'), await reads('php-1'), await reads('php-1')]).toEqual([false, true, false])
+  expect(await labelThenReply(asked, 'two')).toEqual([undefined, undefined])
+})
+
+test('a branch that reads one reply of a thread that refused its write has the thread', async () => {
+  const thread = 'th_abcdefghijkl'
+  const { asked, holders } = agent({ sessions: [{ id: 'one', ...ENDED }, { id: 'two', isRunning: true }], stored: documents({ [thread]: 'one' }) })
+  expect(await asked('two', 'reply', `${thread}-3a2pj`, { text: 'On it.' })).toEqual({ refuse: READ_FIRST.refuse.replaceAll('php-1', thread) })
+  await asked('two', 'thread', `${thread}-4b3qk`)
+  expect(holders()).toEqual({ [thread]: 'two' })
+})
+
+test('a session that got the thread by a post after its write was refused no longer hears reads of it', async () => {
+  const { stored, asked, sessionOf } = heldBy(ENDED)
+  await labelThenReply(asked, 'two')
+  stored.methods.get = documents({ 'php-1': 'two' }).methods.get
+  expect(await asked('two', 'reply', 'php-1', { text: 'On it.' })).toBeUndefined()
+  expect(await isAsked(await sessionOf('two'), 'two', 'thread', 'php-1')).toBe(false)
+})
+
 test.each([['runs', { isRunning: true }], ['is starting', { isRunning: false, process: { status: 'starting' } }]])('a write in the thread of a branch that %s is refused with the command that hands it the words, also after a read', async (_, one) => {
   const { asked } = heldBy(ENDED)
   records({ one })
@@ -261,8 +296,7 @@ test('a branched session that kept its threads and channels in its own state sto
 })
 
 const LISTENER = 'cmod:listenProvided'
-const ANSWER = 'cmod:reply'
-const asksOf = (tested: Tested): string[] => tested.calls.flatMap(({ call, args }) => (call === 'cmod.call' ? [(args[0] as { method: string }).method] : [])).filter((method) => method !== ANSWER)
+const asksOf = (tested: Tested): string[] => methodsOf(tested).filter((method) => method !== ANSWER)
 const hearsBoardAs = (tested: Tested, session: string): boolean =>
   tested.calls.some(({ call, args }) => call === 'cmod.call' && (args[0] as { method: string }).method === LISTENER && JSON.stringify(args[0]).includes('"event":"Call"') && JSON.stringify(args[0]).includes(`"session":"${session}"`))
 
@@ -292,6 +326,18 @@ test('after /clear a session’s Board calls are decided for its new id, and non
   expect(await callIn(tested, 'second', 'inbox.items')).toBeDefined()
   expect(await callIn(tested, 'test-session', 'inbox.items')).toBeUndefined()
   expect(holders()).toEqual({})
+})
+
+test('after /clear a session still takes a thread that refused its write before, by reading it', async () => {
+  const { main, holders } = heldBy(ENDED)
+  const tested = await main()
+  await callIn(tested, 'test-session', 'reply', 'php-1', { text: 'Yes.' })
+  records({ second: { agent: AGENT }, one: ENDED })
+  await tested.startSession({ source: 'clear', id: 'second' })
+  await tested.settle()
+  expect(await isAsked(tested, 'test-session', 'thread', 'php-1')).toBe(false)
+  await callIn(tested, 'second', 'thread', 'php-1')
+  expect(holders()).toEqual({ 'php-1': 'second' })
 })
 
 test('a write whose holder cmod can not read is refused with the reason', async () => {

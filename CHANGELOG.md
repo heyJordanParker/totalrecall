@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.24]
+
+### Fixed
+- An agent that runs branches reads a Board thread also on a full computer. Each read waited for the session that made it, and was refused when that one took longer than 10 seconds. Now a read asks its session only where the Board refused that session's write before, as that read takes the thread over.
+
 ## [0.12.23]
 
 ### Fixed

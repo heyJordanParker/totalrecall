@@ -7,7 +7,7 @@ import { holderOf, TwoChats, type Reach } from './holder.js'
 import { storedHolders, type Found } from './holders.js'
 import type { Block, Device, FilterMetadata, FoldAnswer, FoldLine, HandedFold, Pulled, Recall as Shown, Zoom } from './protocol.js'
 import { initialState } from './state.js'
-import { channelKey, decide, HEARD, threadIn } from './threads.js'
+import { channelKey, decide, HEARD, idsOf, threadIn } from './threads.js'
 
 const NAME = 'totalrecall'
 const FILTER = 'totalrecall/Filter'
@@ -500,7 +500,12 @@ export const totalrecall = defineMod({
       return { ...page, items, older }
     }
 
-    const refused = new Set<string>()
+    const refused = new Map<string, Subscription>()
+    const hearReads = (thread: string): Subscription => board.beforeCall({ method: 'thread', session: sessions.current.id, ...idsOf(thread) }, decideCall)
+    const forget = (thread: string): void => {
+      refused.get(thread)?.remove()
+      refused.delete(thread)
+    }
     const isOfProject = async (thread: string, list: string, session: string): Promise<boolean> => {
       const found = await board.thread(thread).catch(() => undefined)
       return found !== undefined && (await holders.find(list, channelKey(found.message.channel)))?.holder === session
@@ -525,13 +530,14 @@ export const totalrecall = defineMod({
           const mainNow = holder === undefined || holder === session || (await isBranch(holder)) ? main : holder
           const decision = decide(call, holder === undefined ? {} : { [thread]: holder }, mainNow, found !== undefined && (await yields(thread, list, session, found)) ? holder : undefined)
           if (decision !== undefined && 'refuse' in decision) {
-            refused.add(thread)
+            if (!refused.has(thread)) refused.set(thread, hearReads(thread))
             return decision
           }
+          if (holder === session) forget(thread)
           if (decision === undefined || !('takes' in decision)) return undefined
           held?.set(thread, session)
           if (await holders.take(list, thread, found, session)) {
-            refused.delete(thread)
+            forget(thread)
             return undefined
           }
           if (held?.get(thread) === session) held.delete(thread)
@@ -546,6 +552,10 @@ export const totalrecall = defineMod({
       if (hearing?.session === session) return
       hearing?.calls.remove()
       hearing = { session, calls: board.beforeCall({ method: HEARD, session: sessions.current.id }, decideCall) }
+      for (const [thread, reads] of refused) {
+        reads.remove()
+        refused.set(thread, hearReads(thread))
+      }
     }
     hearBoard()
 
