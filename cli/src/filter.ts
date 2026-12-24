@@ -192,7 +192,7 @@ export class Filter {
     }
     if (path === COUNT_TOKENS) {
       const turn = this.turns.get(history)
-      return this.passing.has(history) ? {} : { body: this.rewrite(request, turn?.view ?? this.chat.rendered(), device, speaker.agent, turn?.branches ?? '', turn?.notes ?? [], history, turn?.front) }
+      return this.passing.has(history) ? {} : { body: this.rewrite(request, turn?.view ?? this.chat.rendered(), turn?.device ?? device, speaker.agent, turn?.branches ?? '', turn?.notes ?? [], history, turn?.front) }
     }
     if (path !== MESSAGES) return {}
     const turn = await this.ingest(history, device, request.messages)
@@ -203,7 +203,7 @@ export class Filter {
       return {}
     }
     turn.front ??= this.front(history, request, turn.view)
-    const rewritten = this.rewrite(request, turn.view, device, speaker.agent, turn.branches, this.opened(history, turn), history, turn.front)
+    const rewritten = this.rewrite(request, turn.view, turn.device, speaker.agent, turn.branches, this.opened(history, turn), history, turn.front)
     if (this.turns.get(history) === turn && turn.savedNotes !== turn.notes.length) {
       turn.savedNotes = turn.notes.length
       this.sessions.keepTurn(history, turn)
@@ -333,9 +333,9 @@ export class Filter {
     if (!isFirstStep(messages)) {
       await this.logFrom(history, all, same, before.length, true)
       if (this.passing.has(history)) return undefined
-      return this.running(history, opening) ?? this.open(history, opening)
+      return this.running(history, device, opening) ?? this.open(history, device, opening)
     }
-    const known = same > before.length ? this.running(history, opening) : undefined
+    const known = same > before.length ? this.running(history, device, opening) : undefined
     if (known !== undefined) {
       await this.logFrom(history, all, same, before.length)
       return this.passing.has(history) ? undefined : known
@@ -359,23 +359,24 @@ export class Filter {
     this.joining.delete(history)
     this.passing.delete(history)
     this.branches?.land(history)
-    const turn = this.open(history, opening)
+    const turn = this.open(history, device, opening)
     await this.logFrom(history, all, turnFrom, before.length)
     return turn
   }
 
-  private running(history: string, opening: string | undefined): OpenTurn | undefined {
+  private running(history: string, device: string, opening: string | undefined): OpenTurn | undefined {
     const turn = this.turns.get(history)
     if (turn !== undefined) return turn
-    const saved = this.sessions.turn(history)
+    const saved = this.sessions.turn(history, device)
     if (saved === undefined || saved.opening !== opening) return undefined
     this.turns.set(history, saved)
     return saved
   }
 
-  private open(history: string, opening: string | undefined): OpenTurn {
+  private open(history: string, device: string, opening: string | undefined): OpenTurn {
     const turn: OpenTurn = {
       opening,
+      device,
       view: this.chat.rendered(),
       branches: this.branches?.shown(history) ?? '',
       seen: this.branches?.opened(history).map(({ session }) => session) ?? [],

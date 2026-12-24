@@ -124,7 +124,7 @@ test('the late reply of the turn before leaves the running turn saved, and the r
   const again = start(folder)
   expectToGoOn(await ask(again.filter, 'm3', 'main', [...turn, ...step('t1')]), before, 't1')
   await reply(again.filter, 'm3', { type: 'text', text: 'Built.' })
-  expect(sessions.turn('main')).toBeUndefined()
+  expect(sessions.turn('main', 'mac:/work')).toBeUndefined()
 })
 
 test('a turn whose first step the program missed never reads the view of the turn before', async () => {

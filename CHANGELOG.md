@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.22]
+
+### Fixed
+- An agent that changes its folder in the middle of a turn no longer writes the whole turn again, up to 160,000 tokens. The turn keeps the folder it began in at its start, Claude Code tells the agent the new one, and the next turn starts with it.
+
 ## [0.12.21]
 
 ### Fixed

@@ -329,6 +329,36 @@ test('a turn keeps the system prompt it began with to its end, though the shared
   expect(await promptsSent(folder).ask('b', NEW, [OPENING, ...loading('CronList')])).toEqual(before)
 })
 
+const foldersSent = (folder = setup().folder) => {
+  const filter = restarted(folder)
+  let requests = 0
+  const ask = async (device: string, messages: readonly unknown[], path = '/v1/messages'): Promise<Block[]> => {
+    const answer = await filter.request(device, { id: `f${(requests += 1)}`, path, headers: HEADERS, body: body([...messages]) })
+    return (JSON.parse(JSON.stringify(answer.body, (key, value: unknown) => (key === 'cache_control' ? undefined : value))) as { messages: { content: Block[] }[] }).messages[0]!.content
+  }
+  return { folder, ask }
+}
+const MOVED = `${DEVICE}/x`
+const command = (id: string) => [{ role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: { command: id } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'done' }] }]
+
+test('a turn keeps the folder it began in in its first message, though a command changes the folder and the program restarts, and the next turn names the new one', async () => {
+  const { folder, ask } = foldersSent()
+  const before = await ask(DEVICE, [OPENING])
+  expect(before).toContainEqual({ type: 'text', text: `device: ${DEVICE}` })
+  expect(await ask(MOVED, [OPENING, ...command('cd x')])).toEqual(before)
+  expect(await ask(MOVED, [OPENING, ...command('cd x')], '/v1/messages/count_tokens')).toEqual(before)
+  const again = foldersSent(folder)
+  expect(await again.ask(MOVED, [OPENING, ...command('cd x'), ...command('ls')])).toEqual(before)
+  expect(await again.ask(MOVED, [OPENING, ...command('cd x'), ...command('ls'), ANSWER, asks('next')])).toContainEqual({ type: 'text', text: `device: ${MOVED}` })
+})
+
+test('a tool call logs with the folder of the request that brought it, though its turn began in another', async () => {
+  const { filter, chat } = setup()
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) })
+  await filter.request(MOVED, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body([OPENING, ...command('ls')]) })
+  expect(Array.from({ length: chat.total }, (_, id) => chat.message(id).text).find((text) => text.startsWith('Bash'))).toContain(`"device":"${MOVED}"`)
+})
+
 test('a session without branches sends its own system prompt at the front, also right after it changed', async () => {
   const { ask } = promptsSent()
   const before = await ask('alone', OLD, [OPENING], false)

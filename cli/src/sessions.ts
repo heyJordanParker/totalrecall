@@ -71,9 +71,9 @@ export class Sessions {
     writeFileSync(this.path(history), kept.map((key) => `${key}\n`).join(''))
   }
 
-  turn(history: string): OpenTurn | undefined {
+  turn(history: string, device: string): OpenTurn | undefined {
     const path = this.path(history, 'turn')
-    return existsSync(path) ? turnFrom(readFileSync(path, 'utf8')) : undefined
+    return existsSync(path) ? turnFrom(readFileSync(path, 'utf8'), device) : undefined
   }
 
   keepTurn(history: string, turn: OpenTurn | undefined): void {
