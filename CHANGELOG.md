@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.25]
+
+### Fixed
+- An agent posts in a Board thread also while the branch that worked there stands at a question on its screen, such as Claude Code's question about a model. That branch kept its threads, so every other session of the agent was refused there until a person answered. Now the next one reads the thread and has it, as with a branch that ended.
+
 ## [0.12.24]
 
 ### Fixed

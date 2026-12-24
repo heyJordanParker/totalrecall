@@ -390,16 +390,16 @@ export const totalrecall = defineMod({
     }
     const branchParent = (): Promise<string | undefined> => parentOf(String(sessions.current.id))
 
-    const mayRun = async (session: string, since = new Date().toISOString()): Promise<boolean> =>
+    const statusOf = async (session: string, since = new Date().toISOString()): Promise<'works' | 'waits' | 'ended'> =>
       sessions.get(SessionId.parse(session)).then(
-        (found) => found.isRunning || found.process?.status === 'starting',
-        (error: unknown) => messageOf(error) !== `no session ${session} on any of your devices.` || Date.now() - Date.parse(since) < REDIRECT_WAITS_MS,
+        ({ isRunning, process }) => (process?.status === 'waiting' ? 'waits' : isRunning || process?.status === 'starting' ? 'works' : 'ended'),
+        (error: unknown) => (messageOf(error) !== `no session ${session} on any of your devices.` || Date.now() - Date.parse(since) < REDIRECT_WAITS_MS ? 'works' : 'ended'),
       )
 
     const branches = new Set<string>()
     const isMine = async (session: SessionId | null | undefined): Promise<boolean> => {
       if (typeof session !== 'string' || session === sessions.current.id) return false
-      if (branches.has(session)) return mayRun(session)
+      if (branches.has(session)) return (await statusOf(session)) !== 'ended'
       const lineage = await lineageOf(session)
       if (lineage === undefined) return false
       if (lineage.parent !== sessions.current.id && (lineage.forkedFrom !== sessions.current.id || lineage.agent !== (await lineageOf(String(sessions.current.id)))?.agent)) return false
@@ -512,7 +512,7 @@ export const totalrecall = defineMod({
     }
     const isBranch = (session: string): Promise<boolean> => parentOf(session).then((parent) => parent !== undefined, () => true)
     const yields = async (thread: string, list: string, session: string, { holder, at }: Found): Promise<boolean> =>
-      holder !== session && (!(await mayRun(holder, at)) || ((await isBranch(holder)) && (await isOfProject(thread, list, session))))
+      holder !== session && ((await statusOf(holder, at)) !== 'works' || ((await isBranch(holder)) && (await isOfProject(thread, list, session))))
     const decideHere = async (call: BoardCall): Promise<BoardCallAnswer | undefined> => {
       const thread = threadIn(call)
       if (call.method !== 'inbox.items' && (thread === undefined || (call.method === 'thread' && !refused.has(thread)))) return undefined
