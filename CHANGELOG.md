@@ -6,6 +6,7 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 
 ### Fixed
 - An agent posts in a Board thread also while the branch that worked there stands at a question on its screen, such as Claude Code's question about a model. That branch kept its threads, so every other session of the agent was refused there until a person answered. Now the next one reads the thread and has it, as with a branch that ended.
+- A new message reaches a session that can answer it while a branch stands at a question. The message waited at that branch, and now goes to a new one. When the main session stands at a question, a post in a thread it works on goes to the branch of that thread's channel.
 
 ## [0.12.24]
 

@@ -7,6 +7,8 @@ export const HEARD = /^(inbox\.items|reply|edit|delete|move|label|react|tasks\.(
 
 export const channelKey = (channel: string): string => `#${channel}`
 
+export const isThread = (name: string): boolean => name.startsWith('th_')
+
 const threadOf = (id: string): string => /^th_[a-z2-7]{12}/.exec(id)?.[0] ?? id
 
 export const idsOf = (thread: string): object => ({ args: new RegExp(`^${thread.replace(/\W/g, '\\$&')}`) })
