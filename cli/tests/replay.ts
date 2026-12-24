@@ -30,11 +30,12 @@ const TOOLS: Tool[] = [
   { name: OWN_TOOLS.zoom, description: 'zoom', input_schema: { type: 'object' } },
   DEFERRED,
 ]
-const SYSTEM: Block[] = [
+const systemWith = (prompt: string): Block[] => [
   { type: 'text', text: 'x-anthropic-billing-header: cc_version=2.1.325; cc_entrypoint=cli;' },
   { type: 'text', text: "You are Claude Code, Anthropic's official CLI for Claude.", cache_control: { type: 'ephemeral', ttl: '1h' } },
-  { type: 'text', text: `Claude Code's own prompt. ${'p'.repeat(20_000)}`, cache_control: { type: 'ephemeral', ttl: '1h' } },
+  { type: 'text', text: prompt, cache_control: { type: 'ephemeral', ttl: '1h' } },
 ]
+const PROMPT = `Claude Code's own prompt. ${'p'.repeat(20_000)}`
 export const CONTEXT: Block = { type: 'text', text: `<system-reminder>\nContents of /work/CLAUDE.md (project instructions, checked into the codebase):\n\n${'i'.repeat(30_000)}\n</system-reminder>` }
 const NOTE: Block = { type: 'text', text: '<system-reminder>\nNote from the cmod plugin, not from the user:\n<cmod_mod>\nAs of 2026-10-01T00:00:00.000Z, this session runs on mac.\n</cmod_mod>\n</system-reminder>' }
 const STARTUP: ApiMessage = { role: 'system', content: [{ type: 'text', text: `SessionStart:startup hook success: ${'s'.repeat(80_000)}` }] }
@@ -195,9 +196,9 @@ export const replay = () => {
   const history: ApiMessage[] = []
   let requests = 0
 
-  const claudeCode = (messages: ApiMessage[]): Body => ({
+  const claudeCode = (messages: ApiMessage[], prompt = PROMPT): Body => ({
     model: 'claude-opus-5-5',
-    system: SYSTEM,
+    system: systemWith(prompt),
     tools: TOOLS,
     thinking: { type: 'adaptive' },
     output_config: { effort: 'high' },
@@ -245,16 +246,16 @@ export const replay = () => {
     await turns
   }
 
-  const send = async (session: string, messages: ApiMessage[], speaker: Speaker = {}): Promise<Use> => {
-    const answer = await filter.request(DEVICE, { id: `r${(requests += 1)}`, path: '/v1/messages', headers: { 'x-claude-code-session-id': session }, body: { ...claudeCode(messages), stream: true } }, speaker)
+  const send = async (session: string, messages: ApiMessage[], speaker: Speaker = {}, prompt = PROMPT): Promise<Use> => {
+    const answer = await filter.request(DEVICE, { id: `r${(requests += 1)}`, path: '/v1/messages', headers: { 'x-claude-code-session-id': session }, body: { ...claudeCode(messages, prompt), stream: true } }, speaker)
     const use = anthropic(answer.body as Body)
     await after(5000)
     return use
   }
 
-  const branch = (name: string): Promise<Use> => {
+  const branch = (name: string, prompt = PROMPT): Promise<Use> => {
     const status: Block = { type: 'text', text: `<system-reminder>\n# gitStatus\nOn branch ${name}\n</system-reminder>` }
-    return send(name, [{ role: 'user', content: [status, CONTEXT, { type: 'text', text: `Start ${name}.` }] }], { isBranched: true, copyOf: 'main' })
+    return send(name, [{ role: 'user', content: [status, CONTEXT, { type: 'text', text: `Start ${name}.` }] }], { isBranched: true, ...(name === 'main' ? {} : { copyOf: 'main' }) }, prompt)
   }
 
   return { chat, uses, converse, send, branch }

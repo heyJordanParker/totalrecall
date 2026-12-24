@@ -217,9 +217,13 @@ const loading = (name: string) => [
 ]
 const taken = (name: string) => ({ role: 'system', content: [{ type: 'tool_removal', tool: { type: 'tool_reference', name } }] })
 
-const toolsSent = (folder = setup().folder) => {
+const restarted = (folder: string): Filter => {
   const chat = new Chat(folder)
-  const filter = new Filter(chat, new Compactor(chat, async () => said('user: a summary'), briefly), new Sessions(join(folder, 'sessions')), NO_CMOD)
+  return new Filter(chat, new Compactor(chat, async () => said('user: a summary'), briefly), new Sessions(join(folder, 'sessions')), NO_CMOD)
+}
+
+const toolsSent = (folder = setup().folder) => {
+  const filter = restarted(folder)
   let requests = 0
   const ask = async (session: string, messages: readonly unknown[], tools: Tool[] = TOOLS): Promise<Tool[]> => {
     const speaker = { isBranched: true, ...(session === 'main' ? {} : { copyOf: 'main' }) }
@@ -284,6 +288,58 @@ test('a turn keeps its list of tools to its end, though another branch loads a t
   expect(await ask('main', [OPENING, ...step])).toEqual(TOOLS)
   expect(await toolsSent(folder).ask('main', [OPENING, ...step])).toEqual(TOOLS)
   expect(await ask('main', [OPENING, ...step, ANSWER, asks('next')])).toEqual([...TOOLS, CRON])
+})
+
+const promptsSent = (folder = setup().folder) => {
+  const filter = restarted(folder)
+  let requests = 0
+  const ask = async (session: string, prompt: string, messages: readonly unknown[] = [OPENING], isBranched = true): Promise<{ front: string[]; after: string[] }> => {
+    const speaker = { isBranched, ...(session === 'main' || !isBranched ? {} : { copyOf: 'main' }) }
+    const system = [...SYSTEM_BLOCKS.slice(0, 2), { type: 'text', text: prompt }]
+    const answer = await filter.request(DEVICE, { id: `p${(requests += 1)}`, path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-session-id': session }, body: { ...body([...messages]), system } }, speaker)
+    const sent = answer.body as { system: Block[]; messages: { content: Block[] }[] }
+    const texts = sent.messages[0]!.content.map((block) => String(block['text']))
+    expect(sent.system.slice(0, 3).map((block) => block['text'])).toEqual([SYSTEM_BLOCKS[0]!['text'], SYSTEM_BLOCKS[1]!['text'], SYSTEM])
+    return { front: sent.system.slice(3).map((block) => String(block['text'])), after: texts.slice(texts.findIndex((text) => text.endsWith('</chat>')) + 1, texts.findIndex((text) => text.startsWith('device: '))) }
+  }
+  return { folder, ask }
+}
+const ownPrompt = (prompt: string): string => `<system-reminder>\nThis is this session's own system prompt, whole. It replaces Claude Code's system prompt before the chat, which another session of this agent sent:\n\n${prompt}\n</system-reminder>`
+const [OLD, NEW] = ['You build.\n\nTest first.', 'You build.\n\nTest first, then push.']
+
+test('a branch whose system prompt differs from its main session’s reads its own after the view, whole, and the main session reads none there', async () => {
+  const { ask } = promptsSent()
+  const main = await ask('main', OLD)
+  const branch = await ask('b', NEW)
+  expect(main.front).toEqual([OLD])
+  expect(main.after.join('')).not.toContain('system prompt')
+  expect(branch).toEqual({ front: [OLD], after: [ownPrompt(NEW), ...main.after] })
+})
+
+test('one turn with another system prompt leaves the shared one as it is, and the fifth in a row changes it', async () => {
+  const { ask } = promptsSent()
+  const fronts: string[] = []
+  for (const [k, prompt] of [OLD, NEW, OLD, NEW, NEW, NEW, NEW, NEW, OLD].entries()) fronts.push((await ask(`s${k}`, prompt)).front.join(''))
+  expect(fronts).toEqual([...Array(7).fill(OLD), NEW, NEW])
+})
+
+test('a turn keeps the system prompt it began with to its end, though the shared one changes and the program restarts', async () => {
+  const { folder, ask } = promptsSent()
+  await ask('main', OLD)
+  const before = await ask('b', NEW)
+  expect(before.front).toEqual([OLD])
+  for (const session of ['c', 'd', 'e', 'f', 'g']) await ask(session, NEW)
+  expect((await ask('h', NEW)).front).toEqual([NEW])
+  expect(await ask('b', NEW, [OPENING, ...loading('CronList')])).toEqual(before)
+  expect(await promptsSent(folder).ask('b', NEW, [OPENING, ...loading('CronList')])).toEqual(before)
+})
+
+test('a session without branches sends its own system prompt at the front, also right after it changed', async () => {
+  const { ask } = promptsSent()
+  const before = await ask('alone', OLD, [OPENING], false)
+  const after = await ask('alone', NEW, [OPENING, ANSWER, asks('next')], false)
+  expect([before.front, after.front]).toEqual([[OLD], [NEW]])
+  expect([...before.after, ...after.after].join('')).not.toContain('system prompt')
 })
 
 test('every request of a turn reads the same view, so the cache holds', async () => {

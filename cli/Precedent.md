@@ -16,5 +16,6 @@ The program copies UniiChat, as the mod's [Precedent](../src/Precedent.md) says.
   user, and here branches and agents write to one chat at once, so a turn would wait for work that
   is not its own.
 - Deviation: the instruction files and the lists of tools, agents, and Skills before the view are one
-  text the program keeps for an agent, also through a /compact. What only one branch holds follows the
-  view <- UniiChat has one session, never empties it, and writes its one text itself.
+  text the program keeps for an agent, also through a /compact, and an agent's branches share one
+  system prompt. What only one branch holds follows the view <- UniiChat has one session, never
+  empties it, and writes its one text itself.
