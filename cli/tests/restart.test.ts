@@ -42,7 +42,7 @@ type Sent = { system: Block[]; tools: Tool[]; messages: { role: string; content:
 
 const ask = async (filter: Filter, id: string, session: string, messages: unknown[], speaker: Speaker = {}): Promise<Sent> => {
   const body = { model: 'claude-opus-5-5', max_tokens: 128_000, stream: true, system: SYSTEM, tools: TOOLS, messages }
-  const answer = await filter.request('mac:/work', { id, path: '/v1/messages', headers: { 'x-claude-code-session-id': session }, body }, speaker)
+  const answer = await filter.request('mac:/work', { id, path: '/v1/messages', headers: { 'x-claude-code-session-id': session, 'anthropic-beta': 'inline-tools-2026-09-15' }, body }, speaker)
   return JSON.parse(JSON.stringify(answer.body, (key, value: unknown) => (key === 'cache_control' ? undefined : value))) as Sent
 }
 const reply = (filter: Filter, id: string, block: Block): Promise<void> => filter.response({ id, body: { type: 'message', content: [block] }, endOfStream: true })

@@ -10,8 +10,9 @@ import { SYSTEM } from './prompt.ts'
 import { CACHE, chatBlocks, mark, markedEnd, TURN_BLOCK_LINES, unmarked, type CacheMark, type Place } from './render.ts'
 import type { Senders } from './senders.ts'
 import type { Sessions } from './sessions.ts'
-import { isEqual, lengthOf, promptTexts, startAfter, type SharedStart, type Start } from './start.ts'
+import { isEqual, lengthOf, promptTexts, startAfter, type Own, type SharedStart, type Start } from './start.ts'
 import type { Tally } from './tally.ts'
+import { INLINE_TOOLS, loadsOf, ownTools, toolChanges, toolsSent } from './tools.ts'
 import type { Front, Note, OpenTurn } from './turn.ts'
 import type { FilteredRequest, FilteredResponse, FoldUsage, RequestAnswer } from '../../src/protocol.ts'
 
@@ -63,34 +64,10 @@ const loadedTools = (block: Block): Block[] => {
     .map((part) => ({ type: 'tool_addition', tool: { type: 'tool_reference', name: part['tool_name'] ?? part['name'] } }))
 }
 
-const shown = ({ cache_control: _marked, defer_loading: _deferred, ...tool }: Tool): Tool => tool as Tool
-
 const stateOf = (messages: readonly ApiMessage[], at: number, start: number): Block[] =>
   messages.flatMap((message, index) =>
     index !== at && (index < start || (index === at + 1 && message.role === 'system')) ? blocksOf(message).flatMap((block) => (STATE_BLOCKS.has(block.type) ? [block] : block.type === 'tool_result' ? loadedTools(block) : [])) : [],
   )
-
-const loadsOf = (request: Body, changes: readonly Block[]): Map<string, Tool | undefined> => {
-  const loads = new Map<string, Tool | undefined>()
-  for (const change of changes) {
-    const named = change['tool'] as { definition?: Tool; name?: string } | undefined
-    const name = named?.definition?.name ?? named?.name
-    if (name === undefined) continue
-    const tool = named?.definition ?? loads.get(name) ?? request.tools!.find((each) => each.name === name)
-    if (change.type === 'tool_removal') loads.set(name, undefined)
-    else if (tool === undefined) loads.delete(name)
-    else loads.set(name, shown(tool))
-  }
-  return loads
-}
-
-const toolsWith = (request: Body, loads: ReadonlyMap<string, Tool | undefined>, loaded: readonly Tool[]): Tool[] => {
-  const isTaken = (name: string): boolean => loads.has(name) && loads.get(name) === undefined
-  const behind = loaded.filter(({ name }) => !isTaken(name))
-  const names = new Set(behind.map(({ name }) => name))
-  const ahead = request.tools!.filter(({ name }) => !names.has(name)).map(({ cache_control: _marked, ...tool }) => ({ ...tool, ...(isTaken(tool.name) ? { defer_loading: true } : {}) }) as Tool)
-  return [...ahead, ...behind]
-}
 
 const instructionsOf = (messages: readonly ApiMessage[], at: number): Block[] => {
   const preamble = messages[at + 1]?.role === 'system' ? blocksOf(messages[at + 1]!) : []
@@ -123,22 +100,13 @@ const joined = (messages: ApiMessage[]): ApiMessage[] => {
 
 const isFirstStep = (messages: readonly ApiMessage[]): boolean => !messages.slice(turnStart(messages) + 1).some((message) => message.role === 'assistant')
 
-type HeldTool = { readonly value: Tool; readonly last: Tool; readonly turns: number }
-
 const OWN_PROMPT = "This is this session's own system prompt, whole. It replaces Claude Code's system prompt before the chat, which another session of this agent sent:"
 const LATE = 'These messages reached this session earlier, and the chat logged them only now. What followed them is above, so check there before you act on one:'
-const TOOL_MOVES_AFTER = 5
-
-const held = (kept: HeldTool | undefined, mine: Tool): HeldTool => {
-  const turns = kept !== undefined && isEqual(kept.last, mine) ? kept.turns + 1 : 1
-  return { value: kept === undefined || (turns >= TOOL_MOVES_AFTER && !isEqual(kept.value, mine)) ? mine : kept.value, last: mine, turns }
-}
 
 export class Filter {
   private readonly pending = new Map<string, Pending>()
   private readonly turns = new Map<string, OpenTurn>()
   private readonly starts = new Map<string, SharedStart>()
-  private readonly loaded = new Map<string, Map<string, HeldTool>>()
   private readonly inherited = new Map<string, number>()
   private readonly unlisted = new Set<string>()
   private readonly joining = new Map<string, Span>()
@@ -202,7 +170,7 @@ export class Filter {
       this.pending.set(id, { ...pending, asked: asked(request) })
       return {}
     }
-    turn.front ??= this.front(history, request, turn.view)
+    turn.front ??= this.front(history, request, turn.view, headers['anthropic-beta']?.includes(INLINE_TOOLS) === true)
     const rewritten = this.rewrite(request, turn.view, turn.device, speaker.agent, turn.branches, this.opened(history, turn), history, turn.front)
     if (this.turns.get(history) === turn && turn.savedNotes !== turn.notes.length) {
       turn.savedNotes = turn.notes.length
@@ -390,37 +358,25 @@ export class Filter {
     return turn
   }
 
-  private front(history: string, request: Body, view: readonly string[]): Front {
+  private front(history: string, request: Body, view: readonly string[], canChangeTools: boolean): Front {
     const messages = request.messages!
     const [at, start] = [instructionsAt(messages), turnStart(messages)]
     const sent = sentBefore(messages, at, start)
     const lists = listsOf(sent)
     const rules = rulesOf(messages, at, sent)
     const { own } = promptOf(request.system)
-    const mine = { system: hasBranches(this.speakers.get(history)) ? own : undefined, shared: rules === undefined ? undefined : { rules, lists } }
-    return { ...this.sharedBy(this.onModel(history, request), mine, lengthOf([SYSTEM, ...promptTexts(own), ...view])), missing: this.missing(history, request, lists, toolsRun(messages, at, start)), loaded: this.loadedBy(history, request, loadsOf(request, stateOf(messages, at, start))) }
+    const tools = canChangeTools ? ownTools(request.tools!, loadsOf(request.tools!, stateOf(messages, at, start))) : undefined
+    const mine = { system: hasBranches(this.speakers.get(history)) ? own : undefined, shared: rules === undefined ? undefined : { rules, lists }, tools }
+    const shared = this.sharedBy(this.onModel(history, request), mine, lengthOf([SYSTEM, ...promptTexts(own), ...view]))
+    return { ...shared, missing: this.missing(history, request, lists, toolsRun(messages, at, start)), changes: tools === undefined ? [] : toolChanges(shared.tools!, tools) }
   }
 
-  private loadedBy(history: string, request: Body, loads: ReadonlyMap<string, Tool | undefined>): Tool[] {
-    const main = this.source(history)
-    const kept = this.loaded.get(main) ?? new Map(this.sessions.tools(main).map((tool) => [tool.name, { value: tool, last: tool, turns: 1 }]))
-    this.loaded.set(main, kept)
-    const before = [...kept.values()].map(({ value }) => value)
-    for (const name of new Set([...kept.keys(), ...loads.keys()])) {
-      const sent = loads.get(name) ?? (kept.has(name) ? request.tools!.find((tool) => tool.name === name) : undefined)
-      if (sent !== undefined) kept.set(name, held(kept.get(name), shown(sent)))
-    }
-    const now = [...kept.values()].map(({ value }) => value)
-    if (now.length !== before.length || now.some((tool, index) => tool !== before[index])) this.sessions.keepTools(main, now)
-    return now
-  }
-
-  private sharedBy(agent: string, mine: Start, otherLength: number): Start {
+  private sharedBy(agent: string, mine: Own, otherLength: number): Start {
     const kept = this.starts.get(agent) ?? this.sessions.shared(agent)
     const start = startAfter(kept, mine, otherLength, this.diagnostics.lastAt(agent))
     this.starts.set(agent, start)
     if (start !== kept) this.sessions.keepShared(agent, start)
-    return { system: mine.system && start.system, shared: mine.shared && start.shared }
+    return { system: mine.system && start.system, shared: mine.shared && start.shared, tools: mine.tools && start.tools }
   }
 
   private missing(history: string, request: Body, lists: ReadonlyMap<List, string>, ran: number): Block[] {
@@ -457,7 +413,8 @@ export class Filter {
     const { opening: opens, own } = promptOf(request.system)
     const prompt = front?.system ?? own
     const ownPrompt = isEqual(prompt, own) ? [] : [reminder([OWN_PROMPT, ...own.map((block) => String(block['text']))])]
-    const loads = loadsOf(request, stateOf(messages, at, start))
+    const tools = ownTools(request.tools!, loadsOf(request.tools!, stateOf(messages, at, start)))
+    const changes = front?.changes ?? []
     const turn = start === at ? opening.filter((block) => !isContext(block) && !opensContext(block)) : blocksOf(messages[start]!)
     const rest = messages.slice(start === at && opensWithSystem ? at + 2 : start + 1)
     const places: Place[] = keptBlocks === 0 ? [] : [{ message: 0, block: keptBlocks - 1 }]
@@ -469,12 +426,16 @@ export class Filter {
       if (previous.role === message.role && message.role !== 'assistant') previous.content.push(...blocksOf(message))
       else out.push({ ...message, content: [...blocksOf(message)] })
     }
+    if (changes.length > 0) {
+      const said = out[1]?.role === 'system' ? out.splice(1, 1)[0]! : { role: 'system', content: [] }
+      out.splice(1, 0, { ...said, content: [...changes, ...said.content] })
+    }
     for (const note of notes) {
       note.answers ??= out.filter((message) => message.role === 'assistant').length
       afterAnswers(out, note.answers).content.push({ type: 'text', text: note.text })
     }
     places.push({ message: out.length - 1, block: out.at(-1)!.content.length - 1 })
     const cache = cacheOf(request)
-    return { ...request, system: markedEnd([...opens, { type: 'text', text: SYSTEM }, ...prompt], cache), tools: toolsWith(request, loads, front?.loaded ?? [...loads.values()].filter((tool) => tool !== undefined)), messages: mark(out, places, cache) }
+    return { ...request, system: markedEnd([...opens, { type: 'text', text: SYSTEM }, ...prompt], cache), tools: toolsSent(request.tools!, front?.tools ?? tools.held, tools, changes), messages: mark(out, places, cache) }
   }
 }

@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.27]
+
+### Fixed
+- An agent whose tools change no longer writes its whole prompt again, about 143,000 tokens. That happened when it loaded a tool, and when two of its sessions held different tools. Now each turn sends the same list of tools, and what differs in its session follows the chat. The list takes the change in once sending it has cost as much as writing the prompt again, or an hour after the agent's last turn.
+
 ## [0.12.26]
 
 ### Fixed

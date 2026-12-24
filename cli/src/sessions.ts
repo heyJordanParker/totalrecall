@@ -1,6 +1,5 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import type { Tool } from './filter.ts'
 import { sharedFrom, sharedText, type SharedStart } from './start.ts'
 import { turnFrom, turnText, type OpenTurn } from './turn.ts'
 
@@ -19,7 +18,7 @@ export class Sessions {
     mkdirSync(folder, { recursive: true })
   }
 
-  private path(history: string, kind: 'keys' | 'logged' | 'turn' | 'tools' | 'asked' | 'shared' = 'keys'): string {
+  private path(history: string, kind: 'keys' | 'logged' | 'turn' | 'asked' | 'shared' = 'keys'): string {
     return join(this.folder, `${encodeURIComponent(history)}.${kind}`)
   }
 
@@ -98,13 +97,5 @@ export class Sessions {
 
   keepShared(history: string, shared: SharedStart): void {
     replace(this.path(history, 'shared'), sharedText(shared))
-  }
-
-  tools(history: string): Tool[] {
-    return (linesIn(this.path(history, 'tools')) ?? []).map((line) => JSON.parse(line) as Tool)
-  }
-
-  keepTools(history: string, tools: readonly Tool[]): void {
-    replace(this.path(history, 'tools'), tools.map((tool) => `${JSON.stringify(tool)}\n`).join(''))
   }
 }

@@ -55,7 +55,7 @@ const NO_CMOD = new Senders(async (args) => {
 })
 
 const DEVICE = 'mac:/work'
-const HEADERS = { 'x-claude-code-session-id': 's1', 'user-agent': 'claude-cli/2.1.310 (external, cli)', 'x-app': 'cli', 'anthropic-beta': 'claude-code-20250219' }
+const HEADERS = { 'x-claude-code-session-id': 's1', 'user-agent': 'claude-cli/2.1.310 (external, cli)', 'x-app': 'cli', 'anthropic-beta': 'claude-code-20250219,inline-tools-2026-09-15' }
 const SYSTEM_BLOCKS: Block[] = [
   { type: 'text', text: 'x-anthropic-billing-header: cc_version=2.1.310; cc_entrypoint=cli;' },
   { type: 'text', text: "You are Claude Code, Anthropic's official CLI for Claude.", cache_control: { type: 'ephemeral', ttl: '1h' } },
@@ -197,10 +197,10 @@ test('tools Claude Code added before the turn join the request’s tools, ahead 
   const sent = answer.body as { tools: Tool[]; messages: { role: string; content: Block[] }[] }
   expect(sent.tools).toEqual([
     ...TOOLS,
-    deferred('mcp__inbox__report'),
     docs,
     { name: 'mcp__inbox__plan', description: 'mcp__inbox__plan', input_schema: { type: 'object' } },
     { name: 'mcp__inbox__propose', description: 'mcp__inbox__propose', input_schema: { type: 'object' } },
+    deferred('mcp__inbox__report'),
   ])
   expect(sent.messages.map((message) => message.role)).toEqual(['user'])
   expect(sent.messages[0]!.content.at(-1)!['text']).toBe('next')
@@ -222,72 +222,141 @@ const restarted = (folder: string): Filter => {
   return new Filter(chat, new Compactor(chat, async () => said('user: a summary'), briefly), new Sessions(join(folder, 'sessions')), NO_CMOD)
 }
 
-const toolsSent = (folder = setup().folder) => {
+type SentTurn = { system: Block[]; tools: Tool[]; messages: { role: string; content: Block[]; output_config?: unknown }[] }
+type Asking = { readonly tools?: Tool[]; readonly prompt?: string; readonly headers?: Record<string, string> }
+const added = (definition: Tool) => ({ type: 'tool_addition', tool: { type: 'tool_definition', definition } })
+const gone = (name: string) => ({ type: 'tool_removal', tool: { type: 'tool_reference', name } })
+const isChange = ({ type }: Block): boolean => type === 'tool_addition' || type === 'tool_removal'
+const nameOf = ({ tool }: Block): string => (tool as { name?: string; definition?: Tool }).name ?? (tool as { definition: Tool }).definition.name
+
+const asking = (folder = setup().folder) => {
   const filter = restarted(folder)
   let requests = 0
-  const ask = async (session: string, messages: readonly unknown[], tools: Tool[] = TOOLS): Promise<Tool[]> => {
+  const ask = async (session: string, messages: readonly unknown[], { tools = TOOLS, prompt = 'The person’s own instructions.', headers = {} }: Asking = {}) => {
     const speaker = { isBranched: true, ...(session === 'main' ? {} : { copyOf: 'main' }) }
-    const answer = await filter.request(DEVICE, { id: `t${(requests += 1)}`, path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-session-id': session }, body: { ...body([...messages]), tools } }, speaker)
-    return (answer.body as { tools: Tool[] }).tools
+    const system = [...SYSTEM_BLOCKS.slice(0, 2), { type: 'text', text: prompt }]
+    const answer = await filter.request(DEVICE, { id: `t${(requests += 1)}`, path: '/v1/messages', headers: { ...HEADERS, ...headers, 'x-claude-code-session-id': session }, body: { ...body([...messages]), tools, system } }, speaker)
+    const sent = JSON.parse(JSON.stringify(answer.body, (key, value: unknown) => (key === 'cache_control' ? undefined : value))) as SentTurn
+    const names = sent.tools.map(({ name }) => name)
+    const changes = sent.messages[1]?.role === 'system' ? sent.messages[1].content.filter(isChange) : []
+    expect(new Set(names).size).toBe(names.length)
+    expect(names).toEqual(expect.arrayContaining(changes.filter(({ type }) => type === 'tool_removal').map(nameOf)))
+    expectValidRoles(sent.messages)
+    const listed = sent.tools.filter((tool) => tool['defer_loading'] !== true)
+    const opening = sent.messages[0]!.content
+    const start = { tools: listed, system: sent.system, before: opening.slice(0, opening.findIndex((block) => String(block['text']).startsWith('<chat>\n'))) }
+    return { sent, start, changes, listed }
   }
   return { folder, ask }
 }
 
-test('a tool an agent loaded stays in its list of tools after a /compact, which drops the search that loaded it', async () => {
-  const { ask } = toolsSent()
-  const before = await ask('main', [OPENING, ...loading('CronList'), ANSWER, asks('next')], [...TOOLS, waiting(CRON)])
-  expect(before).toEqual([...TOOLS, CRON])
-  expect(await ask('main', [asks('go on')])).toEqual(before)
+const WAKEUP: Tool = { name: 'ScheduleWakeup', description: 'Wakes the session.', input_schema: { type: 'object' } }
+const loaded = (...rest: unknown[]) => [OPENING, ...loading('CronList'), ...rest, ANSWER, asks('next')]
+const STEP = [{ role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a.txt' }] }]
+
+test('two sessions of one agent whose tools differ by one send the same start, and the one without it removes it after the chat', async () => {
+  const { ask } = asking()
+  const main = await ask('main', [OPENING], { tools: [...TOOLS, WAKEUP] })
+  const branch = await ask('b', [OPENING])
+  expect(main.changes).toEqual([])
+  expect(branch.start).toEqual(main.start)
+  expect(branch.sent.messages.slice(1)).toEqual([{ role: 'system', content: [gone('ScheduleWakeup')] }])
 })
 
-test('a tool one branch loaded is in the next turn of its main session and of another branch, whole', async () => {
-  const { ask } = toolsSent()
-  expect(await ask('main', [OPENING])).toEqual(TOOLS)
-  await ask('a', [OPENING, ...loading('CronList'), ANSWER, asks('next')], [...TOOLS, waiting(CRON)])
-  expect(await ask('main', [OPENING, ANSWER, asks('next')])).toEqual([...TOOLS, CRON])
-  expect(await ask('b', [OPENING])).toEqual([...TOOLS, CRON])
+test('a session whose tools come in another order than its agent’s list sends that list, and no change', async () => {
+  const { ask } = asking()
+  const main = await ask('main', [OPENING])
+  const branch = await ask('b', [OPENING], { tools: [...TOOLS].reverse() })
+  expect(branch).toMatchObject({ start: main.start, changes: [] })
 })
 
-test('loaded tools stay in the order of their first load, whichever session loaded them', async () => {
-  const { ask } = toolsSent()
-  const plan: Tool = { name: 'mcp__inbox__plan', description: 'Plans.', input_schema: { type: 'object' } }
-  const tools = [...TOOLS, waiting(plan), waiting(CRON)]
-  await ask('main', [OPENING, ...loading('CronList'), ANSWER, asks('next')], tools)
-  expect(await ask('a', [OPENING, ...loading(plan.name), ...loading('CronList'), ANSWER, asks('next')], tools)).toEqual([...TOOLS, CRON, plan])
+test('a tool a session loaded, or holds in another text, leaves the start of its next turn as it was, and follows the chat whole', async () => {
+  const { ask } = asking()
+  const main = await ask('main', [OPENING])
+  const after = await ask('main', loaded(), { tools: [...TOOLS, waiting(CRON)] })
+  expect(after).toMatchObject({ start: main.start, changes: [added(CRON)] })
+  expect(after.sent.tools).toEqual([...TOOLS, waiting(CRON)])
+  const reworded = { ...TOOLS[0]!, description: 'Runs one command.' }
+  const other = await ask('b', [OPENING], { tools: [reworded, TOOLS[1]!] })
+  expect(other).toMatchObject({ start: main.start, changes: [added(reworded)] })
 })
 
-test('a restarted program sends the same list of loaded tools', async () => {
-  const { folder, ask } = toolsSent()
-  const before = await ask('main', [OPENING, ...loading('CronList'), ANSWER, asks('next')], [...TOOLS, waiting(CRON)])
-  expect(await toolsSent(folder).ask('main', [asks('go on')])).toEqual(before)
+test('a tool Claude Code took away is removed in that session only, and a loaded one the request does not hold is not', async () => {
+  const { ask } = asking()
+  const main = await ask('main', loaded(), { tools: [...TOOLS, waiting(CRON)] })
+  expect(main.listed).toEqual([...TOOLS, CRON])
+  const without = await ask('a', loaded(taken('CronList')), { tools: [...TOOLS, waiting(CRON)] })
+  expect(without).toMatchObject({ start: main.start, changes: [gone('CronList')] })
+  expect(await ask('b', [OPENING])).toMatchObject({ start: main.start, changes: [] })
+  expect(await ask('main', [asks('go on')])).toMatchObject({ listed: main.listed, changes: [] })
 })
 
-test('two branches with two definitions of one tool send the same list, which takes the new one after five turns in a row with it', async () => {
-  const { ask } = toolsSent()
-  const newer = { ...CRON, description: 'Lists every job.' }
-  const turn = (session: string, tool: Tool) => ask(session, [OPENING, ...loading('CronList'), ANSWER, asks('next')], [...TOOLS, waiting(tool)])
-  for (const [session, tool] of [['a', CRON], ['b', newer], ['a', CRON], ['b', newer]] as const) expect(await turn(session, tool)).toEqual([...TOOLS, CRON])
-  for (let turns = 2; turns < 5; turns += 1) expect(await turn(`n${turns}`, newer)).toEqual([...TOOLS, CRON])
-  expect(await turn('n5', newer)).toEqual([...TOOLS, newer])
-})
-
-test('a tool Claude Code took away in one session is out of that session’s list only', async () => {
-  const { ask } = toolsSent()
-  const messages = [OPENING, ...loading('CronList'), ANSWER, asks('next')]
-  await ask('main', messages, [...TOOLS, waiting(CRON)])
-  expect(await ask('a', [...messages.slice(0, 3), taken('CronList'), ANSWER, asks('next')], [...TOOLS, waiting(CRON)])).toEqual([...TOOLS, waiting(CRON)])
-  expect(await ask('a', [OPENING, ...loading('CronList'), taken('CronList'), ANSWER, asks('go on')])).toEqual(TOOLS)
-  expect(await ask('b', [OPENING])).toEqual([...TOOLS, CRON])
-})
-
-test('a turn keeps its list of tools to its end, though another branch loads a tool meanwhile and the program restarts', async () => {
-  const { folder, ask } = toolsSent()
-  const step = [{ role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a.txt' }] }]
+test('a tool Claude Code took away that the list lacks waits behind it, so no turn offers it', async () => {
+  const { ask } = asking()
   await ask('main', [OPENING])
-  await ask('a', [OPENING, ...loading('CronList'), ANSWER, asks('next')], [...TOOLS, waiting(CRON)])
-  expect(await ask('main', [OPENING, ...step])).toEqual(TOOLS)
-  expect(await toolsSent(folder).ask('main', [OPENING, ...step])).toEqual(TOOLS)
-  expect(await ask('main', [OPENING, ...step, ANSWER, asks('next')])).toEqual([...TOOLS, CRON])
+  const without = await ask('a', loaded(taken('ScheduleWakeup')), { tools: [...TOOLS, WAKEUP, waiting(CRON)] })
+  expect(without).toMatchObject({ listed: TOOLS, changes: [added(CRON)] })
+  expect(without.sent.tools).toEqual([...TOOLS, waiting(WAKEUP), waiting(CRON)])
+})
+
+test('the list takes in a tool once sending it after the chat has cost the length of the prompt, and an edited system prompt with it', async () => {
+  const { folder, ask } = asking()
+  const long = { ...CRON, description: 'c'.repeat(2_500) }
+  const main = await ask('main', [OPENING])
+  const tools = [...TOOLS, waiting(long)]
+  const turns: { listed: Tool[]; changes: Block[] }[] = []
+  for (let k = 0; k < 6; k += 1) turns.push(await ask(`s${k}`, loaded(), { tools, prompt: NEW }))
+  const moved = turns.findIndex(({ changes }) => changes.length === 0)
+  expect(moved).toBeGreaterThan(0)
+  expect(turns.slice(0, moved)).toEqual(Array(moved).fill(expect.objectContaining({ start: main.start, changes: [added(long)] })))
+  const after = await asking(folder).ask('s9', loaded(), { tools, prompt: NEW })
+  expect(after).toMatchObject({ listed: [...TOOLS, long], changes: [] })
+  expect(after.sent.system.at(-1)!['text']).toBe(NEW)
+})
+
+test('a turn more than an hour after its agent’s last one brings its own tools before the chat, and keeps those the others loaded', async () => {
+  const { ask } = asking()
+  await ask('main', loaded(), { tools: [...TOOLS, WAKEUP, waiting(CRON)] })
+  passHours(0.9)
+  expect((await ask('b', [OPENING])).changes).toEqual([gone('ScheduleWakeup')])
+  passHours(1.1)
+  expect(await ask('c', [OPENING])).toMatchObject({ listed: [...TOOLS, CRON], changes: [] })
+})
+
+test('a turn keeps its tools and its changes to its end, though the list moves meanwhile and the program restarts', async () => {
+  const { folder, ask } = asking()
+  await ask('main', [OPENING], { tools: [...TOOLS, WAKEUP] })
+  const tools = [...TOOLS, waiting(CRON)]
+  const { sent } = await ask('b', loaded(), { tools })
+  passHours(2)
+  expect((await ask('c', [OPENING])).listed).toEqual(TOOLS)
+  const onwards = { ...sent, messages: [...sent.messages, ...STEP] }
+  expect((await ask('b', [...loaded(), ...STEP], { tools })).sent).toEqual(onwards)
+  expect((await asking(folder).ask('b', [...loaded(), ...STEP], { tools })).sent).toEqual(onwards)
+})
+
+test('the changes of a turn’s tools go first in the message Claude Code sent behind its words, whose effort and text stay', async () => {
+  const { ask } = asking()
+  await ask('main', [OPENING], { tools: [...TOOLS, WAKEUP] })
+  const effort = { role: 'system', content: [{ type: 'text', text: 'Think well.' }], output_config: { effort: 'low' } }
+  const { sent } = await ask('b', [OPENING, ANSWER, asks('next'), effort, ...STEP])
+  expect(sent.messages.slice(1)).toEqual([{ ...effort, content: [gone('ScheduleWakeup'), ...effort.content] }, ...STEP])
+})
+
+test('a request that may not change tools after the chat sends its own before it, and leaves the kept list as it is', async () => {
+  const { ask } = asking()
+  const main = await ask('main', [OPENING], { tools: [...TOOLS, WAKEUP] })
+  const older = await ask('b', loaded(), { tools: [...TOOLS, waiting(CRON)], headers: { 'anthropic-beta': 'claude-code-20250219' } })
+  expect(older).toMatchObject({ listed: [...TOOLS, CRON], changes: [] })
+  expect(await ask('main', [OPENING, ANSWER, asks('next')], { tools: [...TOOLS, WAKEUP] })).toMatchObject({ start: main.start, changes: [] })
+})
+
+test('a list of tools joins the text an agent already keeps, and moves nothing else of it', async () => {
+  const { ask } = asking()
+  const before = await ask('main', [OPENING], { prompt: OLD, headers: { 'anthropic-beta': '' } })
+  const after = await ask('b', [OPENING], { tools: [...TOOLS, WAKEUP], prompt: NEW })
+  expect(after.start).toEqual({ ...before.start, tools: [...TOOLS, WAKEUP] })
+  expect(await ask('main', [OPENING, ANSWER, asks('next')], { prompt: OLD })).toMatchObject({ start: after.start, changes: [gone('ScheduleWakeup')] })
 })
 
 const passHours = (hours: number): void => void setSystemTime(new Date(Date.now() + hours * 3600e3))
@@ -1332,12 +1401,12 @@ test('a turn the filter rewrote counts its cache use, and a request it passed co
   expect(tally.report()).toEqual(['totalrecall: 1 turns in the last hour read 99.0% of their 1000 input tokens from the cache'])
 })
 
-test('a turn that read nothing from the cache since its session loaded a tool names that tool in the log, and the next turn that reads its start writes no line', async () => {
+test('a turn that may not change tools after the chat and read nothing from the cache since its session loaded one names that tool in the log, and the next turn that reads its start writes no line', async () => {
   const { filter } = setup()
   const logged = jest.spyOn(console, 'error').mockImplementation(() => {})
   const turn = async (id: string, read: number, messages: unknown[]): Promise<void> => {
     const later = { name: 'CronCreate', description: 'Creates a job.', input_schema: { type: 'object' }, defer_loading: true }
-    await filter.request(DEVICE, { id, path: '/v1/messages', headers: HEADERS, body: { ...body(messages), tools: [...TOOLS, later] } })
+    await filter.request(DEVICE, { id, path: '/v1/messages', headers: { ...HEADERS, 'anthropic-beta': 'claude-code-20250219' }, body: { ...body(messages), tools: [...TOOLS, later] } })
     await filter.response({ id, body: { type: 'message', content: [{ type: 'text', text: 'ok' }], usage: { input_tokens: 10, cache_creation_input_tokens: 990 - read, cache_read_input_tokens: read } }, endOfStream: true })
   }
   const loads = [{ role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'ToolSearch', input: { query: 'cron' } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: [{ type: 'tool_reference', tool_name: 'CronCreate' }] }] }]

@@ -23,7 +23,7 @@ const LOOK = 20
 const FIRST = 1500
 const TTL: Record<string, number> = { '5m': 300e3, '1h': 3600e3 }
 const DEVICE = 'mac:/work'
-const HEADERS = { 'x-claude-code-session-id': 's1' }
+const HEADERS = { 'x-claude-code-session-id': 's1', 'anthropic-beta': 'inline-tools-2026-09-15' }
 const DEFERRED: Tool = { name: 'mcp__inbox__propose', description: 'Files a proposal.', input_schema: { type: 'object', description: 's'.repeat(30_000) }, defer_loading: true }
 const TOOLS: Tool[] = [
   { name: 'Bash', description: 'Runs a command.', input_schema: { type: 'object' } },
@@ -102,13 +102,14 @@ const cached = (): ((body: Body) => Use) => {
   const root: Node = { size: 0, next: new Map() }
   return (body) => {
     const tools = (body.tools ?? []) as Tool[]
-    const head = JSON.stringify([body.model, tools, body.thinking, body.output_config])
+    const listed = tools.filter((tool) => tool['defer_loading'] !== true)
+    const head = JSON.stringify([body.model, listed, body.thinking, body.output_config])
     const definition = new Map(tools.map((tool) => [tool.name, JSON.stringify(tool).length]))
     const loaded = (block: Block): number => {
       const parts = block.type === 'tool_addition' ? [block['tool'] as Block] : Array.isArray(block['content']) ? (block['content'] as Block[]).filter((part) => part.type === 'tool_reference') : []
       return parts.reduce((size, part) => size + (definition.get(String(part['name'] ?? part['tool_name'])) ?? 0), 0)
     }
-    const shown = tools.filter((tool) => tool['defer_loading'] !== true).reduce((size, tool) => size + JSON.stringify(tool).length, 0)
+    const shown = listed.reduce((size, tool) => size + JSON.stringify(tool).length, 0)
     const blocks: Block[] = [...(body.system ?? []), ...body.messages.flatMap((message) => (message.content as Block[]).map((block) => ({ ...block, role: message.role })))]
     const marks = blocks.flatMap((block, k) => (block['cache_control'] !== undefined ? [{ k, ttl: ttlOf(block['cache_control']) }] : []))
     if (body.cache_control !== undefined) marks.push({ k: blocks.length - 1, ttl: ttlOf(body.cache_control) })
@@ -247,7 +248,7 @@ export const replay = () => {
   }
 
   const send = async (session: string, messages: ApiMessage[], speaker: Speaker = {}, prompt = PROMPT): Promise<Use> => {
-    const answer = await filter.request(DEVICE, { id: `r${(requests += 1)}`, path: '/v1/messages', headers: { 'x-claude-code-session-id': session }, body: { ...claudeCode(messages, prompt), stream: true } }, speaker)
+    const answer = await filter.request(DEVICE, { id: `r${(requests += 1)}`, path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-session-id': session }, body: { ...claudeCode(messages, prompt), stream: true } }, speaker)
     const use = anthropic(answer.body as Body)
     await after(5000)
     return use
