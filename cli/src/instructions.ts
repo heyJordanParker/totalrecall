@@ -133,8 +133,14 @@ export const listsOf = (sent: readonly Part[]): Lists =>
 export const toolsRun = (messages: readonly ApiMessage[], at: number, start: number): number =>
   messages.slice(at, start).flatMap(blocksOf).filter(({ type }) => type === 'tool_result').length
 
-export const areSame = (one: Rules, other: Rules): boolean =>
-  one.words === other.words && one.files.size === other.files.size && [...one.files].every(([path, text]) => other.files.get(path) === text)
+const goneFrom = (path: string): string => `Instructions no longer present: ${path}`
+
+export const differences = (shared: Shared, mine: Shared): string[] => [
+  ...(shared.rules.words === mine.rules.words ? [] : [mine.rules.words]),
+  ...[...mine.rules.files].flatMap(([path, text]) => (shared.rules.files.get(path) === text ? [] : [text])),
+  ...[...shared.rules.files.keys()].filter((path) => !mine.rules.files.has(path)).map(goneFrom),
+  ...[...mine.lists].flatMap(([list, text]) => (shared.lists.has(list) ? differenceOf(list, shared.lists.get(list)!, text) : [text])),
+]
 
 const ownStart = (block: Block, lists: ReadonlySet<string>, isLogged: (key: string) => boolean): Block[] => {
   if (block.type !== 'text') return [block]
@@ -163,7 +169,7 @@ export const arranged = (instructions: Block[], messages: readonly ApiMessage[],
   const words = opening.flatMap((sent) => (sent === undefined || sent.words === rules.words ? [] : [sent.words]))
   const unlike = opening.flatMap((sent) => sent?.parts ?? []).filter(({ key, text }) => !changes.newest.has(key) && changes.last.get(key) === text && rules.files.get(key) !== text)
   const gone = [...rules.files.keys()].filter((path) => !changes.last.has(path))
-  const differing = [...unlike.map(({ text }) => text), ...gone.map((path) => `Instructions no longer present: ${path}`)]
+  const differing = [...unlike.map(({ text }) => text), ...gone.map(goneFrom)]
   const mine = new Map([...changes.whole].map(([list, { text }]) => [list, text]))
   const other = [...words, ...(differing.length === 0 ? [] : [REPLACES, ...differing]), ...[...lists].flatMap(([list, text]) => (hasBranches || mine.has(list) ? differenceOf(list, text, mine.get(list)) : [])), ...[...mine].flatMap(([list, text]) => (lists.has(list) ? [] : [text]))]
   const own = instructions.filter((_, index) => opening[index] === undefined)

@@ -290,6 +290,8 @@ test('a turn keeps its list of tools to its end, though another branch loads a t
   expect(await ask('main', [OPENING, ...step, ANSWER, asks('next')])).toEqual([...TOOLS, CRON])
 })
 
+const passHours = (hours: number): void => void setSystemTime(new Date(Date.now() + hours * 3600e3))
+
 const promptsSent = (folder = setup().folder) => {
   const filter = restarted(folder)
   let requests = 0
@@ -316,19 +318,12 @@ test('a branch whose system prompt differs from its main session’s reads its o
   expect(branch).toEqual({ front: [OLD], after: [ownPrompt(NEW), ...main.after] })
 })
 
-test('one turn with another system prompt leaves the shared one as it is, and the fifth in a row changes it', async () => {
-  const { ask } = promptsSent()
-  const fronts: string[] = []
-  for (const [k, prompt] of [OLD, NEW, OLD, NEW, NEW, NEW, NEW, NEW, OLD].entries()) fronts.push((await ask(`s${k}`, prompt)).front.join(''))
-  expect(fronts).toEqual([...Array(7).fill(OLD), NEW, NEW])
-})
-
 test('a turn keeps the system prompt it began with to its end, though the shared one changes and the program restarts', async () => {
   const { folder, ask } = promptsSent()
   await ask('main', OLD)
   const before = await ask('b', NEW)
   expect(before.front).toEqual([OLD])
-  for (const session of ['c', 'd', 'e', 'f', 'g']) await ask(session, NEW)
+  passHours(2)
   expect((await ask('h', NEW)).front).toEqual([NEW])
   expect(await ask('b', NEW, [OPENING, ...loading('CronList')])).toEqual(before)
   expect(await promptsSent(folder).ask('b', NEW, [OPENING, ...loading('CronList')])).toEqual(before)
@@ -396,16 +391,16 @@ const started = ({ files = RULES, context = [], hooks = 'SessionStart hook addit
   ANSWERED,
 ]
 
-const branching = () => {
-  const { filter } = setup()
+const branching = (filter = setup().filter) => {
   let requests = 0
-  return async (session: string, messages: readonly unknown[], copyOf: string | undefined = 'main', isBranched = true, tools = TOOLS) => {
+  return async (session: string, messages: readonly unknown[], copyOf: string | undefined = 'main', isBranched = true, tools = TOOLS, prompt = 'The person’s own instructions.') => {
     const speaker = { isBranched, ...(copyOf === undefined || copyOf === session ? {} : { copyOf }) }
-    const answer = await filter.request(DEVICE, { id: `b${(requests += 1)}`, path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-session-id': session }, body: { ...body([...messages]), tools } }, speaker)
-    const content = (answer.body as { messages: { content: Block[] }[] }).messages[0]!.content
+    const answer = await filter.request(DEVICE, { id: `b${(requests += 1)}`, path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-session-id': session }, body: { ...body([...messages]), tools, system: [...SYSTEM_BLOCKS.slice(0, 2), { type: 'text', text: prompt }] } }, speaker)
+    const sent = answer.body as { system: Block[]; messages: { content: Block[] }[] }
+    const content = sent.messages[0]!.content
     const texts = content.map((block) => String(block['text']))
     const [opens, ends] = [texts.findIndex((text) => text.startsWith('<chat>\n')), texts.findIndex((text) => text.endsWith('</chat>'))]
-    return { front: texts.slice(0, opens), after: texts.slice(ends + 1, texts.findIndex((text) => text.startsWith('device: '))), marked: content.slice(0, opens).map((block) => block['cache_control'] !== undefined) }
+    return { prompt: String(sent.system.at(-1)!['text']), front: texts.slice(0, opens), after: texts.slice(ends + 1, texts.findIndex((text) => text.startsWith('device: '))), marked: content.slice(0, opens).map((block) => block['cache_control'] !== undefined) }
   }
 }
 
@@ -513,14 +508,68 @@ test('a folder’s CLAUDE.md that Claude read is never shared', async () => {
   }
 })
 
-test('one turn with other rules leaves the shared files as they are, and a second one in a row changes them', async () => {
+const EDITED = { ...RULES, [TONE]: 'Be plain.' }
+const holding = (files: Record<string, string>, ...lists: string[]) => begun(...sentLater(...lists)).map((message, index) => (index === 0 ? started({ files })[0]! : message))
+
+test('a turn with an edited file, an edited list, and another system prompt keeps the text before the chat through a restart, and each difference follows the chat', async () => {
+  const { folder, filter } = setup()
+  const [old, newer] = [skillList('commit: Commits.'), skillList('commit: Commits well.')]
+  const before = await branching(filter)('main', holding(RULES, old))
+  const after = await branching(restarted(folder))('b', holding(EDITED, newer), 'main', true, TOOLS, 'You test.')
+  expect([after.prompt, after.front]).toEqual([before.prompt, [shownFiles(RULES), shown(old)]])
+  expect(after.after).toEqual([ownPrompt('You test.'), shown(REPLACES, ruleFile(TONE, 'Be plain.'), joins('Skills', '- commit: Commits well.'))])
+})
+
+test('eight turns in a row with an edited file leave the text before the chat as it was', async () => {
   const ask = branching()
-  const old = [...started({ hooks: '' }), typed('next')]
-  const corrected = { ...RULES, [TONE]: 'Be plain.' }
-  const newer = [...started({ files: corrected, hooks: '' }), typed('next')]
-  const fronts: string[][] = []
-  for (const [session, messages] of [['main', old], ['b', newer], ['main2', old], ['c', newer], ['d', newer], ['e', old]] as const) fronts.push((await ask(session, messages)).front)
-  expect(fronts).toEqual([RULES, RULES, RULES, RULES, corrected, corrected].map((files) => [shownFiles(files)]))
+  const fronts = [(await ask('main', holding(RULES))).front]
+  for (let k = 0; k < 8; k += 1) fronts.push((await ask(`s${k}`, holding(EDITED))).front)
+  expect(fronts).toEqual(Array(9).fill([shownFiles(RULES)]))
+})
+
+const LONG = 'l'.repeat(10_000)
+const longAgent = () => {
+  const { filter, chat } = setup()
+  for (let k = 0; k < 20; k += 1) chat.log('user', 'v'.repeat(500), [])
+  const rest = 'r'.repeat(15_000 - SYSTEM.length)
+  return { ask: branching(filter), old: { [TONE]: `Old. ${LONG}`, [TESTS]: rest }, newer: { [TONE]: `New. ${LONG}`, [TESTS]: rest } }
+}
+
+test('an edited file moves before the chat in the turn that brings what it cost to the length of the prompt, with every other edit', async () => {
+  const { ask, old, newer } = longAgent()
+  const [skills, edited] = [skillList('commit: Commits.'), skillList('commit: Commits well.')]
+  await ask('main', holding(old, skills))
+  for (let k = 0; k < 3; k += 1) expect((await ask('main', [...holding(newer, edited), ANSWERED, typed(`turn ${k}`)], 'main', true, TOOLS, 'You test.')).front).toEqual([shownFiles(old), shown(skills)])
+  expect(await ask('main', [...holding(newer, edited), ANSWERED, typed('turn 3')], 'main', true, TOOLS, 'You test.')).toMatchObject({ prompt: 'You test.', front: [shownFiles(newer), shown(edited)], after: [] })
+})
+
+test('two branches with two texts of a file, turn by turn, change the shared one once in the length of the prompt', async () => {
+  const { ask, old, newer } = longAgent()
+  const fronts: string[] = []
+  for (let k = 0; k < 14; k += 1) fronts.push((await ask(`s${k}`, holding(k % 2 === 0 ? old : newer))).front[0]!)
+  expect(fronts).toEqual([...Array(7).fill(shownFiles(old)), ...Array(7).fill(shownFiles(newer))])
+})
+
+test('a turn more than an hour after its agent’s last one brings its own files, list, and system prompt before the chat, and one within the hour does not', async () => {
+  const { folder, filter } = setup()
+  const [old, newer] = [skillList('commit: Commits.'), skillList('commit: Commits well.')]
+  const ask = branching(filter)
+  const edited = (session: string) => ask(session, holding(EDITED, newer), 'main', true, TOOLS, 'You test.')
+  await ask('main', holding(RULES, old))
+  passHours(0.9)
+  expect((await edited('b')).front).toEqual([shownFiles(RULES), shown(old)])
+  passHours(1.1)
+  expect(await edited('c')).toMatchObject({ prompt: 'You test.', front: [shownFiles(EDITED), shown(newer)], after: [] })
+  passHours(1.1)
+  expect(await branching(restarted(folder))('main', holding(RULES, old))).toMatchObject({ front: [shownFiles(RULES), shown(old)], after: [] })
+})
+
+test('a session that has no list yet keeps the shared one in its place when the text before the chat changes', async () => {
+  const ask = branching()
+  const list = skillList('commit: Commits.')
+  await ask('main', holding(RULES, list))
+  passHours(2)
+  expect((await ask('b', holding(EDITED))).front).toEqual([shownFiles(EDITED), shown(list)])
 })
 
 test('every request of a turn keeps the shared files the turn began with', async () => {
@@ -528,8 +577,8 @@ test('every request of a turn keeps the shared files the turn began with', async
   const newer = started({ files: { ...RULES, [TONE]: 'Be plain.' }, hooks: '' })
   const turn = [...started({ hooks: '' }), typed('next')]
   const first = await ask('main', turn)
-  await ask('b', [...newer, typed('next')])
-  await ask('c', [...newer, typed('next')])
+  passHours(2)
+  expect((await ask('b', [...newer, typed('next')])).front).toEqual([shownFiles(EDITED)])
   const second = await ask('main', [...turn, { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a.txt' }] }])
   expect(second).toEqual(first)
 })
@@ -642,14 +691,6 @@ test('a branch that has no list yet is told that the lists before the chat are a
   const fresh = await ask('b', begun(ANSWERED))
   expect(fresh.front).toEqual([shownFiles(RULES), shown(EVERY[3]!)])
   expect(fresh.after).toEqual([shown("The list of Skills before the chat is another session's. This session's own comes in this turn, once Claude Code sends it.")])
-})
-
-test('a version that 5 turns in a row hold becomes the shared list, and 4 turns do not move it', async () => {
-  const ask = branching()
-  const [old, newer] = [skillList('commit: Commits.'), skillList('commit: Commits well.')]
-  const fronts: string[] = []
-  for (const [k, list] of [old, newer, newer, newer, newer, old, newer, newer, newer, newer, newer, old].entries()) fronts.push((await ask(`s${k}`, begun(...sentLater(list)))).front[1]!)
-  expect(fronts).toEqual([...Array(10).fill(shown(old)), shown(newer), shown(newer)])
 })
 
 const toolsNamed = (...names: string[]): Tool[] => names.map((name) => ({ name, input_schema: { type: 'object' } }))

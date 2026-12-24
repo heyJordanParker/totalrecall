@@ -95,13 +95,13 @@ test('the first turn after a restart that misses the cache is logged with the pa
   const { folder, filter } = start()
   setSystemTime(new Date('2026-01-01T10:00:00.000Z'))
   await ask(filter, 'm1', 'main', [said(instructions('Be brief.'), 'plan the work')])
-  setSystemTime(new Date('2026-01-01T10:05:00.000Z'))
+  setSystemTime(new Date('2026-01-01T11:10:00.000Z'))
   const { filter: restarted } = start(folder)
   await ask(restarted, 'm2', 'main', [said(instructions('Be plain.'), 'plan the work'), answered('Planned.'), said('build it')])
   const logged = spyOn(console, 'error').mockImplementation(() => undefined)
   try {
     await restarted.response({ id: 'm2', body: { type: 'message', content: [{ type: 'text', text: 'Planned.' }], usage: { input_tokens: 10, cache_creation_input_tokens: 990, cache_read_input_tokens: 0 } }, endOfStream: true })
-    expect(logged.mock.calls.flat().filter((line) => String(line).includes('from the cache'))).toEqual([expect.stringMatching(/^totalrecall: a turn of main read 0 of 1000 tokens from the cache, 5 min after the last: start block 1 changed: Contents of \/rules\/tone\.md .*: Be plain\.$/)])
+    expect(logged.mock.calls.flat().filter((line) => String(line).includes('from the cache'))).toEqual([expect.stringMatching(/^totalrecall: a turn of main read 0 of 1000 tokens from the cache, 70 min after the last: start block 1 changed: Contents of \/rules\/tone\.md .*: Be plain\.$/)])
   } finally {
     logged.mockRestore()
     setSystemTime()

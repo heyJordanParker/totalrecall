@@ -17,5 +17,5 @@ The program copies UniiChat, as the mod's [Precedent](../src/Precedent.md) says.
   is not its own.
 - Deviation: the instruction files and the lists of tools, agents, and Skills before the view are one
   text the program keeps for an agent, also through a /compact, and an agent's branches share one
-  system prompt. What only one branch holds follows the view <- UniiChat has one session, never
-  empties it, and writes its one text itself.
+  system prompt. What differs in a turn follows the view, until that has cost as much as writing
+  the prompt again <- UniiChat has one session, never empties it, and writes its one text itself.

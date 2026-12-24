@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.21]
+
+### Fixed
+- An edited rule, Skill, or agent file no longer makes each agent write its whole prompt again, about 110,000 tokens. Each turn still has the newest version: what changed follows the chat, and moves to the front once sending it has cost as much as writing the prompt again. A restart of the program no longer moves it either.
+
 ## [0.12.20]
 
 ### Fixed

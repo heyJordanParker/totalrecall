@@ -99,6 +99,10 @@ export class Diagnostics {
     return last
   }
 
+  lastAt(agent: string): number | undefined {
+    return this.lastOf(agent)?.at
+  }
+
   asked(agent: string, request: Body, isFirst: boolean, isWhole: boolean): Asked | undefined {
     const [last, now] = [this.lastOf(agent), Date.now()]
     if (!isFirst) {
