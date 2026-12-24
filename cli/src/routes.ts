@@ -6,7 +6,7 @@ import type { Histories, History } from './histories.ts'
 import { imageBlock } from './history.ts'
 import type { Imported } from './import.ts'
 import type { Block } from './pool.ts'
-import { chatBlocks } from './render.ts'
+import { chatBlocks, TURN_BLOCK_LINES } from './render.ts'
 import type { Device, FilteredRequest, FilteredResponse, FilterMetadata, FoldLine, RequestAnswer, Zoom } from '../../src/protocol.ts'
 import type { Folds } from './folds.ts'
 import { children, render } from './view.ts'
@@ -40,7 +40,7 @@ export const date = (chat: Chat, id: number): string => {
 }
 
 const view = (chat: Chat): string =>
-  chatBlocks(chat.rendered()).blocks.map((block) => block['text']).join('')
+  chatBlocks(chat.rendered(), TURN_BLOCK_LINES).blocks.map((block) => block['text']).join('')
 
 export const recall = (histories: Histories, path: string, input: Record<string, unknown>): Response | undefined => {
   const history = typeof input['history'] === 'string' ? input['history'] : undefined

@@ -7,7 +7,7 @@ import { arranged, listsOf, reminder, rulesOf, sentBefore, toolsRun } from './in
 import { LISTS, type List } from './lists.ts'
 import { Accumulator, type Block, type StreamEvent } from './pool.ts'
 import { SYSTEM } from './prompt.ts'
-import { CACHE, chatBlocks, mark, markedEnd, unmarked, type CacheMark, type Place } from './render.ts'
+import { CACHE, chatBlocks, mark, markedEnd, TURN_BLOCK_LINES, unmarked, type CacheMark, type Place } from './render.ts'
 import type { Senders } from './senders.ts'
 import type { Sessions } from './sessions.ts'
 import { isEqual, lengthOf, promptTexts, startAfter, type SharedStart, type Start } from './start.ts'
@@ -448,7 +448,7 @@ export class Filter {
 
   private rewrite(request: Body, viewLines: string[], device: string, agent: string | undefined, branches: string, notes: Note[], history: string, front: Front | undefined): Body {
     const messages = request.messages!
-    const view = chatBlocks(viewLines)
+    const view = chatBlocks(viewLines, TURN_BLOCK_LINES)
     const start = turnStart(messages)
     const at = instructionsAt(messages)
     const opening = blocksOf(messages[at]!)

@@ -1,6 +1,7 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test'
 import { Diagnostics } from '../src/diagnostics.ts'
 import type { Body } from '../src/filter.ts'
+import { CACHE, chatBlocks, TURN_BLOCK_LINES } from '../src/render.ts'
 
 afterEach(() => void setSystemTime())
 
@@ -72,4 +73,62 @@ test('a turn that read its start, a later step of a turn, and a reply with no us
   expect(diagnostics.missed('b', diagnostics.asked('main', request(), true, false), { input_tokens: 10, cache_creation_input_tokens: 690, cache_read_input_tokens: 300 })).toBeUndefined()
   expect(diagnostics.missed('b', diagnostics.asked('main', request({ tools: [] }), false, false), NOTHING)).toBeUndefined()
   expect(diagnostics.missed('b', diagnostics.asked('main', request({ tools: [] }), true, false), undefined)).toBeUndefined()
+})
+
+const READ_ITS_START = { input_tokens: 10, cache_creation_input_tokens: 790, cache_read_input_tokens: 200 }
+const LINES = Array.from({ length: 64 }, (_, id) => `${id}+1|user: message ${id} ${'x'.repeat(80)}`)
+const FOLDED = ['0+2|user: two messages', ...LINES.slice(2)]
+const viewing = (lines: readonly string[]): Body => {
+  const { blocks, marked } = chatBlocks(lines, TURN_BLOCK_LINES)
+  return request({ messages: [{ role: 'user', content: [...START(), ...blocks.map((block, index) => (index === marked ? { ...block, cache_control: CACHE } : block)), text('go on')] }] })
+}
+const keeping = (saved = new Map<string, string>()) => ({ asked: (agent: string) => saved.get(agent), keepAsked: (agent: string, kept: string) => void saved.set(agent, kept) })
+const viewReason = (before: Body, now: Body, usage = READ_ITS_START, kept: (saved: string) => string = (saved) => saved): string | undefined => {
+  const saved = new Map<string, string>()
+  new Diagnostics(keeping(saved)).asked('main', before, true, false)
+  saved.set('main', kept(saved.get('main')!))
+  const diagnostics = new Diagnostics(keeping(saved))
+  return diagnostics.missed('b', diagnostics.asked('main', now, true, false), usage)?.replace(/^.*min after the last: /, '')
+}
+
+test('a turn that read its start and wrote the view again says what moved in the view, also after a restart', () => {
+  const messages = (count: number): string[] => Array.from({ length: count }, (_, k) => `${64 + k}+1|user: message ${64 + k}`)
+  const reworded = LINES.with(20, '20+1|user: another text')
+  expect(viewReason(viewing(LINES), viewing(FOLDED))).toBe('the view folded at line 0+2')
+  expect(viewReason(viewing(LINES), viewing(['0+2|user: two messages', ...reworded.slice(2)]))).toBe('the view folded at line 0+2')
+  expect(viewReason(viewing(LINES), viewing(reworded))).toBe('line 20+1 of the view changed')
+  expect(viewReason(viewing(LINES), viewing([...LINES, ...messages(160)]))).toBe("the view's mark moved 20 blocks")
+  expect(viewReason(viewing(LINES), viewing([...LINES, ...messages(159)]))).toBe("nothing up to the view's mark changed")
+})
+
+test('a message that joins the middle of the view is no fold', () => {
+  expect(viewReason(viewing(LINES.toSpliced(20, 1)), viewing(LINES))).toBe('line 20+1 of the view changed')
+})
+
+test('a line after the last mark is no reason, as the cache held none of it', () => {
+  const open = [...LINES, '64+1|user: one', '65+1|user: two']
+  expect(viewReason(viewing(open), viewing([...LINES, '64+2|user: both']))).toBe("nothing up to the view's mark changed")
+})
+
+test('a turn that read its marked view says nothing', () => {
+  expect(viewReason(viewing(LINES), viewing(FOLDED), { input_tokens: 10, cache_creation_input_tokens: 90, cache_read_input_tokens: 900 })).toBeUndefined()
+})
+
+test('a turn that wrote the view again after a change before it names that change, and never the billing line it read past', () => {
+  const now = viewing(FOLDED)
+  expect(viewReason(viewing(LINES), { ...now, output_config: { effort: 'low' } })).toBe('the effort changed')
+  expect(viewReason(viewing(LINES), { ...now, system: [text('x-anthropic-billing-header: cc_version=2.1.311;'), ...SYSTEM.slice(1)] })).toBe('the view folded at line 0+2')
+})
+
+test('a turn that missed its start keeps that reason, however the view changed', () => {
+  expect(viewReason(viewing(LINES), viewing(FOLDED), NOTHING)).toBe('nothing before the view changed')
+})
+
+test('a last turn saved without the lines of its view names none', () => {
+  const withoutView = (saved: string): string => {
+    const { at, parts } = JSON.parse(saved) as { at: number; parts: { view?: object } }
+    delete parts.view
+    return JSON.stringify({ at, parts })
+  }
+  expect(viewReason(viewing(LINES), viewing(FOLDED), READ_ITS_START, withoutView)).toBe('nothing before the view changed')
 })

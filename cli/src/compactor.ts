@@ -4,7 +4,7 @@ import type { Model } from './folds.ts'
 import { imageBlock } from './history.ts'
 import type { Block } from './pool.ts'
 import { compressTask, headBytes, mergeTask, SYSTEM, tooLong } from './prompt.ts'
-import { CACHE, chatBlocks, mark, type Place } from './render.ts'
+import { CACHE, chatBlocks, mark, SUMMARY_BLOCK_LINES, type Place } from './render.ts'
 import { children, end, first, flat, name, render, slot, type Line } from './view.ts'
 
 export const AT_ONCE = 64
@@ -124,7 +124,7 @@ export class Compactor implements ChatEvents {
 
   private async compact(line: Line): Promise<void> {
     const source = this.chat.source(line)
-    const view = chatBlocks(this.context(line).map((each) => render(each, this.chat)))
+    const view = chatBlocks(this.context(line).map((each) => render(each, this.chat)), SUMMARY_BLOCK_LINES)
     const content = [...view.blocks, ...this.task(line, source)]
     const places: Place[] = view.marked >= 0 ? [{ message: 0, block: view.marked }] : []
     const prefix = String(Bun.hash(JSON.stringify(view.blocks.slice(0, view.marked + 1))))

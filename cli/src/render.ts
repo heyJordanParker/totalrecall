@@ -5,19 +5,22 @@ export type CacheMark = { readonly type: 'ephemeral'; readonly ttl?: '5m' | '1h'
 
 export const CACHE: CacheMark = { type: 'ephemeral' }
 
+export const TURN_BLOCK_LINES = 8
+export const SUMMARY_BLOCK_LINES = 4
+
 export type ChatBlocks = { readonly blocks: Block[]; readonly marked: number }
 
-export const chatBlocks = (lines: readonly string[]): ChatBlocks => {
+export const chatBlocks = (lines: readonly string[], perBlock: number): ChatBlocks => {
   const blocks: Block[] = []
-  const whole = Math.floor(lines.length / 4)
+  const whole = Math.floor(lines.length / perBlock)
   for (let k = 0; k < whole; k += 1) {
-    blocks.push({ type: 'text', text: `${k === 0 ? '<chat>\n' : ''}${lines.slice(4 * k, 4 * k + 4).join('\n')}\n` })
+    blocks.push({ type: 'text', text: `${k === 0 ? '<chat>\n' : ''}${lines.slice(perBlock * k, perBlock * (k + 1)).join('\n')}\n` })
   }
-  const rest = lines.slice(4 * whole)
+  const rest = lines.slice(perBlock * whole)
   blocks.push({ type: 'text', text: `${whole === 0 ? '<chat>\n' : ''}${rest.map((line) => `${line}\n`).join('')}</chat>` })
   const open = lines.findIndex((line) => line.endsWith(UNBUILT))
   const settled = open < 0 ? lines.length : open
-  return { blocks, marked: Math.floor(settled / 4) - 1 }
+  return { blocks, marked: Math.floor(settled / perBlock) - 1 }
 }
 
 export const unmarked = (block: Block): Block => {

@@ -20,3 +20,5 @@ The program copies UniiChat, as the mod's [Precedent](../src/Precedent.md) says.
   system prompt on each model. What differs in a turn follows the view, until another text would
   have saved as much as writing the prompt again costs <- UniiChat has one session, never empties
   it, and writes its one text itself.
+- Deviation: a turn's view has a block for each 8 lines, where UniiChat has 4 <- the cache finds the
+  last mark only within 20 blocks, and here branches log more than 80 lines between two turns.

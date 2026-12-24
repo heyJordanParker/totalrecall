@@ -1,7 +1,7 @@
 import { expect, setSystemTime, test } from 'bun:test'
 import type { ApiMessage } from '../src/history.ts'
 import type { Block } from '../src/pool.ts'
-import { chatBlocks } from '../src/render.ts'
+import { chatBlocks, TURN_BLOCK_LINES } from '../src/render.ts'
 import { CONTEXT, replay, settle } from './replay.ts'
 
 const text = (value: string): Block => ({ type: 'text', text: value })
@@ -13,7 +13,7 @@ const BEFORE: ApiMessage[] = [{ role: 'user', content: [CONTEXT, status, hook('s
 test('the first turn after a /compact that changes a session’s own notes reads the system prompt, the files, and the lists from the cache', async () => {
   const { chat, send } = replay()
   const emptied = (): ApiMessage[] => [
-    { role: 'user', content: [text(chatBlocks(chat.rendered()).blocks.map((block) => block['text']).join(''))] },
+    { role: 'user', content: [text(chatBlocks(chat.rendered(), TURN_BLOCK_LINES).blocks.map((block) => block['text']).join(''))] },
     { role: 'user', content: [CONTEXT, status, hook('compact'), text('Go on.')] },
   ]
   const asked = send('alone', BEFORE).then(() => send('alone', emptied()))

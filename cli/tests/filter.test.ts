@@ -396,8 +396,8 @@ test('a rule corrected in an earlier turn follows the view in every later turn, 
     return (sent.body as { messages: { content: Block[] }[] }).messages[0]!.content
   }
   const plain = await opening()
-  expect(plain.map((block) => block['text'])).toEqual([start.text, 'SessionStart hook additional context: memory', '<chat>\n0+1|user: say hi\n1+1|claude: ok\n2+1|user: fix it\n3+1|claude: ok\n', '</chat>', `device: ${DEVICE}`, 'next'])
-  expect(await opening(correction)).toEqual([...plain.slice(0, 4), correction, ...plain.slice(4)])
+  expect(plain.map((block) => block['text'])).toEqual([start.text, 'SessionStart hook additional context: memory', '<chat>\n0+1|user: say hi\n1+1|claude: ok\n2+1|user: fix it\n3+1|claude: ok\n</chat>', `device: ${DEVICE}`, 'next'])
+  expect(await opening(correction)).toEqual([...plain.slice(0, 3), correction, ...plain.slice(3)])
 })
 
 type Told = { readonly files?: Record<string, string>; readonly context?: readonly string[]; readonly hooks?: string }
@@ -789,18 +789,38 @@ test('a person’s words, a message, a mod’s note, or a tool’s output that q
   expect(sent.after).toEqual([shown(note)])
 })
 
-test('a whole 4-line block carries the cache mark, and the open block the end tag', async () => {
+test('a whole 8-line block carries the cache mark, and the open block the end tag', async () => {
   const { filter, chat } = setup()
-  for (let k = 0; k < 6; k += 1) chat.log('user', `message ${k}`)
+  for (let k = 0; k < 10; k += 1) chat.log('user', `message ${k}`)
   const answer = await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) })
   const opening = (answer.body as { messages: { content: Block[] }[] }).messages[0]!.content
   expect(opening).toEqual([
     { ...CONTEXT, cache_control: MARK },
-    { type: 'text', text: '<chat>\n0+1|user: message 0\n1+1|user: message 1\n2+1|user: message 2\n3+1|user: message 3\n', cache_control: MARK },
-    { type: 'text', text: '4+1|user: message 4\n5+1|user: message 5\n</chat>' },
+    { type: 'text', text: '<chat>\n0+1|user: message 0\n1+1|user: message 1\n2+1|user: message 2\n3+1|user: message 3\n4+1|user: message 4\n5+1|user: message 5\n6+1|user: message 6\n7+1|user: message 7\n', cache_control: MARK },
+    { type: 'text', text: '8+1|user: message 8\n9+1|user: message 9\n</chat>' },
     { type: 'text', text: `device: ${DEVICE}` },
     { type: 'text', text: 'say hi', cache_control: MARK },
   ])
+})
+
+test('a turn after 100 new messages has its mark within 20 blocks of the last one, so the cache still finds it', async () => {
+  const { filter, chat } = setup()
+  const log = (count: number): void => {
+    for (let k = 0; k < count; k += 1) chat.log('user', `message ${chat.total}`)
+  }
+  const viewOf = async (id: string, session: string): Promise<{ texts: string[]; mark: number }> => {
+    const answer = await filter.request(DEVICE, { id, path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-session-id': session }, body: body([OPENING]) })
+    const { content } = (answer.body as { messages: { content: Block[] }[] }).messages[0]!
+    const view = content.slice(1, content.findIndex((block) => String(block['text']).endsWith('</chat>')) + 1)
+    return { texts: view.map((block) => String(block['text'])), mark: view.findLastIndex((block) => block['cache_control'] !== undefined) }
+  }
+  log(16)
+  const last = await viewOf('r1', 's1')
+  log(100)
+  const next = await viewOf('r2', 's2')
+  expect(last.mark).toBeGreaterThanOrEqual(0)
+  expect(next.mark - last.mark).toBeLessThan(20)
+  expect(next.texts.slice(0, last.mark + 1)).toEqual(last.texts.slice(0, last.mark + 1))
 })
 
 test('Claude calls zoom by Claude Code’s own name, so a reply passes through the filter unchanged and is logged with its device', async () => {
@@ -1206,7 +1226,7 @@ test('a session that turns recall on runs as plain Claude Code until its history
     body: body([long, ok, next, { role: 'assistant', content: [{ type: 'text', text: 'done' }] }, third]),
   })
   const opening = (answer.body as { messages: { content: Block[] }[] }).messages[0]!.content
-  expect(`${opening[0]!['text']}${opening[1]!['text']}`).toBe('<chat>\n0+1|user: asked for a long thing\n1+1|claude: ok\n2+1|user: next\n3+1|claude: done\n</chat>')
+  expect(opening[0]!['text']).toBe('<chat>\n0+1|user: asked for a long thing\n1+1|claude: ok\n2+1|user: next\n3+1|claude: done\n</chat>')
   expect(chat.total).toBe(5)
 })
 
