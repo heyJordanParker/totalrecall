@@ -30,7 +30,6 @@ const reasonOf = (next: Body, isWhole = false): string | undefined => {
 
 test('a turn that missed the cache names the first part of its request that changed', () => {
   expect(reasonOf(request({ output_config: { effort: 'low' }, tools: [] }))).toBe('the effort changed')
-  expect(reasonOf(request({ model: 'sonnet' }))).toBe('the model changed')
   expect(reasonOf(request({ tools: [{ name: 'Bash', description: 'Runs it.' }, { name: 'CronCreate' }, { name: 'CronList' }] }))).toBe('tools changed: added CronCreate, CronList; removed Read; changed Bash')
   expect(reasonOf(request({ tools: [...TOOLS].reverse() }))).toBe('tools changed: another order')
   expect(reasonOf(request({ system: [SYSTEM[0]!, SYSTEM[1]!, text('Fold the chat well.')] }, START('Be plain.')))).toBe('system block 2 changed: Fold the chat well.')
@@ -64,13 +63,13 @@ test('the billing line of Claude Code is named only when nothing else changed', 
 
 test('the first turn of an agent says that no earlier one is known', () => {
   const diagnostics = new Diagnostics(KEPT)
-  expect(diagnostics.missed('b', diagnostics.asked('main', request(), true, false), NOTHING)).toBe('totalrecall: a turn of b read 0 of 1000 tokens from the cache: no earlier turn of this agent is known')
+  expect(diagnostics.missed('b', diagnostics.asked('main', request(), true, false), NOTHING)).toBe('totalrecall: a turn of b read 0 of 1000 tokens from the cache: no earlier turn of this agent on this model is known')
 })
 
 test('a turn that read its start, a later step of a turn, and a reply with no usage say nothing', () => {
   const diagnostics = new Diagnostics(KEPT)
   diagnostics.asked('main', request(), true, false)
   expect(diagnostics.missed('b', diagnostics.asked('main', request(), true, false), { input_tokens: 10, cache_creation_input_tokens: 690, cache_read_input_tokens: 300 })).toBeUndefined()
-  expect(diagnostics.missed('b', diagnostics.asked('main', request({ model: 'sonnet' }), false, false), NOTHING)).toBeUndefined()
-  expect(diagnostics.missed('b', diagnostics.asked('main', request({ model: 'sonnet' }), true, false), undefined)).toBeUndefined()
+  expect(diagnostics.missed('b', diagnostics.asked('main', request({ tools: [] }), false, false), NOTHING)).toBeUndefined()
+  expect(diagnostics.missed('b', diagnostics.asked('main', request({ tools: [] }), true, false), undefined)).toBeUndefined()
 })

@@ -57,14 +57,14 @@ const changed = (before: Parts, now: Parts): string | undefined => {
 }
 
 const readOf = (request: Body): { readonly parts: Parts; readonly startShare: number } => {
-  const { model, thinking, speed, tool_choice, output_config } = request
+  const { thinking, speed, tool_choice, output_config } = request
   const tools = (request.tools ?? []).filter((tool) => tool['defer_loading'] !== true)
   const system = typeof request.system === 'string' ? [{ type: 'text', text: request.system }] : (request.system ?? [])
   const said = (request.messages ?? []).flatMap(blocksOf)
   const view = said.findIndex((block) => block.type === 'text' && textOf(block).startsWith('<chat>\n'))
   const start = view === -1 ? said : said.slice(0, view)
   const before = JSON.stringify(tools).length + sizeOf(system)
-  const settings = { model, thinking, effort: (output_config as { effort?: string } | undefined)?.effort, speed, tool_choice }
+  const settings = { thinking, effort: (output_config as { effort?: string } | undefined)?.effort, speed, tool_choice }
   return {
     parts: {
       settings: new Map(Object.entries(settings).map(([name, value]) => [name, hashOf(value)])),
@@ -117,7 +117,7 @@ export class Diagnostics {
     }
     const sinceMs = last === undefined ? undefined : now - last.at
     if (isWhole) return { reason: 'it went through whole, as its messages wait for their summaries', sinceMs, startShare }
-    if (last === undefined) return { reason: 'no earlier turn of this agent is known', sinceMs, startShare }
+    if (last === undefined) return { reason: 'no earlier turn of this agent on this model is known', sinceMs, startShare }
     return { reason: changed(last.parts, parts) ?? 'nothing before the view changed', sinceMs, startShare }
   }
 

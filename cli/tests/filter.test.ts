@@ -423,9 +423,9 @@ const started = ({ files = RULES, context = [], hooks = 'SessionStart hook addit
 
 const branching = (filter = setup().filter) => {
   let requests = 0
-  return async (session: string, messages: readonly unknown[], copyOf: string | undefined = 'main', isBranched = true, tools = TOOLS, prompt = 'The person’s own instructions.') => {
+  return async (session: string, messages: readonly unknown[], copyOf: string | undefined = 'main', isBranched = true, tools = TOOLS, prompt = 'The person’s own instructions.', model = 'claude-opus-5-5') => {
     const speaker = { isBranched, ...(copyOf === undefined || copyOf === session ? {} : { copyOf }) }
-    const answer = await filter.request(DEVICE, { id: `b${(requests += 1)}`, path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-session-id': session }, body: { ...body([...messages]), tools, system: [...SYSTEM_BLOCKS.slice(0, 2), { type: 'text', text: prompt }] } }, speaker)
+    const answer = await filter.request(DEVICE, { id: `b${(requests += 1)}`, path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-session-id': session }, body: { ...body([...messages]), model, tools, system: [...SYSTEM_BLOCKS.slice(0, 2), { type: 'text', text: prompt }] } }, speaker)
     const sent = answer.body as { system: Block[]; messages: { content: Block[] }[] }
     const content = sent.messages[0]!.content
     const texts = content.map((block) => String(block['text']))
@@ -559,10 +559,10 @@ test('eight turns in a row with an edited file leave the text before the chat as
 
 const LONG = 'l'.repeat(10_000)
 const longAgent = () => {
-  const { filter, chat } = setup()
+  const { folder, filter, chat } = setup()
   for (let k = 0; k < 20; k += 1) chat.log('user', 'v'.repeat(500), [])
   const rest = 'r'.repeat(15_000 - SYSTEM.length)
-  return { ask: branching(filter), old: { [TONE]: `Old. ${LONG}`, [TESTS]: rest }, newer: { [TONE]: `New. ${LONG}`, [TESTS]: rest } }
+  return { folder, ask: branching(filter), old: { [TONE]: `Old. ${LONG}`, [TESTS]: rest }, newer: { [TONE]: `New. ${LONG}`, [TESTS]: rest } }
 }
 
 test('an edited file moves before the chat in the turn that brings what it cost to the length of the prompt, with every other edit', async () => {
@@ -573,11 +573,38 @@ test('an edited file moves before the chat in the turn that brings what it cost 
   expect(await ask('main', [...holding(newer, edited), ANSWERED, typed('turn 3')], 'main', true, TOOLS, 'You test.')).toMatchObject({ prompt: 'You test.', front: [shownFiles(newer), shown(edited)], after: [] })
 })
 
-test('two branches with two texts of a file, turn by turn, change the shared one once in the length of the prompt', async () => {
+test('an older session that takes every sixth turn never moves its file before the chat of the others, also through a restart', async () => {
+  const { folder, ask, old, newer } = longAgent()
+  const turns = async (asked: typeof ask, from: number): Promise<string[]> => {
+    const fronts: string[] = []
+    for (let k = from; k < from + 18; k += 1) fronts.push((await asked(`s${k}`, holding(k % 6 === 5 ? old : newer))).front[0]!)
+    return fronts
+  }
+  expect([...(await turns(ask, 0)), ...(await turns(branching(restarted(folder)), 18))]).toEqual(Array(36).fill(shownFiles(newer)))
+})
+
+test('two branches with two texts of a file, turn by turn, never change the shared one', async () => {
   const { ask, old, newer } = longAgent()
   const fronts: string[] = []
   for (let k = 0; k < 14; k += 1) fronts.push((await ask(`s${k}`, holding(k % 2 === 0 ? old : newer))).front[0]!)
-  expect(fronts).toEqual([...Array(7).fill(shownFiles(old)), ...Array(7).fill(shownFiles(newer))])
+  expect(fronts).toEqual(Array(14).fill(shownFiles(old)))
+})
+
+test('a long edit moves before the chat also when another file changes in every turn', async () => {
+  const { ask, old, newer } = longAgent()
+  const fronts: string[] = []
+  for (let k = 0; k < 8; k += 1) fronts.push((await ask(`s${k}`, holding(k === 0 ? old : { ...newer, '/rules/day.md': `Turn ${k}.` }))).front[0]!)
+  expect(fronts.map((front) => front.includes('New. '))).toEqual([false, false, false, false, true, true, true, true])
+})
+
+test('a session on another model leaves the text before the chat of the others as it was, and keeps its own', async () => {
+  const { ask, old, newer } = longAgent()
+  const fronts: unknown[] = []
+  for (let k = 0; k < 14; k += 1) {
+    const { prompt, front } = await (k % 2 === 0 ? ask(`s${k}`, holding(old)) : ask('other', holding(newer), 'main', true, TOOLS, 'You run on Sonnet.', 'claude-sonnet-5-6'))
+    fronts.push({ prompt, front })
+  }
+  expect(fronts).toEqual(Array(7).fill([{ prompt: 'The person’s own instructions.', front: [shownFiles(old)] }, { prompt: 'You run on Sonnet.', front: [shownFiles(newer)] }]).flat())
 })
 
 test('a turn more than an hour after its agent’s last one brings its own files, list, and system prompt before the chat, and one within the hour does not', async () => {
@@ -1302,24 +1329,28 @@ test('a turn that read nothing from the cache since its session loaded a tool na
   const lines = logged.mock.calls.map(([line]) => String(line))
   logged.mockRestore()
   expect(lines).toEqual([
-    'totalrecall: a turn of s1 read 0 of 1000 tokens from the cache: no earlier turn of this agent is known',
+    'totalrecall: a turn of s1 read 0 of 1000 tokens from the cache: no earlier turn of this agent on this model is known',
     'totalrecall: a turn of s1 read 0 of 1000 tokens from the cache, 0 min after the last: tools changed: added CronCreate',
   ])
 })
 
-test('a branch’s turn that missed the cache is compared with the last turn of its agent, whatever session ran it', async () => {
+test('a branch’s turn that missed the cache is compared with the last turn of its agent on the same model, whatever session ran it', async () => {
   const { filter } = setup()
   const logged = jest.spyOn(console, 'error').mockImplementation(() => {})
-  const turn = async (session: string, effort: string, copyOf?: string): Promise<void> => {
-    const sent = { ...body([OPENING]), output_config: { effort } }
+  const turn = async (session: string, effort: string, copyOf?: string, model = 'claude-opus-5-5'): Promise<void> => {
+    const sent = { ...body([OPENING]), model, output_config: { effort } }
     await filter.request(DEVICE, { id: session, path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-session-id': session }, body: sent }, copyOf === undefined ? { isBranched: true } : { copyOf })
     await filter.response({ id: session, body: { type: 'message', content: [{ type: 'text', text: 'ok' }], usage: { cache_creation_input_tokens: 1000 } }, endOfStream: true })
   }
   await turn('main', 'high')
+  await turn('c', 'high', 'main', 'claude-sonnet-5-6')
   await turn('b', 'low', 'main')
   const lines = logged.mock.calls.map(([line]) => String(line))
   logged.mockRestore()
-  expect(lines.at(-1)).toBe('totalrecall: a turn of b read 0 of 1000 tokens from the cache, 0 min after the last: the effort changed')
+  expect(lines.slice(1)).toEqual([
+    'totalrecall: a turn of c read 0 of 1000 tokens from the cache: no earlier turn of this agent on this model is known',
+    'totalrecall: a turn of b read 0 of 1000 tokens from the cache, 0 min after the last: the effort changed',
+  ])
 })
 
 test('a fold a recall session asks the model for passes the filter untouched, and the chat logs none of it', async () => {

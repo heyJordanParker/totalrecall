@@ -197,7 +197,7 @@ export class Filter {
     if (path !== MESSAGES) return {}
     const turn = await this.ingest(history, device, request.messages)
     const pending = { history, device, reply: new Accumulator(), at: this.sessions.keys(history).length, turn }
-    const asked = (sent: Body): Asked | undefined => this.diagnostics.asked(this.source(history), sent, isFirstStep(request.messages!), turn === undefined)
+    const asked = (sent: Body): Asked | undefined => this.diagnostics.asked(this.onModel(history, request), sent, isFirstStep(request.messages!), turn === undefined)
     if (turn === undefined) {
       this.pending.set(id, { ...pending, asked: asked(request) })
       return {}
@@ -257,6 +257,10 @@ export class Filter {
 
   private source(history: string): string {
     return this.speakers.get(history)?.copyOf ?? history
+  }
+
+  private onModel(history: string, { model }: Body): string {
+    return `${this.source(history)}.${String(model)}`
   }
 
   private async logFrom(history: string, items: readonly Item[], from: number, turnAt = items.length, isLaterRequest = false): Promise<void> {
@@ -394,7 +398,7 @@ export class Filter {
     const rules = rulesOf(messages, at, sent)
     const { own } = promptOf(request.system)
     const mine = { system: hasBranches(this.speakers.get(history)) ? own : undefined, shared: rules === undefined ? undefined : { rules, lists } }
-    return { ...this.sharedBy(history, mine, lengthOf([SYSTEM, ...promptTexts(own), ...view])), missing: this.missing(history, request, lists, toolsRun(messages, at, start)), loaded: this.loadedBy(history, request, loadsOf(request, stateOf(messages, at, start))) }
+    return { ...this.sharedBy(this.onModel(history, request), mine, lengthOf([SYSTEM, ...promptTexts(own), ...view])), missing: this.missing(history, request, lists, toolsRun(messages, at, start)), loaded: this.loadedBy(history, request, loadsOf(request, stateOf(messages, at, start))) }
   }
 
   private loadedBy(history: string, request: Body, loads: ReadonlyMap<string, Tool | undefined>): Tool[] {
@@ -411,12 +415,11 @@ export class Filter {
     return now
   }
 
-  private sharedBy(history: string, mine: Start, otherLength: number): Start {
-    const main = this.source(history)
-    const kept = this.starts.get(main) ?? this.sessions.shared(main)
-    const start = startAfter(kept, mine, otherLength, this.diagnostics.lastAt(main))
-    this.starts.set(main, start)
-    if (start !== kept) this.sessions.keepShared(main, start)
+  private sharedBy(agent: string, mine: Start, otherLength: number): Start {
+    const kept = this.starts.get(agent) ?? this.sessions.shared(agent)
+    const start = startAfter(kept, mine, otherLength, this.diagnostics.lastAt(agent))
+    this.starts.set(agent, start)
+    if (start !== kept) this.sessions.keepShared(agent, start)
     return { system: mine.system && start.system, shared: mine.shared && start.shared }
   }
 

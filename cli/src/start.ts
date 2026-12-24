@@ -3,9 +3,11 @@ import { LISTS } from './lists.ts'
 import type { Block } from './pool.ts'
 
 export type Start = { readonly system?: readonly Block[] | undefined; readonly shared: Shared | undefined }
-export type SharedStart = Start & { readonly spent: number }
+type OtherStart = Start & { readonly saved: number }
+export type SharedStart = Start & { readonly others: readonly OtherStart[] }
 
 export type SavedStart = { readonly system?: readonly Block[] | undefined; readonly shared?: { readonly words: string; readonly files: [string, string][]; readonly lists: [string, string][] } | undefined }
+type SavedShared = SavedStart & { readonly others: readonly (SavedStart & { readonly saved: number })[] }
 
 const CACHE_LASTS_MS = 3600e3
 
@@ -19,11 +21,11 @@ export const startFrom = ({ system, shared }: SavedStart): Start => ({
   shared: shared === undefined ? undefined : { rules: { words: shared.words, files: new Map(shared.files) }, lists: new Map(shared.lists.map(([name, sent]) => [LISTS.find((list) => list.name === name)!, sent])) },
 })
 
-export const sharedText = ({ spent, ...start }: SharedStart): string => JSON.stringify({ spent, ...savedStart(start) })
+export const sharedText = ({ others, ...start }: SharedStart): string => JSON.stringify({ ...savedStart(start), others: others.map(({ saved, ...other }) => ({ saved, ...savedStart(other) })) })
 
 export const sharedFrom = (text: string): SharedStart => {
-  const saved = JSON.parse(text) as SavedStart & { readonly spent: number }
-  return { ...startFrom(saved), spent: saved.spent }
+  const { others, ...start } = JSON.parse(text) as SavedShared
+  return { ...startFrom(start), others: others.map(({ saved, ...other }) => ({ ...startFrom(other), saved })) }
 }
 
 export const isEqual = (one: unknown, other: unknown): boolean => JSON.stringify(one) === JSON.stringify(other)
@@ -40,17 +42,23 @@ const isMissingIn = (kept: Start, { system, shared }: Start): boolean =>
 const differenceSent = (kept: Start, { system, shared }: Start): number =>
   (system === undefined || kept.system === undefined || isEqual(kept.system, system) ? 0 : lengthOf(promptTexts(system))) + (shared === undefined || kept.shared === undefined ? 0 : lengthOf(differences(kept.shared, shared)))
 
-const movedTo = (kept: Start | undefined, { system, shared }: Start): SharedStart => {
+const movedTo = (kept: Start | undefined, { system, shared }: Start): Start => {
   const lists = new Map([...(kept?.shared?.lists ?? []), ...(shared?.lists ?? [])])
   const rules = shared?.rules ?? kept?.shared?.rules
-  return { system: system ?? kept?.system, shared: rules === undefined ? undefined : { rules, lists: new Map(LISTS.flatMap((list) => (lists.has(list) ? [[list, lists.get(list)!] as const] : []))) }, spent: 0 }
+  return { system: system ?? kept?.system, shared: rules === undefined ? undefined : { rules, lists: new Map(LISTS.flatMap((list) => (lists.has(list) ? [[list, lists.get(list)!] as const] : []))) } }
 }
 
 export const startAfter = (kept: SharedStart | undefined, mine: Start, otherLength: number, lastAt: number | undefined): SharedStart => {
-  if (kept === undefined || isMissingIn(kept, mine)) return movedTo(kept, mine)
+  const moved = movedTo(kept, mine)
+  if (kept === undefined || isMissingIn(kept, mine)) return { ...moved, others: [] }
   const sent = differenceSent(kept, mine)
-  if (sent === 0) return kept
-  const spent = kept.spent + sent
-  const isCacheGone = lastAt !== undefined && Date.now() - lastAt > CACHE_LASTS_MS
-  return isCacheGone || spent >= otherLength + lengthOf(startTexts(kept)) ? movedTo(kept, mine) : { ...kept, spent }
+  if (sent === 0 && kept.others.length === 0) return kept
+  if (sent > 0 && lastAt !== undefined && Date.now() - lastAt > CACHE_LASTS_MS) return { ...moved, others: [] }
+  const isKnown = sent === 0 || kept.others.some((other) => differenceSent(other, mine) === 0)
+  const others = [...kept.others, ...(isKnown ? [] : [{ ...moved, saved: 0 }])]
+    .map((other) => ({ ...other, saved: other.saved + sent - differenceSent(other, mine) }))
+    .filter(({ saved }) => saved > 0)
+  const best = others.reduce<OtherStart | undefined>((most, other) => (most === undefined || other.saved > most.saved ? other : most), undefined)
+  if (best === undefined || best.saved < otherLength + lengthOf(startTexts(kept))) return { ...kept, others }
+  return { system: best.system, shared: best.shared, others: [] }
 }
