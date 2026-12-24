@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.23]
+
+### Fixed
+- An agent with an older session, or with one on another model, no longer writes its whole prompt again, about 150,000 tokens. The text before the chat moves to another version only once that version would have saved as much as the move costs, and each model has its own. Every session still has its own rules, lists, and system prompt in each turn.
+
 ## [0.12.22]
 
 ### Fixed
