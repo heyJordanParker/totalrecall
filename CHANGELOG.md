@@ -2,6 +2,12 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.26]
+
+### Fixed
+- An agent whose branches wrote more than 80 lines since its last turn no longer writes the whole chat again, about 70,000 tokens. Its next turn reads the chat from the cache after up to 159 new lines.
+- The program's log has a line for each turn that wrote the chat again, with its tokens and the cause: the chat folded, a line changed, the last turn's place in the cache was too far back, or nothing in the turn changed.
+
 ## [0.12.25]
 
 ### Fixed
