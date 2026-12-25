@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.30]
+
+### Changed
+- A session you reopen starts sooner. totalrecall no longer redraws its whole conversation each time it starts.
+
 ## [0.12.29]
 
 ### Fixed
