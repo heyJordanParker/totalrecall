@@ -588,7 +588,7 @@ test('changed notes stand before the chat, with nothing about them after it, onc
   for (let k = 1; k < 7; k += 1) turns.push(await turn(edited, k))
   const shownAs = (note: string, after: string[]) => expect.objectContaining({ front: [shownFiles(old), String(reminder(note)['text'])], after })
   const follows = [ended('# gitStatus', ', and what replaces them follows'), String(reminder(edited)['text'])]
-  expect(turns).toEqual([...Array(4).fill(shownAs(first, follows)), ...Array(2).fill(shownAs(edited, []))])
+  expect(turns).toEqual([...Array(3).fill(shownAs(first, follows)), ...Array(3).fill(shownAs(edited, []))])
 })
 
 test('a list that differs after a /compact leaves the start of a session without branches as it was, and its difference follows the chat', async () => {

@@ -38,7 +38,7 @@ export const lengthOf = (texts: readonly string[]): number => texts.reduce((tota
 
 export const promptTexts = (prompt: readonly Block[]): string[] => prompt.map((block) => String(block['text']))
 
-const startTexts = ({ shared, tools = [] }: Start): string[] => [...(shared === undefined ? [] : [shared.rules.words, ...shared.rules.files.values(), ...shared.lists.values(), ...(shared.notes ?? [])]), ...tools.map(({ tool }) => JSON.stringify(tool))]
+const startTexts = ({ shared, tools = [] }: Start): string[] => [...(shared === undefined ? [] : [shared.rules.words, ...shared.rules.files.values(), ...shared.lists.values()]), ...tools.map(({ tool }) => JSON.stringify(tool))]
 
 const isMissingIn = (kept: Start, { system, shared }: Own): boolean =>
   (system !== undefined && kept.system === undefined) || (shared !== undefined && (kept.shared === undefined || [...shared.lists.keys()].some((list) => !kept.shared!.lists.has(list))))
