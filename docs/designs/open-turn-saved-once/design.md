@@ -10,9 +10,9 @@ none
 
 ## Problem
 
-An agent with recall can read, as the person's own words, a text the person never wrote. When a session compacts before its turn is saved, its next context opens with the chat's view and that turn so far. The program saves the whole text as a message of kind `user`.
+An agent with recall can read, as the person's own words, a text the person never wrote. When a session compacts before its turn is saved, its next context opens with the chat's view and that turn so far. The program saves the whole text with kind `user`, split over several messages because it is long.
 
-The live chats hold 43 such messages, 1,060,493 bytes, from 17 to 24 December. 28 are in the global chat and 15 in one agent's chat for one project. Each repeats lines of the chat and the steps of a turn that is also saved by itself. The summaries above them then name the person as the source.
+The live chats hold 43 such texts in 189 messages, 5,414,420 bytes, from 17 to 24 December. 28 are in the global chat and 15 in one agent's chat for one project. Each repeats lines of the chat and the steps of a turn that is also saved by itself. The summaries above them then name the person as the source.
 
 ### Cause
 
@@ -37,7 +37,7 @@ The program recognizes both texts it can answer `/view` with. The line that star
 ## User's perspective
 
 - An agent's memory holds each turn once, and the person's words are only theirs.
-- They give up nothing. The next context still opens with the view and the open turn.
+- They give up nothing. A turn that goes on after its compaction still reads its steps so far whole. A turn that a new message opens reads them in the chat, once.
 
 ## UX
 
@@ -61,12 +61,16 @@ None changes.
 
 - `history.ts` exports `OWN_TURN`, the line `This session's turn so far, not yet in the chat:`. `Branches.own()` writes it, and `VIEW` accepts either the end of the text or that line after `</chat>`.
 - `opensContext` and `isCompactionText` read `VIEW`, so the turn's start, its rewritten request, and the log agree.
+- `history.ts` exports `opensTurn`, the one rule for which message opens a turn. `turnStart` and `rewrite` in `filter.ts` both read it.
+- `history.ts` exports `openTurnIn`, the open turn inside the text `/view` answered with. When the turn goes on, `rewrite` puts it after the newest view. When a new message opens a turn, `rewrite` leaves it out, because the chat holds those steps by then.
+
+`rewrite` drops every block that opens a context, and writes the newest view in its place. So with the wider `VIEW` alone, an agent that compacts in the middle of a turn would lose its steps so far.
 
 Rejected: the open turn inside the `<chat>` tags. Its steps have no ids, and every line there has one.
 
 ### What it costs
 
-Nothing at run time. The 43 messages stay, because the chat is a log that is only added to. No Decision is added.
+Nothing at run time. The 43 texts stay, because the chat is a log that is only added to. No Decision is added.
 
 ## The totalrecall program, `cli/`
 
@@ -114,7 +118,9 @@ none
 
 ## Verification
 
-In `cli/tests/branches.test.ts`: a session with an open turn compacts, and its next context opens with the answer of `/view` and new words. The chat then holds the first turn's words and the new words, and nothing else. Today it holds the view between them. With the rule changed, this test and the 258 others of the program pass.
+In `cli/tests/branches.test.ts`: a session with an open turn compacts, and its next context opens with the answer of `/view` and new words. The chat then holds the first turn's words and the new words, and nothing else. Today it holds the view between them. A second test opens the next turn with a plugin's message. A third goes on with the same turn, and reads its steps whole after one view.
+
+The rule also recognizes each of the 43 texts of the live chats, and `openTurnIn` returns the open turn of each.
 
 ## Done when
 
@@ -123,3 +129,4 @@ In `cli/tests/branches.test.ts`: a session with an open turn compacts, and its n
 ## Revisions
 
 - 1: the first design.
+- 2: a turn that goes on after its compaction keeps its steps so far, which the first design lost. The count names every message the texts were split over.
