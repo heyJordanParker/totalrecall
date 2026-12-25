@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import type { BoardCall } from '../node_modules/@cmodjs/core/mod.js'
-import { decide, HEARD } from '../src/threads.js'
+import { decide, WRITES } from '../src/threads.js'
 
 const MAIN = 'main'
 const THREAD = 'th_abcdefghijkl'
@@ -27,7 +27,7 @@ test('a write in a thread goes through for the session that holds it', () => {
 test('each write in a thread another session of the agent holds is refused, with the command that hands that session the words', () => {
   const writes: BoardCall['method'][] = ['reply', 'edit', 'delete', 'move', 'label', 'react', 'tasks.claim', 'tasks.release', 'tasks.complete', 'tasks.fail', 'tasks.block', 'tasks.unblock', 'tasks.cancel', 'tasks.reopen', 'tasks.assign']
   const refusal = { refuse: `another branch of you works on #${THREAD}. Hand it your words: cmod sessions send one "<your words>"` }
-  expect(writes.filter((method) => HEARD.test(method)).map((method) => decide(call('two', method, `${THREAD}-3a2pj`), { [THREAD]: 'one' }, MAIN))).toEqual(writes.map(() => refusal))
+  expect(writes.filter((method) => WRITES.test(method)).map((method) => decide(call('two', method, `${THREAD}-3a2pj`), { [THREAD]: 'one' }, MAIN))).toEqual(writes.map(() => refusal))
   expect(decide(call('two', 'tasks.create', { re: THREAD }), { [THREAD]: 'one' }, MAIN)).toEqual(refusal)
   expect(decide(call(MAIN, 'reply', THREAD, { text: 'Yes.' }), { [THREAD]: 'one' }, MAIN)).toEqual(refusal)
   expect(decide(call('two', 'reply', THREAD, { text: 'Yes.' }), { [THREAD]: MAIN }, MAIN)).toEqual({ refuse: `your main session works on #${THREAD}. Hand it your words: cmod sessions send main "<your words>"` })

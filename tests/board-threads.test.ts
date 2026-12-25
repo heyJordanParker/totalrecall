@@ -1,6 +1,7 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test'
-import { Note, Prompt, SessionId, sessions, type Turn } from '../node_modules/@cmodjs/core/mod.js'
-import { AGENT, branched, branchOf, channelOf, cleanUp, documents, posted, records, setup, starts } from './kit.js'
+import { fs, Note, Prompt, SessionId, sessions, type Turn } from '../node_modules/@cmodjs/core/mod.js'
+import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
+import { AGENT, branched, branchOf, channelOf, cleanUp, clockOf, documents, posted, records, setup, starts } from './kit.js'
 
 afterEach(cleanUp)
 
@@ -462,4 +463,89 @@ test('a branch keeps its thread after its main session’s /clear: the main sess
   expect(await callIn(tested, 'second', 'reply', 'php-1', { text: 'Me too.' })).toEqual(HAND_OVER)
   await callIn(tested, 'second', 'reply', 'php-2', { text: 'On it.' })
   expect(await asked('one', 'reply', 'php-2', { text: 'Me too.' })).toEqual({ refuse: 'your main session works on #php-2. Hand it your words: cmod sessions send second "<your words>"' })
+})
+
+const LATE = { refuse: expect.stringContaining('beforeCall passed its 10 s timeout') }
+const late = async (tested: Tested, method: string, session = 'test-session'): Promise<unknown> => {
+  const { after } = tested.fakes.clock
+  tested.fakes.clock.after = ((ms: number, fire: () => unknown) => {
+    const timer = ms === 10_000 ? setImmediate(fire) : ms < 1000 ? setTimeout(fire, ms) : undefined
+    return { cancel: () => (clearImmediate(timer as never), clearTimeout(timer as never)) }
+  }) as never
+  const { call } = tested.fakes.cmod
+  tested.fakes.cmod.call = (async (asked: { method: string }) => (asked.method === ANSWER ? new Promise(() => undefined) : call?.(asked as never))) as never
+  try {
+    return await callIn(tested, session, method, 'php-1', { text: 'Yes.' })
+  } finally {
+    Object.assign(tested.fakes.clock, { after })
+    Object.assign(tested.fakes.cmod, { call })
+  }
+}
+const mainWithBranch = async (): Promise<Tested> => {
+  const { tested } = await branched({ sessions: [{ id: 'one', forkedFrom: 'test-session', agent: AGENT, isRunning: true }], providers: [BOARD], stored: documents({ 'php-1': 'one' }) })
+  return tested
+}
+
+test('each write of a main session with branches is refused while its mod does not answer, and its inbox still opens', async () => {
+  const tested = await mainWithBranch()
+  expect([await late(tested, 'reply'), await late(tested, 'label'), await late(tested, 'inbox.items')]).toEqual([LATE, LATE, undefined])
+})
+
+test('a write of a session with no branches goes through while its mod does not answer, and so does its inbox', async () => {
+  const { tested } = setup({ status: 'ready', providers: [BOARD] })
+  await tested.type('/totalrecall user linear')
+  await tested.settle()
+  expect([await late(tested, 'reply'), await late(tested, 'inbox.items')]).toEqual([undefined, undefined])
+})
+
+test('a late write goes through once the person turns branches off in a running session, and is refused once they turn them on again', async () => {
+  const tested = await mainWithBranch()
+  const pass = clockOf(tested)
+  await tested.type('/totalrecall linear')
+  await pass(1)
+  expect(await late(tested, 'reply')).toBeUndefined()
+  await tested.type('/totalrecall branched')
+  await tested.settle()
+  expect(await late(tested, 'reply')).toEqual(LATE)
+})
+
+test('a late write is refused once the agent’s file turns branches on', async () => {
+  const ticks: (() => unknown)[] = []
+  const { tested } = setup({ status: 'ready', providers: [BOARD], agents: [{ name: 'architect', settings: { recall: 'user', history: 'linear' } }] })
+  tested.fakes.clock.every = ((_ms: number, tick: () => unknown) => (ticks.push(tick), { cancel: () => undefined })) as never
+  await claudeCodeOf(tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
+  await tested.settle()
+  expect(await late(tested, 'reply')).toBeUndefined()
+  await fs.write('/test/home/.agents/agents/architect.md', '---\nname: architect\ndescription: architect\nrecall: user\nhistory: branched\n---\nYou are the architect.\n')
+  for (const tick of ticks) await tick()
+  await tested.settle()
+  expect(await late(tested, 'reply')).toEqual(LATE)
+})
+
+test('a late write of a session with branches is refused after /clear too', async () => {
+  const tested = await mainWithBranch()
+  records({ second: { agent: AGENT } })
+  await tested.startSession({ source: 'clear', id: 'second' })
+  await tested.settle()
+  expect(await late(tested, 'reply', 'second')).toEqual(LATE)
+})
+
+test('a write cmod asks the mod about just as the person turns branches on is still refused in a thread a branch holds', async () => {
+  const tested = await mainWithBranch()
+  await tested.type('/totalrecall linear')
+  await tested.settle()
+  const { call } = tested.fakes.cmod
+  const asked = Promise.withResolvers<void>()
+  tested.fakes.cmod.call = (async (given: { method: string }) => {
+    if (given.method === LISTENER) await asked.promise
+    return call?.(given as never)
+  }) as never
+  await tested.type('/totalrecall branched')
+  await tested.settle()
+  tested.fakes.clock.after = ((ms: number, fire: () => unknown) => {
+    if (ms === 10_000) asked.resolve()
+    const timer = ms < 1000 ? setTimeout(fire, ms + 5) : undefined
+    return { cancel: () => clearTimeout(timer) }
+  }) as never
+  expect(await callIn(tested, 'test-session', 'reply', 'php-1', { text: 'Yes.' })).toEqual(HAND_OVER)
 })

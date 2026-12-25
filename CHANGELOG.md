@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.34]
+
+### Fixed
+- An agent with branches no longer answers one Board thread twice when its main session is too slow. A post of a main session that did not answer within 10 seconds went into the thread, also when a branch worked there. Now it is refused, and the agent posts again. A session with no branches still posts when it is slow.
+
 ## [0.12.33]
 
 ### Fixed

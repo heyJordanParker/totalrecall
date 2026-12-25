@@ -7,7 +7,7 @@ import { holderOf, TwoChats, type Reach } from './holder.js'
 import { storedHolders, type Found } from './holders.js'
 import type { Block, Device, FilterMetadata, FoldAnswer, FoldLine, HandedFold, Pulled, Recall as Shown, Zoom } from './protocol.js'
 import { initialState } from './state.js'
-import { channelKey, decide, HEARD, idsOf, isThread, threadIn } from './threads.js'
+import { channelKey, decide, idsOf, isThread, threadIn, WRITES } from './threads.js'
 
 const NAME = 'totalrecall'
 const FILTER = 'totalrecall/Filter'
@@ -19,6 +19,7 @@ const FILTER_SECONDS = 30
 const VIEW_WAITS_MS = 120_000
 const REPLY_WAITS_MS = 1000
 const PULL_MS = 250
+const DECISION_MS = 10_000
 const RETRY_MS = [1000, 2000, 4000, 8000, 16_000, 30_000]
 
 const MEMORIES = ['global', 'user', 'project', 'local'] as const
@@ -291,7 +292,6 @@ export const totalrecall = defineMod({
 
     // A pass brings the filter oneclaude saved to the recall this session should have. It ends well only when the two match.
     const pass = async (trigger: string): Promise<void> => {
-      void readAhead().catch((error: unknown) => mod.log(`the next message reads again which branch answers it: ${messageOf(error)}`, { level: 'warning' }))
       const choice = wantedChat().then((wanted) => {
         chosen = wanted
         addTools()
@@ -316,6 +316,7 @@ export const totalrecall = defineMod({
     let failures = 0
     let problem: string | undefined
     const reconcile = (trigger: string): void => {
+      void readyBoard().catch((error: unknown) => mod.log(`the next message reads again which branch answers it: ${messageOf(error)}`, { level: 'warning' }))
       rest?.stop()
       rest = undefined
       if (isTrying) {
@@ -558,8 +559,10 @@ export const totalrecall = defineMod({
       const { memory, isBranched } = await memoryOf()
       return memory !== undefined && isBranched
     }
-    const readAhead = async (): Promise<void> => {
-      if ((await hasBranches()) && (await branchParent()) === undefined) await heldHere()
+    const readyBoard = async (): Promise<void> => {
+      const isMain = (await hasBranches()) && (await branchParent()) === undefined
+      hearBoard(isMain ? 'refuse' : 'pass')
+      if (isMain) await heldHere()
     }
 
     const inboxOf = async (query: BoardInboxQuery | undefined, isListed: (thread: string) => boolean): Promise<BoardInboxPage> => {
@@ -636,12 +639,22 @@ export const totalrecall = defineMod({
     }
     const decideCall = async (call: BoardCall): Promise<BoardCallAnswer | undefined> =>
       (await hasBranches()) ? decideHere(call).catch((error: unknown) => ({ refuse: `total recall could not read which session works there: ${messageOf(error)}` })) : undefined
-    let hearing: { readonly session: string; readonly calls: Subscription } | undefined
-    const hearBoard = (): void => {
-      const session = String(sessions.current.id)
-      if (hearing?.session === session) return
-      hearing?.calls.remove()
-      hearing = { session, calls: board.beforeCall({ method: HEARD, session: sessions.current.id }, decideCall) }
+    type Hearing = { readonly session: string; readonly onFailure: 'pass' | 'refuse'; readonly writes: Subscription; readonly lists: Subscription }
+    let hearing: Hearing | undefined
+    const hearBoard = (onFailure = hearing?.onFailure ?? 'pass'): void => {
+      const { id } = sessions.current
+      const session = String(id)
+      const before = hearing
+      if (before?.session === session && before.onFailure === onFailure) return
+      const writes: Subscription & { readonly ready?: Promise<void> } = board.beforeCall({ method: WRITES, session: id }, decideCall, { onFailure })
+      if (before?.session === session) {
+        hearing = { ...before, onFailure, writes }
+        void Promise.resolve(writes.ready).then(() => mod.after(DECISION_MS, () => before.writes.remove()))
+        return
+      }
+      hearing = { session, onFailure, writes, lists: board.beforeCall({ method: 'inbox.items', session: id }, decideCall) }
+      before?.writes.remove()
+      before?.lists.remove()
       for (const [thread, reads] of refused) {
         reads.remove()
         refused.set(thread, hearReads(thread))
