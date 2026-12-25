@@ -172,8 +172,8 @@ export const totalrecall = defineMod({
         }, (error: unknown) => mod.log(`recall keeps each agent's settings from before an agent file changed, as reading the agent files failed: ${String(error)}`, { level: 'warning' }))
       })
     }
-    const agentRecall = (): Promise<Recall> => {
-      const type = own().agent ?? sessions.current.agentType
+    const agentRecall = (entry = own()): Promise<Recall> => {
+      const type = entry.agent ?? sessions.current.agentType
       if (type === undefined) return Promise.resolve({})
       watchAgents()
       const known = read.get(type) ?? readRecall(type)
@@ -188,12 +188,20 @@ export const totalrecall = defineMod({
     const computerOf = async (): Promise<string> => (computer ??= (await device.read()).name)
     const deviceOf = async (): Promise<string> => `${await computerOf()}:${sessions.current.cwd}`
 
-    const memoryOf = async (): Promise<{ memory?: Memory; team?: string; isBranched: boolean }> => {
+    type Setting = { readonly memory?: Memory; readonly team?: string; readonly isBranched: boolean }
+    const settingIn = (entry: Recall, agent: Recall): Setting => {
+      const memory = entry.memory ?? agent.memory
+      return { memory: memory === 'off' ? undefined : memory, team: entry.team ?? agent.team, isBranched: (entry.history ?? agent.history) === 'branched' }
+    }
+    const memoryOf = async (): Promise<Setting> => {
       const agent = await agentRecall()
-      const memory = own().memory ?? agent.memory
-      return { memory: memory === 'off' ? undefined : memory, team: own().team ?? agent.team, isBranched: (own().history ?? agent.history) === 'branched' }
+      return settingIn(own(), agent)
     }
     const storedEntry = async (): Promise<Recall> => ({ ...own(), ...recallIn((await sessions.get(sessions.current.id)).metadata[NAME]) })
+    const storedMemory = async (): Promise<Setting> => {
+      const entry = await storedEntry()
+      return settingIn(entry, await agentRecall(entry))
+    }
 
     const historyOf = async (memory: Memory, team: string | undefined): Promise<string> => {
       if (memory === 'global') return 'everything'
@@ -555,14 +563,14 @@ export const totalrecall = defineMod({
       }
     }
 
-    const hasBranches = async (): Promise<boolean> => {
-      const { memory, isBranched } = await memoryOf()
+    const hasBranches = async (settingOf = memoryOf): Promise<boolean> => {
+      const { memory, isBranched } = await settingOf()
       return memory !== undefined && isBranched
     }
     const readyBoard = async (): Promise<void> => {
-      const isMain = (await hasBranches()) && (await branchParent()) === undefined
-      hearBoard(isMain ? 'refuse' : 'pass')
-      if (isMain) await heldHere()
+      const isBranched = (await hasBranches()) || (hearing?.onFailure === 'refuse' && (await hasBranches(storedMemory)))
+      hearBoard(isBranched ? 'refuse' : 'pass')
+      if (isBranched && (await branchParent()) === undefined) await heldHere()
     }
 
     const inboxOf = async (query: BoardInboxQuery | undefined, isListed: (thread: string) => boolean): Promise<BoardInboxPage> => {
@@ -641,7 +649,7 @@ export const totalrecall = defineMod({
       (await hasBranches()) ? decideHere(call).catch((error: unknown) => ({ refuse: `total recall could not read which session works there: ${messageOf(error)}` })) : undefined
     type Hearing = { readonly session: string; readonly onFailure: 'pass' | 'refuse'; readonly writes: Subscription; readonly lists: Subscription }
     let hearing: Hearing | undefined
-    const hearBoard = (onFailure = hearing?.onFailure ?? 'pass'): void => {
+    const hearBoard = (onFailure = hearing?.onFailure ?? 'refuse'): void => {
       const { id } = sessions.current
       const session = String(id)
       const before = hearing
@@ -649,7 +657,8 @@ export const totalrecall = defineMod({
       const writes: Subscription & { readonly ready?: Promise<void> } = board.beforeCall({ method: WRITES, session: id }, decideCall, { onFailure })
       if (before?.session === session) {
         hearing = { ...before, onFailure, writes }
-        void Promise.resolve(writes.ready).then(() => mod.after(DECISION_MS, () => before.writes.remove()))
+        if (onFailure === 'pass') before.writes.remove()
+        else void Promise.resolve(writes.ready).then(() => mod.after(DECISION_MS, () => before.writes.remove()))
         return
       }
       hearing = { session, onFailure, writes, lists: board.beforeCall({ method: 'inbox.items', session: id }, decideCall) }

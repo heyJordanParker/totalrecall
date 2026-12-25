@@ -1,7 +1,7 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test'
 import { fs, Note, Prompt, SessionId, sessions, type Turn } from '../node_modules/@cmodjs/core/mod.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
-import { AGENT, branched, branchOf, channelOf, cleanUp, clockOf, documents, posted, records, setup, starts } from './kit.js'
+import { AGENT, branched, branchOf, channelOf, cleanUp, documents, posted, records, setup, starts } from './kit.js'
 
 afterEach(cleanUp)
 
@@ -491,6 +491,22 @@ test('each write of a main session with branches is refused while its mod does n
   expect([await late(tested, 'reply'), await late(tested, 'label'), await late(tested, 'inbox.items')]).toEqual([LATE, LATE, undefined])
 })
 
+test('a branch has cmod refuse its writes while its mod does not answer, and let its inbox open', async () => {
+  const tested = await agent({ sessions: [{ id: 'one', isRunning: true }] }).sessionOf('one')
+  const heard = tested.calls.flatMap(({ call, args }) => {
+    const { method, input } = (args[0] ?? {}) as { method?: string; input?: { event: string; matcher: { method: unknown }; onFailure?: string } }
+    return call === 'cmod.call' && method === LISTENER && input!.event === 'Call' ? [[JSON.stringify(input!.matcher.method).includes('inbox') ? 'inbox' : 'writes', input!.onFailure]] : []
+  })
+  expect(heard).toEqual([['writes', 'refuse'], ['inbox', undefined]])
+})
+
+test('a late write is refused until cmod answers which settings the session has', async () => {
+  sessions.get = (() => new Promise(() => undefined)) as never
+  const { tested } = setup({ status: 'ready', providers: [BOARD] })
+  await tested.start()
+  expect(await late(tested, 'reply')).toEqual(LATE)
+})
+
 test('a write of a session with no branches goes through while its mod does not answer, and so does its inbox', async () => {
   const { tested } = setup({ status: 'ready', providers: [BOARD] })
   await tested.type('/totalrecall user linear')
@@ -500,9 +516,8 @@ test('a write of a session with no branches goes through while its mod does not 
 
 test('a late write goes through once the person turns branches off in a running session, and is refused once they turn them on again', async () => {
   const tested = await mainWithBranch()
-  const pass = clockOf(tested)
   await tested.type('/totalrecall linear')
-  await pass(1)
+  await tested.settle()
   expect(await late(tested, 'reply')).toBeUndefined()
   await tested.type('/totalrecall branched')
   await tested.settle()

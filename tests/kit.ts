@@ -224,9 +224,14 @@ export const acted = (tested: TestedMod<TotalrecallState, readonly FakeProvider[
 
 export const released = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>): string[] => acted(tested, 'release')
 
+const runAsArchitect = ({ fakes: { session } }: ReturnType<typeof setup>['tested']): void => {
+  session.info = async () => ({ transcriptPath: '/test/transcripts/test-session.jsonl', agentType: 'architect' })
+}
+
 export const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; stored?: Documents; state?: { session: TotalrecallState['session'] } } = {}) => {
   nameAgent()
   const set = setup({ ...given, status: 'ready', agents: ARCHITECT })
+  runAsArchitect(set.tested)
   await claudeCodeOf(set.tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await set.tested.settle()
   return set
@@ -235,6 +240,7 @@ export const branched = async (given: { sessions?: object[]; mail?: object[]; me
 export const branchOf = async (main: string, id: string, given: { stored: Documents; providers?: object[]; sessions?: object[] }) => {
   records({ [id]: { forkedFrom: SessionId.parse(main), agent: AGENT }, [main]: { agent: AGENT } })
   const { tested } = setup({ ...given, agents: ARCHITECT })
+  runAsArchitect(tested)
   await claudeCodeOf(tested).fire('SessionStart', { source: 'fork', session_id: id, agent_type: 'architect' })
   await tested.settle()
   return tested
