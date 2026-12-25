@@ -1,4 +1,4 @@
-# A main session that answers too late writes in no thread a branch holds
+# A session that answers too late writes in no thread another session of its agent holds
 
 ## Request
 
@@ -16,7 +16,7 @@ A builder stopped a main session and wrote in a thread from it. The write went t
 
 ### Cause
 
-The mod registers its `board.beforeCall` listener with no `onFailure`, so cmod treats a late answer as a yes. cmod then asks that listener nothing for 30 seconds, so every write in that time goes through too. In a branch cmod refuses a late call by itself.
+The mod registers its `board.beforeCall` listener with no `onFailure`, so cmod treats a late answer as a yes. cmod then asks that listener nothing for 30 seconds, so every write in that time goes through too. In a branch cmod refuses a late call by itself, a read as well as a write, so on 25 December a branch on a full Mac could not open its inbox three times. cmod will let `onFailure` decide in a branch too, which opens the inbox. A branch's writes are registered with `'pass'` today, so from that cmod on they would go through late.
 
 I ran cmod's own decision code with a main session that never answers, and wrote twice:
 
@@ -33,17 +33,17 @@ none
 
 ## Current state
 
-A late main session writes in any thread, its branches' threads included.
+A late main session's write is refused since revision 1 was built. A branch's is refused only because cmod refuses every late call of a branch.
 
 ## Solution
 
-The main session of an agent with branches registers its listener for writes with `onFailure: 'refuse'`. A session of an agent with no branches registers it as today.
+Each session of an agent with branches, the main session and every branch, registers its listener for writes with `onFailure: 'refuse'`. A session of an agent with no branches registers it with `'pass'`. Until the mod knows which of the two it is, it registers with `'refuse'`.
 
 ## User's perspective
 
 - An agent never answers one thread from two sessions because its main session was slow.
-- A write of a slow main session is refused after 10 seconds, also in a free thread, and the agent runs it again. A branch's late write already is.
-- A session with no branches keeps writing when its listener is late.
+- A write of a slow main session is refused after 10 seconds, also in a free thread, and the agent runs it again. A branch's late write stays refused, also once cmod no longer refuses it by itself.
+- A session with no branches keeps writing when its listener is late. Only while it starts, before the mod has read its settings, is a late write refused, as cmod itself refuses a write of a session that is starting.
 
 ## UX
 
@@ -56,11 +56,13 @@ No UX.md changes.
 ## Architecture
 
 ```
-cmod asks the main session's mod about a Board write
-├── it answers                     → the mod's decision   as today
-├── it is late, no branches        → written              as today
--├── it is late, with branches   → written
-+└── it is late, with branches   → refused
+cmod asks a session's mod about a Board write
+├── it answers                               → the mod's decision   as today
+├── it is late, no branches                  → written              as today
+├── it is late, main session with branches   → refused              as today
+-├── it is late, a branch                    → refused by cmod's own rule for branches
++├── it is late, a branch                    → refused by the mod's `onFailure`
++└── it is late, settings not read yet       → refused
 ```
 
 1. **One Precedent?** Yes, Cloudflare's Durable Objects. A call to an instance that does not answer fails, and nothing is written for it.
@@ -71,14 +73,15 @@ cmod asks the main session's mod about a Board write
 
 ### How the mod does it
 
-- `hearBoard` still registers in `setup` before any read, with no `onFailure`, because the mod does not know yet whether the agent has branches.
+- `hearBoard` still registers in `setup` before any read, now with `onFailure: 'refuse'`, because the mod does not know yet whether the agent has branches, and the session can be a branch.
+- `readyBoard` picks `'refuse'` when the agent has branches, else `'pass'`. It no longer asks whether the session is the main one for that choice, only for reading the names it holds.
 - Once the mod knows, it registers the listener again with the `onFailure` that fits. The new one is registered before the old one is removed, so no call finds none. It does so again when the session's metadata or its agent's file turns branches on or off, and after `/clear`.
 - `inbox.items` keeps passing when it is late, in a registration of its own. It writes nothing.
 - A read that takes a thread over keeps its own listener as it is. A late one leaves the thread where it was.
 
 ### What it costs
 
-Two registrations in place of one, and one more when the mod learns that the agent has branches. No call waits longer than today.
+Two registrations in place of one, and one more in a session with no branches, once the mod has read its settings. An agent with branches no longer needs that one. No call waits longer than today.
 
 No data moves. No Decision is added.
 
@@ -120,7 +123,7 @@ No line changes. This one becomes true in one more case: "A person can talk to a
 
 UniiChat, and for branches Cloudflare's Durable Objects. No deviation changes.
 
-`src/CLAUDE.md` says in its Fact about `board.beforeCall` that a late write of a main session with branches is refused.
+`src/CLAUDE.md` says in its Fact about `board.beforeCall` that a late write of a session of an agent with branches is refused, and so is one before the mod has read the settings.
 
 ### API
 
@@ -161,6 +164,8 @@ In `tests/board-threads.test.ts`:
 - Branches turned on in a running session: its late write is refused from then on. Turned off: it goes through.
 - After `/clear`, a late write of a session with branches is refused.
 - A late `inbox.items` goes through in both.
+- A branch's listener for writes is registered with `onFailure: 'refuse'`, and its listener for `inbox.items` with none. The test reads the registration itself, because today's cmod refuses every late call of a branch. Red today.
+- A write before the mod has read the session's settings is refused when it is late. Red today.
 
 In a real session with cmod: stop the main session's Claude Code as the builder did on 24 December, and write from its shell in a thread its branch holds, twice. Both are refused, and the thread holds neither.
 
@@ -172,3 +177,4 @@ In a real session with cmod: stop the main session's Claude Code as the builder 
 ## Revisions
 
 - 1: the first design.
+- 2: a branch registers its writes with `'refuse'` too, because cmod will let `onFailure` decide there. Every session starts with `'refuse'` until its settings are read.
