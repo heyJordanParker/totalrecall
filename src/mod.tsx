@@ -13,6 +13,7 @@ const NAME = 'totalrecall'
 const FILTER = 'totalrecall/Filter'
 const COMPACT_AT = 0.8
 const REDIRECT_WAITS_MS = 600_000
+const IDLE_MS = 600_000
 const FILTER_SECONDS = 30
 const VIEW_WAITS_MS = 120_000
 const REPLY_WAITS_MS = 1000
@@ -583,8 +584,10 @@ export const totalrecall = defineMod({
       return found !== undefined && (await holders.find(list, channelKey(found.message.channel)))?.holder === session
     }
     const isBranch = (session: string): Promise<boolean> => parentOf(session).then((parent) => parent !== undefined, () => true)
+    const isIdle = (session: string): Promise<boolean> =>
+      sessions.get(SessionId.parse(session)).then(({ process }) => process?.status === 'ready' && !process.hasBackgroundWork, () => false)
     const yields = async (thread: string, list: string, session: string, { holder, at }: Found): Promise<boolean> =>
-      holder !== session && ((await statusOf(holder, at)) !== 'works' || ((await isBranch(holder)) && (await isOfProject(thread, list, session))))
+      holder !== session && ((await statusOf(holder, at)) !== 'works' || ((await isBranch(holder)) && ((await isIdle(holder)) || (await isOfProject(thread, list, session)))))
     const decideHere = async (call: BoardCall): Promise<BoardCallAnswer | undefined> => {
       const thread = threadIn(call)
       if (call.method !== 'inbox.items' && (thread === undefined || (call.method === 'thread' && !refused.has(thread)))) return undefined
@@ -734,26 +737,27 @@ export const totalrecall = defineMod({
       const { process } = await sessions.get(sessions.current.id)
       if (process !== undefined && process.status !== 'running' && !process.hasBackgroundWork && !(await hasOwnTurnOpen(process))) await endBranch()
     }
+    let nextLook: { stop(): void } | undefined
+    const lookAgain = (ms: number): void => {
+      nextLook?.stop()
+      nextLook = mod.after(ms, lookForEnd)
+    }
     const lookForEnd = (): void => {
-      lookAgain(REDIRECT_WAITS_MS)
+      lookAgain(IDLE_MS)
       void endUnused().catch(() => undefined)
     }
-    const lookAgain = (ms: number): void => {
-      mod.after(ms, lookForEnd)
-    }
-    void sessions.get(sessions.current.id).then(({ process }) => {
-      const left = Math.min(REDIRECT_WAITS_MS, (process === undefined ? Date.now() : Date.parse(process.startedAt)) + REDIRECT_WAITS_MS - Date.now())
+    void Promise.all([sessions.get(sessions.current.id), sessions.current.turns({ last: 1 })]).then(([{ process }, [last]]) => {
+      if (nextLook !== undefined) return
+      const idleSince = Math.max(process === undefined ? Date.now() : Date.parse(process.startedAt), last?.closedAt === undefined ? 0 : Date.parse(last.closedAt))
+      const left = Math.min(IDLE_MS, idleSince + IDLE_MS - Date.now())
       if (left > 0) lookAgain(left)
       else lookForEnd()
-    }, () => lookAgain(REDIRECT_WAITS_MS))
+    }, () => nextLook ?? lookAgain(IDLE_MS))
 
     let compactedAt: number | undefined
     sessions.current.onTurnEnd(async (turn) => {
-      if ((await branchParent()) !== undefined) {
-        const { process } = await sessions.get(sessions.current.id)
-        if (process !== undefined && turn.openedAt >= process.startedAt && !process.hasBackgroundWork) await endBranch()
-        return
-      }
+      lookAgain(IDLE_MS)
+      if ((await branchParent()) !== undefined) return
       if (kept !== undefined) {
         const { session, held } = kept
         void held.then((names) => release(session, names, session), () => undefined)

@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'bun:test'
 import { BelowPrompt, Prompt, Reply, SessionId, providers, sessions, ToolCall, ToolResult } from '../node_modules/@cmodjs/core/mod.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
-import { cleanUp, get, setup, CHECKER, metadataOf, released, shownRecall, MAIL } from './kit.js'
+import { cleanUp, clockOf, get, setup, CHECKER, metadataOf, released, shownRecall, MAIL } from './kit.js'
 
 afterEach(cleanUp)
 
@@ -269,12 +269,13 @@ test('another mod in the session reads whether recall is on, its scope, and whet
 
 test('a branch knows itself from cmod’s record, as a fork of a session of its own agent, and names that session to the filter', async () => {
   const { tested, filters } = setup({ branchOf: 'source', status: 'ready', processStartedAt: '2025-12-30T23:55:00.000Z', metadata: { totalrecall: { memory: 'user', history: 'branched' } } })
+  const pass = clockOf(tested)
   await tested.start()
   await tested.settle()
   expect(metadataOf(filters)).toMatchObject({ session: 'test-session', copyOf: 'source' })
   await tested.add({ type: Prompt, text: 'Ship the release notes' })
   await tested.endTurn()
-  await tested.settle()
+  await pass(10)
   expect(released(tested)).toEqual(['test-session'])
   expect(await tested.raise.beforeMail(MAIL as never)).toBeUndefined()
 })

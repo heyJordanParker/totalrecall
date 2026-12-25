@@ -9072,7 +9072,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-BRblaa/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-TW7kR3/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -9090,7 +9090,7 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-BRblaa/release/src/holder.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-TW7kR3/release/src/holder.ts
 class TwoChats extends Error {
 }
 var holderOf = async (devices, reach) => {
@@ -9115,7 +9115,7 @@ var holderOf = async (devices, reach) => {
   return first;
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-BRblaa/release/src/holders.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-TW7kR3/release/src/holders.ts
 var DATABASE = "mod:totalrecall";
 var REVISIONS_KEPT = 10;
 var foundIn = (stored) => stored === null ? undefined : { ...stored.body, stored };
@@ -9187,10 +9187,10 @@ var storedHolders = () => {
   };
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-BRblaa/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-TW7kR3/release/src/state.ts
 var initialState = { session: { conversations: {} } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-BRblaa/release/src/threads.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-TW7kR3/release/src/threads.ts
 var HEARD = /^(inbox\.items|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/;
 var channelKey = (channel) => `#${channel}`;
 var isThread = (name) => name.startsWith("th_");
@@ -9221,11 +9221,12 @@ var decide = (call, holders, main, yielding) => {
   return { refuse: `${holder === main ? "your main session" : "another branch of you"} works on #${thread}. Hand it your words: cmod sessions send ${holder} "<your words>"` };
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-BRblaa/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-TW7kR3/release/src/mod.tsx
 var NAME = "totalrecall";
 var FILTER = "totalrecall/Filter";
 var COMPACT_AT = 0.8;
 var REDIRECT_WAITS_MS = 600000;
+var IDLE_MS = 600000;
 var FILTER_SECONDS = 30;
 var VIEW_WAITS_MS = 120000;
 var REPLY_WAITS_MS = 1000;
@@ -9805,7 +9806,8 @@ var totalrecall = defineMod({
       return found !== undefined && (await holders.find(list, channelKey(found.message.channel)))?.holder === session;
     };
     const isBranch = (session) => parentOf(session).then((parent) => parent !== undefined, () => true);
-    const yields = async (thread, list, session, { holder, at }) => holder !== session && (await statusOf(holder, at) !== "works" || await isBranch(holder) && await isOfProject(thread, list, session));
+    const isIdle = (session) => sessions.get(SessionId.parse(session)).then(({ process }) => process?.status === "ready" && !process.hasBackgroundWork, () => false);
+    const yields = async (thread, list, session, { holder, at }) => holder !== session && (await statusOf(holder, at) !== "works" || await isBranch(holder) && (await isIdle(holder) || await isOfProject(thread, list, session)));
     const decideHere = async (call) => {
       const thread = threadIn(call);
       if (call.method !== "inbox.items" && (thread === undefined || call.method === "thread" && !refused.has(thread)))
@@ -9969,30 +9971,32 @@ var totalrecall = defineMod({
       if (process !== undefined && process.status !== "running" && !process.hasBackgroundWork && !await hasOwnTurnOpen(process))
         await endBranch();
     };
+    let nextLook;
+    const lookAgain = (ms) => {
+      nextLook?.stop();
+      nextLook = mod.after(ms, lookForEnd);
+    };
     const lookForEnd = () => {
-      lookAgain(REDIRECT_WAITS_MS);
+      lookAgain(IDLE_MS);
       endUnused().catch(() => {
         return;
       });
     };
-    const lookAgain = (ms) => {
-      mod.after(ms, lookForEnd);
-    };
-    sessions.get(sessions.current.id).then(({ process }) => {
-      const left = Math.min(REDIRECT_WAITS_MS, (process === undefined ? Date.now() : Date.parse(process.startedAt)) + REDIRECT_WAITS_MS - Date.now());
+    Promise.all([sessions.get(sessions.current.id), sessions.current.turns({ last: 1 })]).then(([{ process }, [last]]) => {
+      if (nextLook !== undefined)
+        return;
+      const idleSince = Math.max(process === undefined ? Date.now() : Date.parse(process.startedAt), last?.closedAt === undefined ? 0 : Date.parse(last.closedAt));
+      const left = Math.min(IDLE_MS, idleSince + IDLE_MS - Date.now());
       if (left > 0)
         lookAgain(left);
       else
         lookForEnd();
-    }, () => lookAgain(REDIRECT_WAITS_MS));
+    }, () => nextLook ?? lookAgain(IDLE_MS));
     let compactedAt;
     sessions.current.onTurnEnd(async (turn) => {
-      if (await branchParent() !== undefined) {
-        const { process } = await sessions.get(sessions.current.id);
-        if (process !== undefined && turn.openedAt >= process.startedAt && !process.hasBackgroundWork)
-          await endBranch();
+      lookAgain(IDLE_MS);
+      if (await branchParent() !== undefined)
         return;
-      }
       if (kept !== undefined) {
         const { session, held } = kept;
         held.then((names) => release(session, names, session), () => {
@@ -10056,7 +10060,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-BRblaa/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-TW7kR3/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

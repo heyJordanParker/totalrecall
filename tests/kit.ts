@@ -171,6 +171,35 @@ export const setup = (options: { stored?: Documents; folds?: object[]; lostPulls
   return { tested, stored, filters, asked, ran, oneclaude, pool, pulls, working, lines }
 }
 
+const MINUTE = 60_000
+
+export const clockOf = (tested: ReturnType<typeof setup>['tested']) => {
+  const timers = new Set<{ at: number; fire: () => unknown }>()
+  tested.fakes.clock.after = ((ms: number, fire: () => unknown) => {
+    if (ms < 1000) {
+      const real = setTimeout(fire, ms)
+      return { cancel: () => clearTimeout(real) }
+    }
+    const timer = { at: Date.now() + ms, fire }
+    timers.add(timer)
+    return { cancel: () => timers.delete(timer) }
+  }) as never
+  return async (minutes: number): Promise<void> => {
+    await tested.settle()
+    const end = Date.now() + minutes * MINUTE
+    for (;;) {
+      const next = [...timers].filter(({ at }) => at <= end).sort((one, other) => one.at - other.at)[0]
+      if (next === undefined) break
+      timers.delete(next)
+      setSystemTime(next.at)
+      void next.fire()
+      await tested.settle()
+    }
+    setSystemTime(end)
+    await tested.settle()
+  }
+}
+
 export const CHECKER = '5f0c8a52-7d4e-4c3b-9a61-2e8d4f1b7c90'
 export const metadataOf = (filters: { method: string; input: object }[]): Record<string, unknown> => (filters.at(-1)!.input as { metadata: Record<string, unknown> }).metadata
 export const shownRecall = async (): Promise<unknown> => (await providers('totalrecall/Recall'))[0]!.state()
