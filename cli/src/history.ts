@@ -59,6 +59,12 @@ export const isCompaction = (messages: readonly ApiMessage[]): boolean => {
   return last?.role === 'user' && blocksOf(last).some((block) => block.type === 'text' && textOf(block).includes(COMPACTION_TASK))
 }
 
+export const withoutTaskBreak = (messages: readonly ApiMessage[]): ApiMessage[] => {
+  const last = messages.at(-1)!
+  const content = blocksOf(last).map((block, index, { length }) => (index === length - 2 && block.type === 'text' ? { ...block, text: textOf(block).replace(/\n$/, '') } : block))
+  return [...messages.slice(0, -1), { ...last, content }]
+}
+
 const TOOL_LOADED = 'Tool loaded.'
 const NOTICE = /<task-notification>\s*<task-id>([^<]+)<\/task-id>[\s\S]*<\/task-notification>/
 const RESULT = /<result>([\s\S]*)<\/result>/

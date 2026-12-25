@@ -1368,13 +1368,46 @@ test('a session that turns recall on runs as plain Claude Code until its history
   expect(chat.total).toBe(5)
 })
 
-test('a compaction passes through unchanged, logs what the chat missed, and its summary is never the person’s words', async () => {
+const SUMMARIZE = { role: 'user', content: [{ type: 'text', text: 'CRITICAL: Respond with TEXT ONLY.\n\nYour task is to create a detailed summary of the conversation so far, paying close attention.' }] }
+const withoutMarks = (value: unknown): unknown => JSON.parse(JSON.stringify(value, (key, part: unknown) => (key === 'cache_control' ? undefined : part)))
+
+test('a summary Claude Code asks for after a turn’s answer is one more step of that turn, and the next turn holds nothing of it', async () => {
+  const { filter, chat } = setup()
+  const ask = async (id: string, messages: unknown[]) => withoutMarks((await filter.request(DEVICE, { id, path: '/v1/messages', headers: HEADERS, body: body(messages) })).body) as { system: Block[]; tools: Tool[]; messages: object[] }
+  const turn = await ask('r1', [OPENING, SESSION_START])
+  reply(filter, 'r1', 'hello')
+  const answered = [OPENING, SESSION_START, { role: 'assistant', content: [{ type: 'text', text: 'hello' }] }]
+  const summary = await ask('r2', [...answered, SUMMARIZE])
+  expect(summary).toEqual({ ...turn, messages: [...turn.messages, answered[2]!, SUMMARIZE] })
+  reply(filter, 'r2', 'SUMMARY OF ALL')
+  const next = await ask('r3', [...answered, { role: 'user', content: [{ type: 'text', text: 'go on' }] }])
+  expect(JSON.stringify(next)).not.toContain('SUMMARY OF ALL')
+  expect(Array.from({ length: chat.total }, (_, id) => chat.message(id).text)).toEqual(['say hi', 'hello', 'go on'])
+})
+
+test('a summary asked for from an earlier point, after the next turn opened or beside its first step, leaves each message logged once', async () => {
+  const { filter, chat } = setup()
+  const ask = async (id: string, messages: unknown[]) => withoutMarks((await filter.request(DEVICE, { id, path: '/v1/messages', headers: HEADERS, body: body(messages) })).body) as { messages: { content: Block[] }[] }
+  await ask('r1', [OPENING])
+  reply(filter, 'r1', 'hello')
+  const answered = [OPENING, { role: 'assistant', content: [{ type: 'text', text: 'hello' }] }]
+  const next = [...answered, { role: 'user', content: [{ type: 'text', text: 'list the files' }] }]
+  const turn = await ask('r2', next)
+  await ask('r3', [...answered, SUMMARIZE])
+  const call = [{ role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'ls' } }] }, { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'a.txt' }] }]
+  await ask('r4', [...next, ...call])
+  const beside = await ask('r5', [...answered, { role: 'user', content: [{ type: 'text', text: 'list the files\n' }, ...SUMMARIZE.content] }])
+  expect(beside.messages).toEqual([{ ...turn.messages[0]!, content: [...turn.messages[0]!.content, ...SUMMARIZE.content] }])
+  await ask('r6', [...next, ...call, { role: 'assistant', content: [{ type: 'text', text: 'one file' }] }, { role: 'user', content: [{ type: 'text', text: 'thanks' }] }])
+  expect(Array.from({ length: chat.total }, (_, id) => chat.message(id).text)).toEqual(['say hi', 'hello', 'list the files', expect.stringContaining('ls'), 'a.txt', 'one file', 'thanks'])
+})
+
+test('a compaction the mod did not answer reads the view, logs what the chat missed, and its summary is never the person’s words', async () => {
   const { filter, chat } = setup()
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) })
   const missed = { role: 'assistant', content: [{ type: 'text', text: 'answered while the program was down' }] }
-  const task = { role: 'user', content: [{ type: 'text', text: 'CRITICAL: Respond with TEXT ONLY.\n\nYour task is to create a detailed summary of the conversation so far, paying close attention.' }] }
-  const compaction = await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body([OPENING, missed, task]) })
-  expect(compaction).toEqual({})
+  const compaction = await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body([OPENING, missed, SUMMARIZE]) })
+  expect(withoutMarks((compaction.body as { messages: object[] }).messages)).toEqual([{ role: 'user', content: [CONTEXT, { type: 'text', text: '<chat>\n</chat>' }, { type: 'text', text: `device: ${DEVICE}` }, { type: 'text', text: 'say hi' }] }, missed, SUMMARIZE])
   expect([0, 1].map((id) => chat.message(id).text)).toEqual(['say hi', 'answered while the program was down'])
   expect(chat.total).toBe(2)
   const summary = { role: 'user', content: [{ type: 'text', text: 'This session is being continued from a previous conversation that ran out of context. The summary below covers it.' }] }

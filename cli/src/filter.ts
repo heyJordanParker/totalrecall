@@ -2,7 +2,7 @@ import type { Branches } from './branches.ts'
 import type { Chat } from './chat.ts'
 import type { Compactor } from './compactor.ts'
 import { Diagnostics, type Asked } from './diagnostics.ts'
-import { blocksOf, instructionsAt, isCompaction, isContext, itemsOf, opensContext, opensTurn, openTurnIn, saidText, senderName, turnStart, type ApiMessage, type Item, type Sender } from './history.ts'
+import { blocksOf, instructionsAt, isCompaction, isContext, itemsOf, opensContext, opensTurn, openTurnIn, saidText, senderName, turnStart, withoutTaskBreak, type ApiMessage, type Item, type Sender } from './history.ts'
 import { arranged, listsOf, notesOf, reminder, resentIn, rulesOf, sentBefore, toolsRun } from './instructions.ts'
 import { LISTS, type List } from './lists.ts'
 import { Accumulator, type Block, type StreamEvent } from './pool.ts'
@@ -143,40 +143,36 @@ export class Filter {
 
   private async answer(device: string, { id, path, headers, body }: FilteredRequest, speaker: Speaker): Promise<RequestAnswer> {
     const session = headers['x-claude-code-session-id']
-    const request = body as Body
-    if (session === undefined || !Array.isArray(request.messages) || request.messages.length === 0) return {}
+    const { messages } = body as Body
+    if (session === undefined || !Array.isArray(messages) || messages.length === 0) return {}
+    const isSummary = path === MESSAGES && isCompaction(messages)
+    const request = { ...(body as Body), messages: isSummary ? withoutTaskBreak(messages) : messages }
     const agent = headers['x-claude-code-agent-id']
     if (agent !== undefined && agent !== 'main') return {}
-    const isCompacting = path === MESSAGES && isCompaction(request.messages)
-    if (!isCompacting && request.tools?.some((tool) => 'input_schema' in tool) !== true) return {}
+    if (request.tools?.some((tool) => 'input_schema' in tool) !== true) return {}
     const history = session
     this.speakers.set(session, speaker)
     if (speaker.copyOf !== undefined && this.sessions.keys(session).length === 0) this.sessions.keep(session, this.sessions.keys(speaker.copyOf), 0)
     if (path === MESSAGES) this.requested.set(history, { computer: device.slice(0, device.indexOf(':')), at: Date.now(), ...(this.requested.has(history) ? { previous: this.requested.get(history)!.at } : {}) })
-    if (isCompacting) {
-      const items = this.itemsIn(device, request.messages).flat()
-      await this.logFrom(history, items, this.matched(history, items))
-      return {}
-    }
     if (path === COUNT_TOKENS) {
       const turn = this.turns.get(history)
       return this.passing.has(history) ? {} : { body: this.rewrite(request, turn?.view ?? this.chat.rendered(), turn?.device ?? device, speaker.agent, turn?.branches ?? '', turn?.notes ?? [], history, turn?.front) }
     }
     if (path !== MESSAGES) return {}
-    const turn = await this.ingest(history, device, request.messages)
+    const turn = await this.ingest(history, device, request.messages, isSummary)
     const pending = { history, device, reply: new Accumulator(), at: this.sessions.keys(history).length, turn }
-    const asked = (sent: Body): Asked | undefined => this.diagnostics.asked(this.onModel(history, request), sent, isFirstStep(request.messages!), turn === undefined)
+    const asked = (sent: Body): Asked | undefined => this.diagnostics.asked(this.onModel(history, request), sent, isFirstStep(request.messages), turn === undefined)
     if (turn === undefined) {
-      this.pending.set(id, { ...pending, asked: asked(request) })
+      if (!isSummary) this.pending.set(id, { ...pending, asked: asked(request) })
       return {}
     }
     turn.front ??= this.front(history, request, turn.view, headers['anthropic-beta']?.includes(INLINE_TOOLS) === true)
-    const rewritten = this.rewrite(request, turn.view, turn.device, speaker.agent, turn.branches, this.opened(history, turn), history, turn.front)
+    const rewritten = this.rewrite(request, turn.view, turn.device, speaker.agent, turn.branches, isSummary ? turn.notes : this.opened(history, turn), history, turn.front)
     if (this.turns.get(history) === turn && turn.savedNotes !== turn.notes.length) {
       turn.savedNotes = turn.notes.length
       this.sessions.keepTurn(history, turn)
     }
-    this.pending.set(id, { ...pending, asked: asked(rewritten) })
+    if (!isSummary) this.pending.set(id, { ...pending, asked: asked(rewritten) })
     return { body: rewritten }
   }
 
@@ -295,15 +291,16 @@ export class Filter {
     if (isLast) this.branches?.land(pending.history)
   }
 
-  private async ingest(history: string, device: string, messages: ApiMessage[]): Promise<OpenTurn | undefined> {
+  private async ingest(history: string, device: string, messages: ApiMessage[], isSummary: boolean): Promise<OpenTurn | undefined> {
     const start = turnStart(messages)
     const items = this.itemsIn(device, messages)
     const before = items.slice(0, start).flat()
     const all = [...before, ...items.slice(start).flat()]
     const same = this.matched(history, all)
     const opening = items[start]?.[0]?.key
-    if (!isFirstStep(messages)) {
-      await this.logFrom(history, all, same, before.length, true)
+    const isHeld = isSummary && same === all.length
+    if (isHeld || !isFirstStep(messages)) {
+      if (!isHeld) await this.logFrom(history, all, same, before.length, true)
       if (this.passing.has(history)) return undefined
       return this.running(history, device, opening) ?? this.open(history, device, opening)
     }

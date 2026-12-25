@@ -2,10 +2,16 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
-## [0.12.36]
+## [0.12.37]
 
 ### Changed
 - totalrecall needs cmod 36.0.0 or later. The next major version of cmod refuses to start a session for a mod that doesn't say who asks, so an agent would get no branch for a post. totalrecall now says it, and its branches start on both.
+
+### Fixed
+- A long session with recall no longer pays for its whole conversation a second time. Before the context is full, Claude Code writes a summary in the background, and that request held the whole conversation, which the cache did not have. It now holds the chat's view and the running turn, which the cache has. Claude Code still has a summary when totalrecall does not answer at a compaction.
+- What you write is in the chat once. When Claude Code wrote that summary while your message was being answered, the chat held the message twice.
+
+## [0.12.36]
 
 ### Fixed
 - A session with recall and no branches reads its chat from the cache when a file was added or git's status changed since its last compaction. Its next turn wrote the whole view of the chat again. Now the text before the chat stays as it was, and Claude reads the new status after it, with a line that names the old one.
