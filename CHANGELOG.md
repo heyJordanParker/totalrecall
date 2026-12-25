@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.36]
+
+### Fixed
+- A session with recall and no branches reads its chat from the cache when a file was added or git's status changed since its last compaction. Its next turn wrote the whole view of the chat again. Now the text before the chat stays as it was, and Claude reads the new status after it, with a line that names the old one.
+
 ## [0.12.35]
 
 ### Fixed
