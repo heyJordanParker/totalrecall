@@ -26,12 +26,12 @@ The text has a fixed size, and each version replaces the one before.
 > yes, total recall shouldn't know claude AND still be extremely fast with no delays.
 > <cite>Jordan, 2026-12-25</cite>
 
-The program hands the writer messages as the history holds them, and reads no harness's words itself. No turn waits for the text.
+The program hands the writer messages as the history holds them, and says only what a fold writes. The mod alone picks the model for it. No turn waits for the text.
 
 > be VERY f*cking careful of overprompting
 > <cite>Jordan, 2026-12-23</cite>
 
-A turn gets one text of at most 4,096 bytes, and one paragraph on what it is.
+A turn gets one text of about 8,000 bytes, beside a view of up to 128 KB, and one paragraph on what it is.
 
 ## Problem
 
@@ -71,7 +71,7 @@ No screen, command, or setting is added.
 
 ```diff title="src/UX.md, under Claude's turn"
 +## Read who the person is
-+Sees: after the history, one text on what the person knows, what they decided, and what they want from an answer, written again as the work goes on
++Sees: after the history, one text on what the person knows, how they decide, and what they want from an answer, written again as the work goes on
 +Goes to: stays
 ```
 
@@ -96,9 +96,9 @@ cli/UX.md: none
 +Person      finds 8 hours, or 256 KB of messages, the newest text has not read
 +  gives Folds one fold: the newest text, those messages, and the task
  Folds       hands the fold to a session, as it does each summary
- The mod     asks the model the fold names
+ The mod     picks the model by what the fold writes
 -  always haiku
-+  haiku for a summary, opus for the text about the person
++  haiku for a line of the tree, opus for the text about the person
 +Person      adds the version to the history's `person` file
 ```
 
@@ -110,13 +110,13 @@ The fault in today's Architecture: the tree summarizes by time only, so nothing 
 
 **The two Prompts** stand whole in [prompts.md](prompts.md): the task the model gets, and the paragraph on `<user>` in the system prompt.
 
-**What a run showed:** once he had objected to it, three refused posts explained his own system to him in 46% of the rewrites with the history alone, and in none with the text. His other faults with them stayed about as frequent. [writing.md](writing.md) holds the run.
+**What a run showed:** once he had objected to it, three refused posts explained his own system to him in 46% of the rewrites with the history alone, and in 8% with the text. All six faults he had named fell from 24% to 16%. [writing.md](writing.md) holds the run.
 
 **The five questions**
 1. Yes, UniiChat. The text is one more compaction: a model gets the text, the new messages, and a task, and its reply replaces what stood there. Its subject is the `human` block of Letta, a text of limited size about the person in every request.
 2. Yes, with one more deviation in `cli/Precedent.md`.
 3. A turn needs what the history shows about the person. The history is stored once. The text is worked out from it, and kept because that takes a model.
-4. Yes. Folds take any prompt already, and gain the model's name.
+4. Yes. Folds take any prompt already, and gain one field for what they write.
 5. Yes. `Person` has one call, `inTurn()`. It answers the newest text, and starts a new one when it is due.
 
 **Decisions:** one is added, `docs/architecture/decisions/0007-one-text-says-who-the-person-is.md`:
@@ -178,7 +178,7 @@ No call changes:
 - `/totalrecall`
 - An agent file's recall settings: the recall that agent's sessions start with.
 - `totalrecall/Recall`
-- `src/protocol.ts`, where a `Fold` also names its `model`, `haiku` or `opus`
+- `src/protocol.ts`, where a `Fold` also says what it `writes`, a `line` or a `person`. It names no model.
 
 ### Depends on
 
@@ -225,7 +225,7 @@ cmod and the mod, as today.
 Decisions:
 - [0001](../../architecture/decisions/0001-recall-copies-uniichat.md) lets recall leave UniiChat where `Precedent.md` names the difference and its reason.
 - [0002](../../architecture/decisions/0002-a-turn-reads-from-the-cache.md) puts the text after the view.
-- [0003](../../architecture/decisions/0003-recall-knows-no-harness-or-client.md) lets the program name no harness: the model finds the person's words itself.
+- [0003](../../architecture/decisions/0003-recall-knows-no-harness-or-client.md) lets the program name no harness and no model of one: the model finds the person's words itself, and the mod picks that model.
 
 Designs: [The view stays in the cache](../view-stays-in-the-cache/design.md) fixes which part of a turn the cache holds.
 
@@ -235,7 +235,7 @@ Designs: [The view stays in the cache](../view-stays-in-the-cache/design.md) fix
 
 ## Plan
 
-1. The mod asks the model a fold names. It is released first and reaches every running session with a reload, so no session writes the text with haiku.
+1. The mod picks the model by what a fold writes. It is released first and reaches every running session with a reload, so no session writes the text with haiku.
 2. The program writes the text and shows it in each turn. The second release brings it.
 
 ## Verification
@@ -243,7 +243,7 @@ Designs: [The view stays in the cache](../view-stays-in-the-cache/design.md) fix
 - **The writer:** `bun test tests/person.test.ts` in `cli/`. A text is asked for after 8 hours or 256 KB of new messages, each message is read once, never two texts are written at once, and a restart goes on from the newest version.
 - **The turn:** `bun test tests/filter.test.ts` in `cli/`. A turn holds the newest text after the view, and keeps it to its end.
 - **The cache:** `bun test tests/cache.test.ts` in `cli/`. Turns still read 95% of their input from the cache.
-- **The mod:** `cmod check`. A fold that names opus is asked of opus.
+- **The mod:** `cmod check`. A fold that writes a person is asked of opus, and one that writes a line of haiku.
 - **The Prompt:** the totalrecall orchestrator's `person` file, two days after the release. The newest text says that Jordan designed branched histories.
 
 ## Done when
@@ -255,3 +255,4 @@ Designs: [The view stays in the cache](../view-stays-in-the-cache/design.md) fix
 ## Revisions
 
 - 1: the first version.
+- 2: the writer reads whole messages and asks how the person decides, a turn keeps every change in view, and a fold names no model.
