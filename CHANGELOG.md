@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.33]
+
+### Fixed
+- An agent with branches posts in a Board thread its other branch wrote in earlier but doesn't work on now. The post was refused for as long as that branch worked on anything. Now the agent reads the thread once and posts. A branch keeps the thread its turn is about.
+
 ## [0.12.32]
 
 ### Fixed
