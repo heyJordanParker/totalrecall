@@ -14,6 +14,7 @@ const FILTER = 'totalrecall/Filter'
 const COMPACT_AT = 0.8
 const REDIRECT_WAITS_MS = 600_000
 const IDLE_MS = 600_000
+const ASK_AGAIN_MS = 660_000
 const FILTER_SECONDS = 30
 const VIEW_WAITS_MS = 120_000
 const REPLY_WAITS_MS = 1000
@@ -754,7 +755,7 @@ export const totalrecall = defineMod({
       else lookForEnd()
     }, () => nextLook ?? lookAgain(IDLE_MS))
 
-    let compactedAt: number | undefined
+    let asked: { readonly context: number; readonly at: number } | undefined
     sessions.current.onTurnEnd(async (turn) => {
       lookAgain(IDLE_MS)
       if ((await branchParent()) !== undefined) return
@@ -763,11 +764,11 @@ export const totalrecall = defineMod({
         void held.then((names) => release(session, names, session), () => undefined)
       }
       if (turn.reason === 'stopped' || chat() === null) return
-      const contexts = (await sessions.current.contexts()).length
-      if (compactedAt === contexts) return
+      const context = (await sessions.current.contexts()).length
+      if (asked?.context === context && Date.now() - asked.at < ASK_AGAIN_MS) return
       const { contextWindow } = await sessions.current.usage()
       if (contextWindow.size === undefined || (await keptTokens()) < contextWindow.size * COMPACT_AT) return
-      compactedAt = contexts
+      asked = { context, at: Date.now() }
       await sessions.current.compact()
     })
 

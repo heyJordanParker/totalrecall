@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.29]
+
+### Fixed
+- A long session with recall no longer keeps growing when its compaction was lost. It asked for one compaction in each context and never again, so every step uploaded the whole conversation and waited 4 to 12 seconds. Now it asks again at the first turn that ends 11 minutes later.
+
 ## [0.12.28]
 
 ### Changed

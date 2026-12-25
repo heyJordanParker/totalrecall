@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import { Prompt } from '../node_modules/@cmodjs/core/mod.js'
-import { acted, cleanUp, VIEW, setup } from './kit.js'
+import { acted, cleanUp, clockOf, VIEW, setup } from './kit.js'
 
 afterEach(cleanUp)
 
@@ -185,5 +185,20 @@ test('the /compact turn that ends a full context does not compact the next one a
   await tested.compact()
   expect(compacted()).toBe(1)
   await turn('x'.repeat(4_000))
+  expect(compacted()).toBe(2)
+})
+
+test('a session whose compaction was lost asks again at the first turn that ends 11 minutes later, and at no turn before', async () => {
+  const { tested, turn, compacted } = await filling()
+  const pass = clockOf(tested)
+  await turn('x'.repeat(4_000))
+  await pass(10)
+  await turn('go on')
+  expect(compacted()).toBe(1)
+  await pass(1)
+  expect(compacted()).toBe(1)
+  await turn('and on')
+  expect(compacted()).toBe(2)
+  await turn('and on')
   expect(compacted()).toBe(2)
 })
