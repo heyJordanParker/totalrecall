@@ -51,6 +51,7 @@ A branch closes 10 minutes after its last turn ended, and not at the end of the 
 - A post that follows the last one within 10 minutes starts its turn in the open branch.
 - A later post waits for a start, as today.
 - A branch a person has open stays until they close it, as today.
+- Another session of the agent can still post in a thread the branch answered, once it reads the thread, as it can today after the branch closed.
 - They give up some memory: see "What it costs".
 
 ## UX
@@ -69,6 +70,9 @@ a branch, in its own session
 ├── 10 minutes with no turn              asks cmod to release it, as today
 ├── a new turn, or background work       keeps it open, as today
 └── mail on its way to it                keeps it open, as today
+another session of the agent, decides a Board write in a thread that branch holds
+├── the branch works, starts, or has background work   refused, as today
+└── the branch is open with none of these              the writer reads, then has the thread
 cmod
 └── release                              waits while a person has it open, as today
 ```
@@ -85,6 +89,7 @@ cmod
 - `lookAgain` keeps its timer, so one look waits at a time.
 - `endUnused` stays the only place that releases a branch. It decides as today: no turn open, no background work, no mail on its way.
 - When the mods reload, the first look counts from the last turn's end, or from the start of the process when the process ran no turn. So a reload neither closes a branch early nor adds 10 minutes.
+- `yields` also gives way for a branch whose process is `ready` with no background work. Such a branch closed at once before and gave way as an ended one, so without this its threads would be locked for 10 minutes more. An idle branch that a person has open gives way too. A session at work never does, and the main session gives up its threads at the end of its turn, as today.
 - `REDIRECT_WAITS_MS` keeps its value and its other use, in `statusOf`. The branch's 10 minutes get a name of their own, `IDLE_MS`.
 
 ### What it costs
@@ -129,7 +134,7 @@ None change. These are all of them:
 
 ### Precedent
 
-UniiChat, and for branches Cloudflare's Durable Objects, with the deviations in `src/Precedent.md`. None change.
+UniiChat, and for branches Cloudflare's Durable Objects, with the deviations in `src/Precedent.md`. The one about words for a thread names one more case, a last writer that is idle.
 
 ### API
 
@@ -149,7 +154,7 @@ None change. These are all of them:
 ## Related work
 
 - [A copy of an agent stays open while a person has it open](../copy-stays-open/design.md) made the branch ask for its release, and cmod wait while a person has it open. Both stay.
-- [An agent goes on answering while one of its branches stands at a question](../waiting-branch-gives-way/design.md) holds: an open branch at a question still gives way.
+- [An agent goes on answering while one of its branches stands at a question](../waiting-branch-gives-way/design.md) holds: an open branch at a question still gives way. Its line that a branch at rest keeps its threads is replaced by this design.
 
 ## Overlaps
 
@@ -159,6 +164,7 @@ none
 
 1. The tests, red on today's code.
 2. The change in `src/mod.tsx`, and the line of `src/CLAUDE.md` that says when a branch is released. After it, a post within 10 minutes finds its branch open.
+3. An idle branch gives its threads away, with its test first, and the lines of `src/CLAUDE.md` and `src/Precedent.md` that say when a holder gives way.
 
 ## Verification
 
@@ -169,13 +175,16 @@ In `tests/branch-end.test.ts`, with the test clock and no real wait:
 - A branch whose mods reload 4 minutes after its turn is released 6 minutes later. This is red today.
 - A branch that never got a message is still released 10 minutes after its start.
 - A branch with background work, with mail on its way, or with a turn open is still not released.
+- A label and a reply in the thread of an idle branch are refused until the writer reads the thread, and go through after it. This is red after step 2. In the thread of a branch with background work they stay refused after the read.
 - Each test there that expects a release at the end of a turn expects it 10 minutes later.
 
 ## Done when
 
 - `bun run check` passes with these tests, and the suite is not slower.
 - In a throwaway agent with branches on a real cmod, a second message within 10 minutes reaches the process that answered the first, with no start in its mail record.
+- There, another branch's reply in a thread the idle branch holds goes through after one read, and the first branch's next reply there is refused, because the thread is no longer its own.
 
 ## Revisions
 
 - 1: the first design.
+- 2: an idle branch gives its threads to a session that reads them. Revision 1 locked them for the 10 minutes.
