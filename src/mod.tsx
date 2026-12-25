@@ -584,8 +584,10 @@ export const totalrecall = defineMod({
       return found !== undefined && (await holders.find(list, channelKey(found.message.channel)))?.holder === session
     }
     const isBranch = (session: string): Promise<boolean> => parentOf(session).then((parent) => parent !== undefined, () => true)
+    const isIdle = (session: string): Promise<boolean> =>
+      sessions.get(SessionId.parse(session)).then(({ process }) => process?.status === 'ready' && !process.hasBackgroundWork, () => false)
     const yields = async (thread: string, list: string, session: string, { holder, at }: Found): Promise<boolean> =>
-      holder !== session && ((await statusOf(holder, at)) !== 'works' || ((await isBranch(holder)) && (await isOfProject(thread, list, session))))
+      holder !== session && ((await statusOf(holder, at)) !== 'works' || ((await isBranch(holder)) && ((await isIdle(holder)) || (await isOfProject(thread, list, session)))))
     const decideHere = async (call: BoardCall): Promise<BoardCallAnswer | undefined> => {
       const thread = threadIn(call)
       if (call.method !== 'inbox.items' && (thread === undefined || (call.method === 'thread' && !refused.has(thread)))) return undefined
