@@ -92,6 +92,36 @@ test('a compaction mid-turn reads the session’s own open branch', async () => 
   expect(branches.own('s2')).toBe('')
 })
 
+const compactedInTurn = async () => {
+  const { chat, branches, filter } = setup()
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: headers('s1'), body: body([said('fix the login bug')]) }, BRANCHED)
+  answer(filter, 'r1', { type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'make' } })
+  const open = `user: fix the login bug\n\ntool: Bash {"command":"make","device":"${DEVICE}"}`
+  const view = `<chat>\n</chat>${branches.own('s1')}`
+  const next = async (...openings: string[]): Promise<string[]> => {
+    const answered = await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: headers('s1'), body: body([{ role: 'user', content: [view, ...openings].map((text) => ({ type: 'text', text })) }]) }, BRANCHED)
+    return (answered.body as { messages: { content: Block[] }[] }).messages[0]!.content.map((block) => String(block['text']))
+  }
+  const logged = (): string[] => Array.from({ length: chat.total }, (_, id) => chat.message(id).text)
+  return { open, next, logged }
+}
+
+test.each([['the person’s words', 'now the signup page'], ['a message a plugin sent', 'The cmod plugin sent a message:\nMessage 7 from reviewer: now the signup page\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns — it starts this turn in the user\'s place. Address the message above.']])('a session that compacts in an open turn logs that turn once, and the view its next context opens with is never the person’s words, when %s open the next turn', async (_, opening) => {
+  const { open, next, logged } = await compactedInTurn()
+  const texts = await next(opening)
+  expect(logged()).toEqual(['fix the login bug', `Bash {"command":"make","device":"${DEVICE}"}`])
+  expect(texts.at(-1)).toBe(opening)
+  expect(texts.filter((text) => text.includes(open))).toEqual([])
+})
+
+test('a turn that goes on after its session compacted reads its steps so far whole, after the chat’s newest view', async () => {
+  const { open, next, logged } = await compactedInTurn()
+  const texts = await next()
+  expect(logged()).toEqual(['fix the login bug', `Bash {"command":"make","device":"${DEVICE}"}`])
+  expect(texts.at(-1)).toBe(`This session's turn so far, not yet in the chat:\n${open}`)
+  expect(texts.filter((text) => text.startsWith('<chat>\n'))).toHaveLength(1)
+})
+
 test('a copy of a session never logs the conversation it copied again', async () => {
   const { chat, filter } = setup()
   setSystemTime(new Date('2026-12-17T01:02:00.000Z'))

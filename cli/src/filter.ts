@@ -2,7 +2,7 @@ import type { Branches } from './branches.ts'
 import type { Chat } from './chat.ts'
 import type { Compactor } from './compactor.ts'
 import { Diagnostics, type Asked } from './diagnostics.ts'
-import { blocksOf, instructionsAt, isCompaction, isContext, itemsOf, opensContext, saidText, senderName, turnStart, type ApiMessage, type Item, type Sender } from './history.ts'
+import { blocksOf, instructionsAt, isCompaction, isContext, itemsOf, opensContext, opensTurn, openTurnIn, saidText, senderName, turnStart, type ApiMessage, type Item, type Sender } from './history.ts'
 import { arranged, listsOf, reminder, rulesOf, sentBefore, toolsRun } from './instructions.ts'
 import { LISTS, type List } from './lists.ts'
 import { Accumulator, type Block, type StreamEvent } from './pool.ts'
@@ -415,7 +415,8 @@ export class Filter {
     const ownPrompt = isEqual(prompt, own) ? [] : [reminder([OWN_PROMPT, ...own.map((block) => String(block['text']))])]
     const tools = ownTools(request.tools!, loadsOf(request.tools!, stateOf(messages, at, start)))
     const changes = front?.changes ?? []
-    const turn = start === at ? opening.filter((block) => !isContext(block) && !opensContext(block)) : blocksOf(messages[start]!)
+    const goesOn = !opensTurn(messages, start)
+    const turn = start === at ? opening.filter((block) => !isContext(block)).flatMap((block) => (!opensContext(block) ? [block] : goesOn ? openTurnIn(block) : [])) : blocksOf(messages[start]!)
     const rest = messages.slice(start === at && opensWithSystem ? at + 2 : start + 1)
     const places: Place[] = keptBlocks === 0 ? [] : [{ message: 0, block: keptBlocks - 1 }]
     if (view.marked >= 0) places.push({ message: 0, block: before.length + view.marked })

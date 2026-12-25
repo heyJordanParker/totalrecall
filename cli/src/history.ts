@@ -33,12 +33,19 @@ export const isContext = (block: Block): boolean => block.type === 'text' && CON
 
 const COMPACTION_TASK = 'Your task is to create a detailed summary of the conversation so far'
 const CONTINUED = /^\s*This session is being continued from a previous conversation/
-const VIEW = /^\s*<chat>\n[\s\S]*<\/chat>\s*$/
+export const OWN_TURN = "This session's turn so far, not yet in the chat:"
+const VIEW = new RegExp(`^\\s*<chat>\\n[\\s\\S]*</chat>\\s*(?:$|(?=${OWN_TURN}\\n))`)
+const OPEN_TURN = new RegExp(`</chat>\\n\\n(${OWN_TURN}\\n[\\s\\S]*)`)
 
 const isCompactionText = (block: Block): boolean =>
   block.type === 'text' && (textOf(block).includes(COMPACTION_TASK) || CONTINUED.test(textOf(block)) || VIEW.test(textOf(block)))
 
 export const opensContext = (block: Block): boolean => block.type === 'text' && (CONTINUED.test(textOf(block)) || VIEW.test(textOf(block)))
+
+export const openTurnIn = (block: Block): Block[] => {
+  const text = OPEN_TURN.exec(textOf(block))?.[1]
+  return text === undefined ? [] : [{ type: 'text', text }]
+}
 
 export const instructionsAt = (messages: readonly ApiMessage[]): number => {
   const opening = blocksOf(messages[0]!)
@@ -252,14 +259,12 @@ const isLoadedSkill = (blocks: readonly Block[]): boolean => {
   return typedCommand(blocks) === undefined && words.length > 0 && words.every((block) => SKILL.test(textOf(block)))
 }
 
-export const turnStart = (messages: readonly ApiMessage[]): number => {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index]!
-    const blocks = blocksOf(message)
-    if (blocks.some(isNotice) && endsTurn(messages, index)) return index
-    if (message.role !== 'user') continue
-    if (blocks.some((block) => block.type === 'tool_result') || isLoadedSkill(blocks)) continue
-    if (wordsOf(blocks).length > 0 || blocks.some((block) => block.type === 'image') || blocks.some((block) => block.type === 'text' && PLUGIN_PROMPT.test(textOf(block)))) return index
-  }
-  return 0
+export const opensTurn = (messages: readonly ApiMessage[], index: number): boolean => {
+  const message = messages[index]!
+  const blocks = blocksOf(message)
+  if (blocks.some(isNotice) && endsTurn(messages, index)) return true
+  if (message.role !== 'user' || blocks.some((block) => block.type === 'tool_result') || isLoadedSkill(blocks)) return false
+  return wordsOf(blocks).length > 0 || blocks.some((block) => block.type === 'image' || (block.type === 'text' && PLUGIN_PROMPT.test(textOf(block))))
 }
+
+export const turnStart = (messages: readonly ApiMessage[]): number => Math.max(0, messages.findLastIndex((_, index) => opensTurn(messages, index)))

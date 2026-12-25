@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.32]
+
+### Fixed
+- An agent no longer reads text as your words that you never wrote. When a session compacted before its turn was saved, the chat got its own view and that turn's steps a second time, as a message from you. A turn that goes on after a compaction still reads its steps so far whole.
+
 ## [0.12.31]
 
 ### Fixed
