@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import { Prompt, SessionId, sessions } from '../node_modules/@cmodjs/core/mod.js'
-import { cleanUp, clockOf, AGENT, records, released, setup, metadataOf, MAIL } from './kit.js'
+import { acted, cleanUp, clockOf, AGENT, records, released, setup, metadataOf, MAIL } from './kit.js'
 
 afterEach(cleanUp)
 
@@ -27,6 +27,35 @@ test('a child that answers a second message 6 minutes after the first is release
   await turnIn(tested, 'Ship the release notes')
   await pass(6)
   await turnIn(tested, 'Now the changelog')
+  await pass(9)
+  expect(released(tested)).toEqual([])
+  await pass(1)
+  expect(released(tested)).toEqual(['test-session'])
+})
+
+test('a child asks for one compaction once it passes 80% of the window, and stays open for 10 minutes after the turn that asked', async () => {
+  const saved = { name: 'totalrecall', interface: 'totalrecall/Filter', metadata: { session: 'test-session', history: 'user/claude' } }
+  const { tested } = setup({ branchOf: 'source', status: 'ready', processStartedAt: '2025-12-30T23:55:00.000Z', metadata: BRANCHED, saved, taken: saved })
+  tested.fakes.session.usage = (async () => ({ startedAt: Date.now(), context: { window: 1_000 }, rateLimits: [] })) as never
+  const pass = clockOf(tested)
+  await turnIn(tested, 'short')
+  await tested.settle()
+  expect(acted(tested, 'compact')).toEqual([])
+  await turnIn(tested, 'x'.repeat(4_000))
+  await turnIn(tested, 'go on')
+  await pass(9)
+  expect(acted(tested, 'compact')).toEqual(['test-session'])
+  expect(released(tested)).toEqual([])
+  await pass(1)
+  expect(released(tested)).toEqual(['test-session'])
+})
+
+test('a child that compacted after its last turn is released 10 minutes later, though Claude Code never ends the turn its /compact opened', async () => {
+  const { tested } = setup({ branchOf: 'source', status: 'ready', processStartedAt: '2025-12-30T23:55:00.000Z', metadata: BRANCHED })
+  const pass = clockOf(tested)
+  await turnIn(tested, 'Ship the release notes')
+  await tested.add({ type: Prompt, text: '/compact' })
+  await tested.compact()
   await pass(9)
   expect(released(tested)).toEqual([])
   await pass(1)
@@ -190,7 +219,7 @@ test('a child whose look hangs on a cmod call that never answers still ends at i
   const call = tested.fakes.cmod.call
   let isLooking = false
   tested.fakes.cmod.call = (async (request: { method: string }) => {
-    if (request.method === 'cmod:turns' && isLooking) {
+    if (request.method.includes('mail') && isLooking) {
       isLooking = false
       return new Promise(() => undefined)
     }

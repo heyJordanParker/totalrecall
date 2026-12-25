@@ -728,15 +728,9 @@ export const totalrecall = defineMod({
       if (!waiting) await sessions.current.release().catch(() => undefined)
     }
 
-    const hasOwnTurnOpen = async (process: Session['process']): Promise<boolean> => {
-      const turn = await openTurn()
-      return process !== undefined && turn !== undefined && turn.openedAt >= process.startedAt
-    }
-
     const endUnused = async (): Promise<void> => {
       if ((await branchParent()) === undefined) return
-      const { process } = await sessions.get(sessions.current.id)
-      if (process !== undefined && process.status !== 'running' && !process.hasBackgroundWork && !(await hasOwnTurnOpen(process))) await endBranch()
+      if (await isIdle(String(sessions.current.id))) await endBranch()
     }
     let nextLook: { stop(): void } | undefined
     const lookAgain = (ms: number): void => {
@@ -758,7 +752,6 @@ export const totalrecall = defineMod({
     let asked: { readonly context: number; readonly at: number } | undefined
     sessions.current.onTurnEnd(async (turn) => {
       lookAgain(IDLE_MS)
-      if ((await branchParent()) !== undefined) return
       if (kept !== undefined) {
         const { session, held } = kept
         void held.then((names) => release(session, names, session), () => undefined)
