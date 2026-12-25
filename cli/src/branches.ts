@@ -1,6 +1,7 @@
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Chat, Entry } from './chat.ts'
+import { OWN_TURN } from './history.ts'
 
 export const STALE_MS = 60 * 60 * 1000
 const NAME_CHARACTERS = 80
@@ -91,6 +92,6 @@ export class Branches {
   own(session: string): string {
     const branch = this.open.get(session)
     if (branch === undefined) return ''
-    return `\n\nThis session's turn so far, not yet in the chat:\n${stepText(branch.steps)}`
+    return `\n\n${OWN_TURN}\n${stepText(branch.steps)}`
   }
 }

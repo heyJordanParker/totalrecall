@@ -33,12 +33,19 @@ export const isContext = (block: Block): boolean => block.type === 'text' && CON
 
 const COMPACTION_TASK = 'Your task is to create a detailed summary of the conversation so far'
 const CONTINUED = /^\s*This session is being continued from a previous conversation/
-const VIEW = /^\s*<chat>\n[\s\S]*<\/chat>\s*$/
+export const OWN_TURN = "This session's turn so far, not yet in the chat:"
+const VIEW = new RegExp(`^\\s*<chat>\\n[\\s\\S]*</chat>\\s*(?:$|(?=${OWN_TURN}\\n))`)
+const OPEN_TURN = new RegExp(`</chat>\\n\\n(${OWN_TURN}\\n[\\s\\S]*)`)
 
 const isCompactionText = (block: Block): boolean =>
   block.type === 'text' && (textOf(block).includes(COMPACTION_TASK) || CONTINUED.test(textOf(block)) || VIEW.test(textOf(block)))
 
 export const opensContext = (block: Block): boolean => block.type === 'text' && (CONTINUED.test(textOf(block)) || VIEW.test(textOf(block)))
+
+export const openTurnIn = (block: Block): Block[] => {
+  const text = OPEN_TURN.exec(textOf(block))?.[1]
+  return text === undefined ? [] : [{ type: 'text', text }]
+}
 
 export const instructionsAt = (messages: readonly ApiMessage[]): number => {
   const opening = blocksOf(messages[0]!)
