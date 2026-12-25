@@ -758,7 +758,6 @@ export const totalrecall = defineMod({
     let asked: { readonly context: number; readonly at: number } | undefined
     sessions.current.onTurnEnd(async (turn) => {
       lookAgain(IDLE_MS)
-      if ((await branchParent()) !== undefined) return
       if (kept !== undefined) {
         const { session, held } = kept
         void held.then((names) => release(session, names, session), () => undefined)

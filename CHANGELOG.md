@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.31]
+
+### Fixed
+- An agent with branches answers a post in a long conversation sooner. A branch never compacted, so its conversation kept growing, and each step of an answer waited up to 5 seconds for the upload. Now a branch compacts past 80% of its window, as every other session with recall does.
+
 ## [0.12.30]
 
 ### Changed
