@@ -41,7 +41,7 @@ At the end of a turn, a session with recall is measured and asks for a compactio
 
 ## Solution
 
-A branch is measured at the end of each turn like every other session with recall. The early return goes.
+A branch is measured at the end of each turn like every other session with recall. The early return goes. A branch closes by the status cmod gives its process, no longer by whether a turn is open.
 
 ## User's perspective
 
@@ -58,14 +58,15 @@ None changes.
 a session with recall, at the end of a turn
 ├── a branch
 │   ├── restarts its 10 minutes                 as today
-│   └── past 80% of the window                + asks cmod to compact it
+│   ├── past 80% of the window                + asks cmod to compact it
+│   └── 10 minutes after its last turn        ~ closes once cmod says it is ready, with no work
 └── any other session                           asks past 80%, as today
 ```
 
 1. **One Precedent?** Yes, UniiChat, whose turn always starts from the view. The compaction is how Claude Code gets there.
 2. **Does it still hold?** Yes. A branch leaves UniiChat's way only where answering several conversations at once needs it, and this does not.
 3. **From first principles:** a branch is a session with recall, and its conversation grows the same way.
-4. **Does today's Architecture support it?** Yes. The change deletes a line.
+4. **Does today's Architecture support it?** Yes. The change deletes a line and a second check of whether a branch works.
 5. **One call per action?** Yes, `compact()`.
 
 ### How the mod does it
@@ -74,6 +75,7 @@ a session with recall, at the end of a turn
 - The lines after it that give back a session's conversations do nothing in a branch, because only a session that hands out mail reads them.
 - The compaction starts right after the turn, and the 10 minutes start at the end of the last turn, so the branch is open while it compacts.
 - The time between two requests stays 11 minutes, as in every session.
+- Claude Code opens a turn for `/compact` and never ends it. `endUnused` counted an open turn as work, so a branch that compacted after its last message would never have closed. It now asks `isIdle`, the check the Board threads use: the process is ready and has no background work. `hasOwnTurnOpen` goes.
 
 Rejected: a smaller limit for branches. It would be a second rule for the same thing.
 
@@ -132,7 +134,7 @@ none
 ## Plan
 
 1. The test, red on today's code.
-2. The line goes from `src/mod.tsx`.
+2. The line goes from `src/mod.tsx`, and `endUnused` asks `isIdle`.
 3. The line of `src/CLAUDE.md` about the compaction says that a branch does it too, and `CHANGELOG.md` gets a line.
 
 ## Verification
@@ -140,6 +142,7 @@ none
 In `tests/branch-end.test.ts`, on the test clock and with no real wait:
 
 - A branch past 80% of its window asks for one compaction, and one below it asks for none. This is red today, with 0 requests where 1 is expected. With the line gone, it and the 185 other tests of the mod pass.
+- A branch that compacted after its last turn closes 10 minutes after that turn.
 - The tests there about a branch's 10 minutes still pass.
 
 In a real branch with a small window, or one filled past the limit: its next context starts from the chat's view, and it answers the next post in the same conversation.
@@ -152,3 +155,4 @@ In a real branch with a small window, or one filled past the limit: its next con
 ## Revisions
 
 - 1: the first design.
+- 2: a branch closes by its process's status, because the turn `/compact` opens never ends. The live check of the build found it.
