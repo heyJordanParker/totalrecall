@@ -3,12 +3,27 @@
 - A person can turn recall on or off in one session.
 - A person can keep one history for every session, for one agent, for one agent in one project, or for one agent on one computer.
 - A person can set the recall an agent's sessions start with in that agent's file.
+- A person can change the recall of a session they are not in.
 - A person can give several agents one shared history.
+- A person can have a session go on as another agent, in that agent's history.
+- A person can go on with a history on any of their computers.
+- A person can bring what a session already said into the history.
+- A person can clear a session and keep its history.
 - A person can have each project's Board threads, and each other conversation with a session, answered in one branch, while the session goes on.
 - A person can keep a branch open after its answer, until they close it.
 - A person can talk to an agent as one agent, however many branches it runs.
 - A person can work on without the session's context ever filling up.
+- A person can read why recall failed in a session.
+- A person can see how much of recall's input came from the cache.
+- An agent can remember everything its history holds.
 - An agent can read any earlier message whole.
+- An agent can see the pictures and PDFs of an earlier message.
 - An agent can read a subagent's whole conversation.
+- An agent can read what an open branch did so far.
 - An agent can read when a message was sent.
+- An agent can tell who said each message.
+- An agent can tell which computer and folder each step ran in.
+- An agent can see the Board threads that are its own to answer.
+- An agent can hand its words to the branch that works on a thread.
+- An agent can take over a thread another branch no longer works on.
 - A mod author can show whether a session has recall.

@@ -162,6 +162,74 @@ test('the thread of a branch that stays open for its background work stays with 
   expect(await labelThenReply(asked, 'two')).toEqual([HAND_OVER, HAND_OVER])
 })
 
+const [BEFORE, SINCE] = ['2025-12-31T23:00:00.000Z', '2026-01-01T00:01:00.000Z']
+const mailOf = (thread: string, fields: object = { deliveredAt: SINCE }) => ({ ...(posted(8, thread, 'Is this past due?') as object), session: 'one', context: { tasks: [thread] }, ...fields })
+const atWork = ({ prompt = 'Look at shop-1', mail = [], hasBackgroundWork = false }: { prompt?: string; mail?: object[]; hasBackgroundWork?: boolean } = {}) =>
+  agent({
+    sessions: [{ id: 'one', isRunning: true, process: { ...IDLE.process, status: 'running', hasBackgroundWork }, messages: [{ type: Prompt, text: prompt }] }, { id: 'two', isRunning: true }],
+    stored: documents({ 'php-1': 'one' }, BEFORE),
+    mail,
+  })
+
+test.each([
+  ['two', 'nothing in it', []],
+  ['test-session', 'nothing in it', []],
+  ['two', 'only a mail from before it', [mailOf('php-1', { deliveredAt: BEFORE }), mailOf('shop-1')]],
+  ['two', 'only a mail that never reached it', [mailOf('php-1', { failure: 'refused' }), mailOf('php-1', { discarded: 'twice' })]],
+  ['two', 'only a mail it sent', [mailOf('php-1', { session: 'three', from: 'one' })]],
+])('a thread whose branch is in a turn about something else goes to %s once it reads the thread, with %s about the thread, and the branch’s next write there is refused', async (writer, _, mail) => {
+  const { asked, holders } = atWork({ mail })
+  expect(await labelThenReply(asked, writer)).toEqual([READ_FIRST, READ_FIRST])
+  expect(await read(asked, writer)).toBeUndefined()
+  expect(await labelThenReply(asked, writer)).toEqual([undefined, undefined])
+  expect(holders()['php-1']).toBe(writer)
+  expect(await asked('one', 'reply', 'php-1', { text: 'I go on.' })).toEqual(REFUSED)
+})
+
+test.each([
+  ['whose prompt names the thread', { prompt: 'Look at php-1' }],
+  ['that got a mail of the thread since it opened', { mail: [mailOf('php-1')] }],
+  ['with a mail of the thread on its way', { mail: [mailOf('php-1', {})] }],
+  ['with background work', { hasBackgroundWork: true }],
+])('a thread stays with its branch in a turn %s, also after a read', async (_, one) => {
+  const { asked } = atWork(one)
+  expect(await labelThenReply(asked, 'two')).toEqual([HAND_OVER, HAND_OVER])
+  await read(asked, 'two')
+  expect(await labelThenReply(asked, 'two')).toEqual([HAND_OVER, HAND_OVER])
+})
+
+test.each(['turn', 'mail'])('a branch whose %s cmod does not answer for keeps its thread, also after a read', async (question) => {
+  const { asked, sessionOf } = atWork()
+  await sessionOf('two')
+  records({ one: { [question]: async () => Promise.reject(new Error('cmod does not answer')) } })
+  expect(await labelThenReply(asked, 'two')).toEqual([HAND_OVER, HAND_OVER])
+  await read(asked, 'two')
+  expect(await labelThenReply(asked, 'two')).toEqual([HAND_OVER, HAND_OVER])
+})
+
+test('a branch that took a thread in an earlier turn and writes there again in this one keeps it, also after a read', async () => {
+  const { asked, sessionOf } = atWork()
+  await (await sessionOf('one')).add({ type: Prompt, text: 'Look at shop-1' })
+  setSystemTime(new Date(SINCE))
+  expect(await asked('one', 'reply', 'php-1', { text: 'This one waits on the shop.' })).toBeUndefined()
+  expect(await labelThenReply(asked, 'two')).toEqual([HAND_OVER, HAND_OVER])
+  await read(asked, 'two')
+  expect(await labelThenReply(asked, 'two')).toEqual([HAND_OVER, HAND_OVER])
+})
+
+test('a branch stores its write in its own thread once a turn, and a read of it never', async () => {
+  const { stored, asked, sessionOf } = atWork()
+  await (await sessionOf('one')).add({ type: Prompt, text: 'Look at shop-1' })
+  setSystemTime(new Date(SINCE))
+  let writes = 0
+  const { put } = stored.methods
+  stored.methods.put = async (...given) => ((writes += 1), put(...given))
+  await read(asked, 'one')
+  expect(writes).toBe(0)
+  await labelThenReply(asked, 'one')
+  expect(writes).toBe(1)
+})
+
 const WAITING = { isRunning: true, process: { pid: 4343, startedAt: '2025-12-31T00:00:00.000Z', status: 'waiting', hasBackgroundWork: false } }
 
 test.each(['two', 'test-session'])('a thread whose branch stands at a question goes to %s once it reads the thread, and the branch’s next write there is refused after the answer', async (writer) => {

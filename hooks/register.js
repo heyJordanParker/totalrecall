@@ -9145,7 +9145,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C0IwHn/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IZyp1S/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -9163,7 +9163,7 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C0IwHn/release/src/holder.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IZyp1S/release/src/holder.ts
 class TwoChats extends Error {
 }
 var holderOf = async (devices, reach) => {
@@ -9188,7 +9188,7 @@ var holderOf = async (devices, reach) => {
   return first;
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C0IwHn/release/src/holders.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IZyp1S/release/src/holders.ts
 var DATABASE = "mod:totalrecall";
 var REVISIONS_KEPT = 10;
 var foundIn = (stored) => stored === null ? undefined : { ...stored.body, stored };
@@ -9260,10 +9260,10 @@ var storedHolders = () => {
   };
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C0IwHn/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IZyp1S/release/src/state.ts
 var initialState = { session: { conversations: {} } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C0IwHn/release/src/threads.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IZyp1S/release/src/threads.ts
 var HEARD = /^(inbox\.items|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/;
 var channelKey = (channel) => `#${channel}`;
 var isThread = (name) => name.startsWith("th_");
@@ -9294,7 +9294,7 @@ var decide = (call, holders, main, yielding) => {
   return { refuse: `${holder === main ? "your main session" : "another branch of you"} works on #${thread}. Hand it your words: cmod sessions send ${holder} "<your words>"` };
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C0IwHn/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IZyp1S/release/src/mod.tsx
 var NAME = "totalrecall";
 var FILTER = "totalrecall/Filter";
 var COMPACT_AT = 0.8;
@@ -9881,7 +9881,25 @@ var totalrecall = defineMod({
     };
     const isBranch = (session) => parentOf(session).then((parent) => parent !== undefined, () => true);
     const isIdle = (session) => sessions.get(SessionId.parse(session)).then(({ process }) => process?.status === "ready" && !process.hasBackgroundWork, () => false);
-    const yields = async (thread, list, session, { holder, at }) => holder !== session && (await statusOf(holder, at) !== "works" || await isBranch(holder) && (await isIdle(holder) || await isOfProject(thread, list, session)));
+    const isElsewhere = async (thread, { holder, at }) => {
+      const session = await sessions.get(SessionId.parse(holder));
+      const turn = session.process?.hasBackgroundWork === false ? await session.turn() : undefined;
+      if (turn === undefined || turn.prompt.text.includes(thread))
+        return false;
+      const isInTurn = (time) => Date.parse(time) >= Date.parse(turn.openedAt);
+      if (isInTurn(at))
+        return false;
+      const mail = await session.mail();
+      return !mail.some((each) => each.session === holder && each.context.tasks.includes(thread) && each.failure === undefined && each.discarded === undefined && (each.deliveredAt === undefined || isInTurn(each.deliveredAt)));
+    };
+    const yields = async (thread, list, session, found) => {
+      const { holder, at } = found;
+      if (holder === session)
+        return false;
+      if (await statusOf(holder, at) !== "works")
+        return true;
+      return await isBranch(holder) && (await isIdle(holder) || await isOfProject(thread, list, session) || await isElsewhere(thread, found).catch(() => false));
+    };
     const decideHere = async (call) => {
       const thread = threadIn(call);
       if (call.method !== "inbox.items" && (thread === undefined || call.method === "thread" && !refused.has(thread)))
@@ -9906,7 +9924,8 @@ var totalrecall = defineMod({
           }
           if (holder === session)
             forget(thread);
-          if (decision === undefined || !("takes" in decision))
+          const isFirstOfTurn = holder === session && call.method !== "thread" && !await isOpenSince(found?.at);
+          if (!isFirstOfTurn && (decision === undefined || !("takes" in decision)))
             return;
           held?.set(thread, session);
           if (await holders.take(list, thread, found, session)) {
@@ -10127,7 +10146,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-C0IwHn/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IZyp1S/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

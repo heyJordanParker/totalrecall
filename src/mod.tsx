@@ -587,8 +587,21 @@ export const totalrecall = defineMod({
     const isBranch = (session: string): Promise<boolean> => parentOf(session).then((parent) => parent !== undefined, () => true)
     const isIdle = (session: string): Promise<boolean> =>
       sessions.get(SessionId.parse(session)).then(({ process }) => process?.status === 'ready' && !process.hasBackgroundWork, () => false)
-    const yields = async (thread: string, list: string, session: string, { holder, at }: Found): Promise<boolean> =>
-      holder !== session && ((await statusOf(holder, at)) !== 'works' || ((await isBranch(holder)) && ((await isIdle(holder)) || (await isOfProject(thread, list, session)))))
+    const isElsewhere = async (thread: string, { holder, at }: Found): Promise<boolean> => {
+      const session = await sessions.get(SessionId.parse(holder))
+      const turn = session.process?.hasBackgroundWork === false ? await session.turn() : undefined
+      if (turn === undefined || turn.prompt.text.includes(thread)) return false
+      const isInTurn = (time: string): boolean => Date.parse(time) >= Date.parse(turn.openedAt)
+      if (isInTurn(at)) return false
+      const mail = await session.mail()
+      return !mail.some((each) => each.session === holder && each.context.tasks.includes(thread) && each.failure === undefined && each.discarded === undefined && (each.deliveredAt === undefined || isInTurn(each.deliveredAt)))
+    }
+    const yields = async (thread: string, list: string, session: string, found: Found): Promise<boolean> => {
+      const { holder, at } = found
+      if (holder === session) return false
+      if ((await statusOf(holder, at)) !== 'works') return true
+      return (await isBranch(holder)) && ((await isIdle(holder)) || (await isOfProject(thread, list, session)) || (await isElsewhere(thread, found).catch(() => false)))
+    }
     const decideHere = async (call: BoardCall): Promise<BoardCallAnswer | undefined> => {
       const thread = threadIn(call)
       if (call.method !== 'inbox.items' && (thread === undefined || (call.method === 'thread' && !refused.has(thread)))) return undefined
@@ -610,7 +623,8 @@ export const totalrecall = defineMod({
             return decision
           }
           if (holder === session) forget(thread)
-          if (decision === undefined || !('takes' in decision)) return undefined
+          const isFirstOfTurn = holder === session && call.method !== 'thread' && !(await isOpenSince(found?.at))
+          if (!isFirstOfTurn && (decision === undefined || !('takes' in decision))) return undefined
           held?.set(thread, session)
           if (await holders.take(list, thread, found, session)) {
             forget(thread)
