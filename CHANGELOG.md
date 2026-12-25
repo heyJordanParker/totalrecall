@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.28]
+
+### Changed
+- An agent with branches answers the next message of a conversation sooner. A branch stays open for 10 minutes after its last turn, and a message in that time starts there at once. Before, the branch closed with its answer, and the next message waited about a minute for it to open again. An open branch takes 220 to 460 MB of memory in that time.
+
 ## [0.12.27]
 
 ### Fixed
