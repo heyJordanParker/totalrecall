@@ -3,7 +3,7 @@ import type { BoardCall } from '../node_modules/@cmodjs/core/mod.js'
 export type Holders = Readonly<Record<string, string>>
 export type Decision = { readonly refuse: string } | { readonly takes: string } | { readonly lists: (thread: string) => boolean } | undefined
 
-export const HEARD = /^(inbox\.items|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/
+export const WRITES = /^(reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/
 
 export const channelKey = (channel: string): string => `#${channel}`
 

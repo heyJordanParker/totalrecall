@@ -9145,7 +9145,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IZyp1S/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ZPbt0q/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -9163,7 +9163,7 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IZyp1S/release/src/holder.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ZPbt0q/release/src/holder.ts
 class TwoChats extends Error {
 }
 var holderOf = async (devices, reach) => {
@@ -9188,7 +9188,7 @@ var holderOf = async (devices, reach) => {
   return first;
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IZyp1S/release/src/holders.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ZPbt0q/release/src/holders.ts
 var DATABASE = "mod:totalrecall";
 var REVISIONS_KEPT = 10;
 var foundIn = (stored) => stored === null ? undefined : { ...stored.body, stored };
@@ -9260,11 +9260,11 @@ var storedHolders = () => {
   };
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IZyp1S/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ZPbt0q/release/src/state.ts
 var initialState = { session: { conversations: {} } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IZyp1S/release/src/threads.ts
-var HEARD = /^(inbox\.items|reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/;
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ZPbt0q/release/src/threads.ts
+var WRITES = /^(reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/;
 var channelKey = (channel) => `#${channel}`;
 var isThread = (name) => name.startsWith("th_");
 var threadOf = (id) => /^th_[a-z2-7]{12}/.exec(id)?.[0] ?? id;
@@ -9294,7 +9294,7 @@ var decide = (call, holders, main, yielding) => {
   return { refuse: `${holder === main ? "your main session" : "another branch of you"} works on #${thread}. Hand it your words: cmod sessions send ${holder} "<your words>"` };
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IZyp1S/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ZPbt0q/release/src/mod.tsx
 var NAME = "totalrecall";
 var FILTER = "totalrecall/Filter";
 var COMPACT_AT = 0.8;
@@ -9305,6 +9305,7 @@ var FILTER_SECONDS = 30;
 var VIEW_WAITS_MS = 120000;
 var REPLY_WAITS_MS = 1000;
 var PULL_MS = 250;
+var DECISION_MS = 1e4;
 var RETRY_MS = [1000, 2000, 4000, 8000, 16000, 30000];
 var MEMORIES = ["global", "user", "project", "local"];
 var LINES = ["linear", "branched"];
@@ -9449,8 +9450,8 @@ var totalrecall = defineMod({
         }, (error) => mod.log(`recall keeps each agent's settings from before an agent file changed, as reading the agent files failed: ${String(error)}`, { level: "warning" }));
       });
     };
-    const agentRecall = () => {
-      const type = own().agent ?? sessions.current.agentType;
+    const agentRecall = (entry = own()) => {
+      const type = entry.agent ?? sessions.current.agentType;
       if (type === undefined)
         return Promise.resolve({});
       watchAgents();
@@ -9464,12 +9465,19 @@ var totalrecall = defineMod({
     let computer;
     const computerOf = async () => computer ??= (await device.read()).name;
     const deviceOf = async () => `${await computerOf()}:${sessions.current.cwd}`;
+    const settingIn = (entry, agent) => {
+      const memory = entry.memory ?? agent.memory;
+      return { memory: memory === "off" ? undefined : memory, team: entry.team ?? agent.team, isBranched: (entry.history ?? agent.history) === "branched" };
+    };
     const memoryOf = async () => {
       const agent = await agentRecall();
-      const memory = own().memory ?? agent.memory;
-      return { memory: memory === "off" ? undefined : memory, team: own().team ?? agent.team, isBranched: (own().history ?? agent.history) === "branched" };
+      return settingIn(own(), agent);
     };
     const storedEntry = async () => ({ ...own(), ...recallIn((await sessions.get(sessions.current.id)).metadata[NAME]) });
+    const storedMemory = async () => {
+      const entry = await storedEntry();
+      return settingIn(entry, await agentRecall(entry));
+    };
     const historyOf = async (memory, team) => {
       if (memory === "global")
         return "everything";
@@ -9572,7 +9580,6 @@ var totalrecall = defineMod({
       show(now);
     };
     const pass = async (trigger) => {
-      readAhead().catch((error) => mod.log(`the next message reads again which branch answers it: ${messageOf2(error)}`, { level: "warning" }));
       const choice = wantedChat().then((wanted) => {
         chosen = wanted;
         addTools();
@@ -9600,6 +9607,7 @@ var totalrecall = defineMod({
     let failures = 0;
     let problem;
     const reconcile = (trigger) => {
+      readyBoard().catch((error) => mod.log(`the next message reads again which branch answers it: ${messageOf2(error)}`, { level: "warning" }));
       rest?.stop();
       rest = undefined;
       if (isTrying) {
@@ -9848,12 +9856,14 @@ var totalrecall = defineMod({
         })), name);
       }
     };
-    const hasBranches = async () => {
-      const { memory, isBranched } = await memoryOf();
+    const hasBranches = async (settingOf = memoryOf) => {
+      const { memory, isBranched } = await settingOf();
       return memory !== undefined && isBranched;
     };
-    const readAhead = async () => {
-      if (await hasBranches() && await branchParent() === undefined)
+    const readyBoard = async () => {
+      const isBranched = await hasBranches() || hearing?.onFailure === "refuse" && await hasBranches(storedMemory);
+      hearBoard(isBranched ? "refuse" : "pass");
+      if (isBranched && await branchParent() === undefined)
         await heldHere();
     };
     const inboxOf = async (query, isListed) => {
@@ -9939,12 +9949,24 @@ var totalrecall = defineMod({
     };
     const decideCall = async (call) => await hasBranches() ? decideHere(call).catch((error) => ({ refuse: `total recall could not read which session works there: ${messageOf2(error)}` })) : undefined;
     let hearing;
-    const hearBoard = () => {
-      const session = String(sessions.current.id);
-      if (hearing?.session === session)
+    const hearBoard = (onFailure = hearing?.onFailure ?? "refuse") => {
+      const { id } = sessions.current;
+      const session = String(id);
+      const before = hearing;
+      if (before?.session === session && before.onFailure === onFailure)
         return;
-      hearing?.calls.remove();
-      hearing = { session, calls: board.beforeCall({ method: HEARD, session: sessions.current.id }, decideCall) };
+      const writes = board.beforeCall({ method: WRITES, session: id }, decideCall, { onFailure });
+      if (before?.session === session) {
+        hearing = { ...before, onFailure, writes };
+        if (onFailure === "pass")
+          before.writes.remove();
+        else
+          Promise.resolve(writes.ready).then(() => mod.after(DECISION_MS, () => before.writes.remove()));
+        return;
+      }
+      hearing = { session, onFailure, writes, lists: board.beforeCall({ method: "inbox.items", session: id }, decideCall) };
+      before?.writes.remove();
+      before?.lists.remove();
       for (const [thread, reads] of refused) {
         reads.remove();
         refused.set(thread, hearReads(thread));
@@ -10146,7 +10168,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-IZyp1S/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-ZPbt0q/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
