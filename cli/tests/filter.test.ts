@@ -837,6 +837,19 @@ test('a list whose first words Claude Code changed is named as missing after a t
   expect(lines).toEqual(['main', 'alone'].map((session) => `totalrecall: found no list of Skills in what Claude Code sent session ${session}`))
 })
 
+test('a list of tools Claude Code sends after it wrote the summary itself, in its other words and behind the tools loaded before, stands before the view and is not called missing', async () => {
+  const ask = branching()
+  const loaded = 'The following tools were loaded earlier in this conversation, but their schemas are no longer in your context. The tools are:\nTaskStop'
+  const list = 'The following deferred tools are available via ToolSearch. Their schemas are NOT loaded:\nCronList: Lists jobs.\nTaskStop'
+  const logged = jest.spyOn(console, 'error').mockImplementation(() => {})
+  const sent = await ask('main', begun(...sentLater(loaded, list, EVERY[1]!)), 'main', true, toolsNamed('Bash', 'ToolSearch'))
+  const lines = logged.mock.calls
+  logged.mockRestore()
+  expect(sent.front).toEqual([shownFiles(RULES), shown(list), shown(EVERY[1]!)])
+  expect(sent.after).toEqual([])
+  expect(lines).toEqual([])
+})
+
 test('a new branch is told of a missing list only after a tool ran in a turn of its own', async () => {
   const ask = branching()
   const logged = jest.spyOn(console, 'error').mockImplementation(() => {})

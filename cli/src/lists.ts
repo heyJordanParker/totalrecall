@@ -2,7 +2,7 @@ export type List = { readonly name: string; readonly tool?: string; readonly ope
 
 const SKILLS: List = { name: 'Skills', tool: 'Skill', opens: /^The following skills are available for use/, changes: /^(?!)/, entries: /\n(?=- \S[^\n]*?: )/, named: /^- (.+?): / }
 const AGENTS: List = { name: 'agents', tool: 'Agent', opens: /^Available agent types for/, changes: /^(?:New agent types are now available|The following agent types are no longer available)/, entries: SKILLS.entries, named: SKILLS.named }
-const TOOLS: List = { name: 'tools to load', tool: 'ToolSearch', opens: /^The following deferred tools are now available/, changes: /^(?:The following (?:tools just became|(?:deferred )?tools are no longer) available|\d+ deferred tools? (?:is|are) available again)/, entries: /\n/, named: /^([\w-]+)/ }
+const TOOLS: List = { name: 'tools to load', tool: 'ToolSearch', opens: /^The following deferred tools are (?:now )?available/, changes: /^(?:The following (?:tools just became|(?:deferred )?tools are no longer) available|\d+ deferred tools? (?:is|are) available again)/, entries: /\n/, named: /^([\w-]+)/ }
 const SERVERS: List = { name: 'MCP server instructions', opens: /^# MCP Server Instructions\n/, changes: /^The following MCP servers have disconnected/, entries: /\n\n(?=## )/, named: /^## ([^\n]+)/ }
 export const LISTS: readonly List[] = [TOOLS, AGENTS, SERVERS, SKILLS]
 

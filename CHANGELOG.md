@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.35]
+
+### Fixed
+- An agent with recall reads which tools it can load in every turn again. The list was missing once Claude Code had written the summary of a compaction itself, in a session that had loaded a tool before. Claude Code opens the list in other words then, and totalrecall took it for no list.
+
 ## [0.12.34]
 
 ### Fixed
