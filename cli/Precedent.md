@@ -15,9 +15,9 @@ The program copies UniiChat, as the mod's [Precedent](../src/Precedent.md) says.
   whole block before the first such line, as UniiChat's ends the last summarized one <- UniiChat's chat has one
   user, and here branches and agents write to one chat at once, so a turn would wait for work that
   is not its own.
-- Deviation: the tools, the instruction files, and the lists before the view are one
-  text the program keeps for an agent, also through a /compact, and an agent's branches share one
-  system prompt on each model. What differs in a turn follows the view, until another text would
+- Deviation: the tools, the instruction files, the lists, and the notes of a session without
+  branches before the view are one text the program keeps for an agent, also through a /compact,
+  and an agent's branches share one system prompt on each model. What differs in a turn follows the view, until another text would
   have saved as much as writing the prompt again costs <- UniiChat has one session, never empties
   it, and writes its one text itself.
 - Deviation: a turn's view has a block for each 8 lines, where UniiChat has 4 <- the cache finds the

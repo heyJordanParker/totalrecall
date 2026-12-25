@@ -1,5 +1,5 @@
 import { afterEach, expect, jest, setSystemTime, test } from 'bun:test'
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Chat } from '../src/chat.ts'
@@ -518,6 +518,7 @@ const MAILED = 'Note from the cmod plugin, not from the user:\n<cmod-message id=
 const SURFACED = { type: 'text', text: 'The cmod plugin sent a message:\nMessage 7: Ship it.\n\nThis is how Claude Code surfaces a prompt a plugin submits between turns, and it starts this turn in the user’s place.' }
 const EMPTIED = { role: 'user', content: [{ type: 'text', text: '<chat>\n0+1|user: say hi\n</chat>' }] }
 const STATUS = '# gitStatus\nOn branch main'
+const ended = (note: string, replaced = ''): string => String(reminder(`These notes before the chat no longer hold${replaced}:\n- ${note}`)['text'])
 const alone = (ask: ReturnType<typeof branching>, messages: readonly unknown[]) => ask('main', messages, 'main', false)
 const beforeEmptying = [...started({ context: [STATUS], hooks: LISTS }), typed('next')]
 const mailedAfterEmptying = [EMPTIED, { role: 'user', content: [reminder(MAILED), { type: 'text', text: shownFiles(RULES) }, reminder(STATUS), SURFACED] }]
@@ -528,11 +529,66 @@ test('a session without branches keeps its files, lists, and notes before the ch
   expect(before.front).toEqual([shownFiles(RULES), ...LISTS.split('\n\nWhile')[0]!.split(/\n\n(?=Available|The following skills)/).map((list) => String(reminder(list)['text'])), String(reminder(STATUS)['text']), 'While auto mode is active:\n\nKeep going.'])
   expect(before.after).toEqual([])
   const mailed = await alone(ask, mailedAfterEmptying)
-  expect(mailed.front).toEqual(before.front.slice(0, -1))
+  expect(mailed.front).toEqual(before.front)
   expect(mailed.after).toEqual([String(reminder(MAILED)['text'])])
   const later = await alone(ask, [...mailedAfterEmptying, ANSWERED, { role: 'system', content: [{ type: 'text', text: LISTS }] }, typed('next')])
   expect(later.front).toEqual(mailed.front)
   expect(later.after).toEqual([])
+  const withoutMode = await alone(ask, [...mailedAfterEmptying, ANSWERED, { role: 'system', content: [{ type: 'text', text: LISTS.split('\n\nWhile')[0] }] }, typed('next')])
+  expect(withoutMode).toMatchObject({ front: before.front, after: [ended('While auto mode is active:')] })
+})
+
+const CHANGED = `${STATUS}\n?? notes.md`
+const emptiedWith = (...notes: string[]) => [EMPTIED, typed('next', { type: 'text', text: shownFiles(RULES) }, ...notes.map(reminder))]
+
+test('a git status that changed at a /compact follows the chat of a session without branches, and the text before the chat stays as it was', async () => {
+  const ask = branching()
+  const before = await alone(ask, [...started({ context: [STATUS], hooks: '' }), typed('next')])
+  const { front, after } = await alone(ask, emptiedWith(CHANGED))
+  expect(front).toEqual(before.front)
+  expect(after).toEqual([ended('# gitStatus', ', and what replaces them follows'), String(reminder(CHANGED)['text'])])
+})
+
+test('a note that is gone after a /compact stays before the chat, and one line after it says that it no longer holds', async () => {
+  const ask = branching()
+  const before = await alone(ask, [...started({ context: [STATUS, modNote('Keep it short.')], hooks: '' }), typed('next')])
+  const { front, after } = await alone(ask, emptiedWith(STATUS))
+  expect(front).toEqual(before.front)
+  expect(after).toEqual([ended('<style_mod>')])
+})
+
+test('a start saved before it held notes takes them from the next turn, and keeps its files', async () => {
+  const { folder, filter } = setup()
+  await alone(branching(filter), [...started({ context: [STATUS], hooks: '' }), typed('next')])
+  const path = join(folder, 'sessions', readdirSync(join(folder, 'sessions')).find((file) => file.endsWith('.shared'))!)
+  const { notes, ...shared } = JSON.parse(readFileSync(path, 'utf8')).shared
+  expect(notes).toEqual([String(reminder(STATUS)['text'])])
+  writeFileSync(path, JSON.stringify({ shared, others: [] }))
+  const ask = branching(restarted(folder))
+  const next = [EMPTIED, typed('next', { type: 'text', text: shownFiles(EDITED) }, reminder(CHANGED))]
+  expect(await alone(ask, next)).toMatchObject({ front: [shownFiles(RULES), String(reminder(CHANGED)['text'])], after: [shown(REPLACES, ruleFile(TONE, 'Be plain.'))] })
+})
+
+test('one hook’s changed text follows the chat alone, though Claude Code sent the notes beside it in another order', async () => {
+  const ask = branching()
+  const [environment, day] = ['# Environment\n - Shell: zsh', "Today's date is 2026-01-01."]
+  const hook = (text: string): string => `SessionStart:startup hook success: ${text}`
+  await alone(ask, [...started({ hooks: [hook('one'), environment, day].join('\n\n') }), typed('next')])
+  const { after } = await alone(ask, [EMPTIED, typed('next', { type: 'text', text: shownFiles(RULES) }), { role: 'system', content: [{ type: 'text', text: [environment, hook('two'), day].join('\n\n') }] }])
+  expect(after).toEqual([ended(hook('one'), ', and what replaces them follows'), hook('two')])
+})
+
+test('changed notes stand before the chat, with nothing about them after it, once they have cost as much as the prompt', async () => {
+  const { ask, old } = longAgent()
+  const status = (text: string): string => `# gitStatus\n${text} ${LONG}`
+  const turn = (note: string, k: number) => alone(ask, [...started({ files: old, context: [note], hooks: '' }), typed(`turn ${k}`)])
+  const [first, edited] = [status('Old.'), status('New.')]
+  await turn(first, 0)
+  const turns: unknown[] = []
+  for (let k = 1; k < 7; k += 1) turns.push(await turn(edited, k))
+  const shownAs = (note: string, after: string[]) => expect.objectContaining({ front: [shownFiles(old), String(reminder(note)['text'])], after })
+  const follows = [ended('# gitStatus', ', and what replaces them follows'), String(reminder(edited)['text'])]
+  expect(turns).toEqual([...Array(4).fill(shownAs(first, follows)), ...Array(2).fill(shownAs(edited, []))])
 })
 
 test('a list that differs after a /compact leaves the start of a session without branches as it was, and its difference follows the chat', async () => {

@@ -3,7 +3,7 @@ import type { Chat } from './chat.ts'
 import type { Compactor } from './compactor.ts'
 import { Diagnostics, type Asked } from './diagnostics.ts'
 import { blocksOf, instructionsAt, isCompaction, isContext, itemsOf, opensContext, opensTurn, openTurnIn, saidText, senderName, turnStart, type ApiMessage, type Item, type Sender } from './history.ts'
-import { arranged, listsOf, reminder, rulesOf, sentBefore, toolsRun } from './instructions.ts'
+import { arranged, listsOf, notesOf, reminder, resentIn, rulesOf, sentBefore, toolsRun } from './instructions.ts'
 import { LISTS, type List } from './lists.ts'
 import { Accumulator, type Block, type StreamEvent } from './pool.ts'
 import { SYSTEM } from './prompt.ts'
@@ -366,7 +366,9 @@ export class Filter {
     const rules = rulesOf(messages, at, sent)
     const { own } = promptOf(request.system)
     const tools = canChangeTools ? ownTools(request.tools!, loadsOf(request.tools!, stateOf(messages, at, start))) : undefined
-    const mine = { system: hasBranches(this.speakers.get(history)) ? own : undefined, shared: rules === undefined ? undefined : { rules, lists }, tools }
+    const isBranched = hasBranches(this.speakers.get(history))
+    const notes = isBranched ? {} : { notes: notesOf(instructionsOf(messages, at), lists), resent: resentIn(messages, at, start) }
+    const mine = { system: isBranched ? own : undefined, shared: rules === undefined ? undefined : { rules, lists, ...notes }, tools }
     const shared = this.sharedBy(this.onModel(history, request), mine, lengthOf([SYSTEM, ...promptTexts(own), ...view]))
     return { ...shared, missing: this.missing(history, request, lists, toolsRun(messages, at, start)), changes: tools === undefined ? [] : toolChanges(shared.tools!, tools) }
   }

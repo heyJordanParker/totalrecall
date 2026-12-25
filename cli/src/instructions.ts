@@ -6,7 +6,8 @@ type Part = { readonly source: string; readonly key: string; readonly text: stri
 type Sent = { readonly words: string; readonly parts: readonly Part[] }
 export type Rules = { readonly words: string; readonly files: ReadonlyMap<string, string> }
 export type Lists = ReadonlyMap<List, string>
-export type Shared = { readonly rules: Rules; readonly lists: Lists }
+export type Shared = { readonly rules: Rules; readonly lists: Lists; readonly notes?: readonly string[] | undefined }
+export type OwnShared = Shared & { readonly resent?: ReadonlySet<string> }
 
 const REMINDER = /^\s*<system-reminder>\n([\s\S]*?)\s*<\/system-reminder>\s*$/
 export const FILES = /\n\n(?=(?:Contents of|Instructions no longer present:) \/)/
@@ -133,13 +134,32 @@ export const listsOf = (sent: readonly Part[]): Lists =>
 export const toolsRun = (messages: readonly ApiMessage[], at: number, start: number): number =>
   messages.slice(at, start).flatMap(blocksOf).filter(({ type }) => type === 'tool_result').length
 
+const asText = (text: string): Block => ({ type: 'text', text })
+
 const goneFrom = (path: string): string => `Instructions no longer present: ${path}`
 
-export const differences = (shared: Shared, mine: Shared): string[] => [
+const notePieces = (note: string): string[] => piecesOf(REMINDER.exec(note)?.[1] ?? note, [MESSAGES, NOTES]).map((piece) => piece.trim())
+
+const noteDifferences = ({ notes: kept, lists }: Omit<Shared, 'rules'>, { notes, resent, lists: ownLists }: Omit<OwnShared, 'rules'>): string[] => {
+  if (kept === undefined || notes === undefined) return []
+  const known = new Set(kept.flatMap(notePieces))
+  const mine = new Set([...notes.flatMap(notePieces), ...(resent ?? [])])
+  const awaitsLists = lists.size > 0 && ownLists.size === 0
+  const gone = kept.filter((note) => !awaitsLists || REMINDER.test(note)).flatMap(notePieces).filter((piece) => !mine.has(piece))
+  const fresh = notes.flatMap((note) => {
+    const pieces = notePieces(note).filter((piece) => !known.has(piece))
+    return pieces.length === 0 ? [] : [REMINDER.test(note) ? String(reminder(pieces)['text']) : pieces.join('\n\n')]
+  })
+  if (gone.length === 0) return fresh
+  return [String(reminder([[`These notes before the chat no longer hold${fresh.length === 0 ? '' : ', and what replaces them follows'}:`, ...gone.map((piece) => `- ${piece.split('\n')[0]}`)].join('\n')])['text']), ...fresh]
+}
+
+export const differences = (shared: Shared, mine: OwnShared): string[] => [
   ...(shared.rules.words === mine.rules.words ? [] : [mine.rules.words]),
   ...[...mine.rules.files].flatMap(([path, text]) => (shared.rules.files.get(path) === text ? [] : [text])),
   ...[...shared.rules.files.keys()].filter((path) => !mine.rules.files.has(path)).map(goneFrom),
   ...[...mine.lists].flatMap(([list, text]) => (shared.lists.has(list) ? differenceOf(list, shared.lists.get(list)!, text) : [text])),
+  ...noteDifferences(shared, mine),
 ]
 
 const ownStart = (block: Block, lists: ReadonlySet<string>, isLogged: (key: string) => boolean): Block[] => {
@@ -151,6 +171,14 @@ const ownStart = (block: Block, lists: ReadonlySet<string>, isLogged: (key: stri
   if (EMPTY.test(kept)) return []
   return [kept === text ? block : reminded === undefined ? { ...block, text: kept } : reminder([kept])]
 }
+
+const isOwn = (block: Block): boolean => startFiles(block) === undefined
+
+export const notesOf = (instructions: readonly Block[], lists: Lists): string[] =>
+  instructions.filter((block) => isOwn(block) && block.type === 'text').flatMap((block) => ownStart(block, new Set(lists.values()), () => true)).map((block) => String(block['text']))
+
+export const resentIn = (messages: readonly ApiMessage[], at: number, start: number): Set<string> =>
+  new Set(messages.slice(startEnd(messages, at), Math.max(startEnd(messages, at), start)).flatMap((message) => (message.role === 'system' ? blocksOf(message).flatMap((block) => (block.type === 'text' ? notePieces(String(block['text'])) : [])) : [])))
 
 const mailLeft = (block: Block, lists: ReadonlySet<string>, isLogged: (key: string) => boolean): Block[] => {
   if (block.type !== 'text' || ownStart(block, lists, () => true).length === 0) return ownStart(block, lists, isLogged)
@@ -172,13 +200,15 @@ export const arranged = (instructions: Block[], messages: readonly ApiMessage[],
   const differing = [...unlike.map(({ text }) => text), ...gone.map(goneFrom)]
   const mine = new Map([...changes.whole].map(([list, { text }]) => [list, text]))
   const other = [...words, ...(differing.length === 0 ? [] : [REPLACES, ...differing]), ...[...lists].flatMap(([list, text]) => (hasBranches || mine.has(list) ? differenceOf(list, text, mine.get(list)) : [])), ...[...mine].flatMap(([list, text]) => (lists.has(list) ? [] : [text]))]
-  const own = instructions.filter((_, index) => opening[index] === undefined)
+  const own = instructions.filter(isOwn)
   const sent = new Set(mine.values())
   const isInChat = start === at ? (): boolean => false : isLogged
   const kept = [reminder([rules.words, ...rules.files.values()]), ...[...lists.values()].map((text) => reminder([text]))]
+  const notes = hasBranches ? undefined : notesOf(instructions, mine)
+  const keptNotes = notes && (shared.notes ?? notes)
   return {
-    before: [...kept, ...(hasBranches ? [] : own.flatMap((block) => ownStart(block, sent, () => true)))],
+    before: [...kept, ...(keptNotes ?? []).map(asText)],
     keptBlocks: kept.length,
-    after: [...(other.length === 0 ? [] : [reminder(other)]), ...own.flatMap((block) => (hasBranches ? ownStart : mailLeft)(block, sent, isInChat)), ...changedSince(changes, rules)],
+    after: [...(other.length === 0 ? [] : [reminder(other)]), ...noteDifferences({ lists, notes: keptNotes }, { lists: mine, notes, resent: resentIn(messages, at, start) }).map(asText), ...own.flatMap((block) => (hasBranches ? ownStart : mailLeft)(block, sent, isInChat)), ...changedSince(changes, rules)],
   }
 }

@@ -1,14 +1,14 @@
-import { differences, type Shared } from './instructions.ts'
+import { differences, type OwnShared, type Shared } from './instructions.ts'
 import { LISTS } from './lists.ts'
 import type { Block } from './pool.ts'
 import { movedTools, toolChanges, type OwnTools, type StartTool } from './tools.ts'
 
 export type Start = { readonly system?: readonly Block[] | undefined; readonly shared: Shared | undefined; readonly tools?: readonly StartTool[] | undefined }
-export type Own = Omit<Start, 'tools'> & { readonly tools: OwnTools | undefined }
+export type Own = Omit<Start, 'tools' | 'shared'> & { readonly shared: OwnShared | undefined; readonly tools: OwnTools | undefined }
 type OtherStart = Start & { readonly saved: number }
 export type SharedStart = Start & { readonly others: readonly OtherStart[] }
 
-export type SavedStart = { readonly system?: readonly Block[] | undefined; readonly shared?: { readonly words: string; readonly files: [string, string][]; readonly lists: [string, string][] } | undefined; readonly tools?: readonly StartTool[] | undefined }
+export type SavedStart = { readonly system?: readonly Block[] | undefined; readonly shared?: { readonly words: string; readonly files: [string, string][]; readonly lists: [string, string][]; readonly notes?: readonly string[] | undefined } | undefined; readonly tools?: readonly StartTool[] | undefined }
 type SavedShared = SavedStart & { readonly others: readonly (SavedStart & { readonly saved: number })[] }
 
 const CACHE_LASTS_MS = 3600e3
@@ -16,13 +16,13 @@ const CACHE_LASTS_MS = 3600e3
 export const savedStart = ({ system, shared, tools }: Start): object => ({
   system,
   tools,
-  ...(shared === undefined ? {} : { shared: { words: shared.rules.words, files: [...shared.rules.files], lists: [...shared.lists].map(([list, text]) => [list.name, text]) } }),
+  ...(shared === undefined ? {} : { shared: { words: shared.rules.words, files: [...shared.rules.files], lists: [...shared.lists].map(([list, text]) => [list.name, text]), notes: shared.notes } }),
 })
 
 export const startFrom = ({ system, shared, tools }: SavedStart): Start => ({
   system,
   tools,
-  shared: shared === undefined ? undefined : { rules: { words: shared.words, files: new Map(shared.files) }, lists: new Map(shared.lists.map(([name, sent]) => [LISTS.find((list) => list.name === name)!, sent])) },
+  shared: shared === undefined ? undefined : { rules: { words: shared.words, files: new Map(shared.files) }, lists: new Map(shared.lists.map(([name, sent]) => [LISTS.find((list) => list.name === name)!, sent])), notes: shared.notes },
 })
 
 export const sharedText = ({ others, ...start }: SharedStart): string => JSON.stringify({ ...savedStart(start), others: others.map(({ saved, ...other }) => ({ saved, ...savedStart(other) })) })
@@ -38,7 +38,7 @@ export const lengthOf = (texts: readonly string[]): number => texts.reduce((tota
 
 export const promptTexts = (prompt: readonly Block[]): string[] => prompt.map((block) => String(block['text']))
 
-const startTexts = ({ shared, tools = [] }: Start): string[] => [...(shared === undefined ? [] : [shared.rules.words, ...shared.rules.files.values(), ...shared.lists.values()]), ...tools.map(({ tool }) => JSON.stringify(tool))]
+const startTexts = ({ shared, tools = [] }: Start): string[] => [...(shared === undefined ? [] : [shared.rules.words, ...shared.rules.files.values(), ...shared.lists.values(), ...(shared.notes ?? [])]), ...tools.map(({ tool }) => JSON.stringify(tool))]
 
 const isMissingIn = (kept: Start, { system, shared }: Own): boolean =>
   (system !== undefined && kept.system === undefined) || (shared !== undefined && (kept.shared === undefined || [...shared.lists.keys()].some((list) => !kept.shared!.lists.has(list))))
@@ -50,14 +50,16 @@ const differenceSent = (kept: Start, { system, shared, tools }: Own): number =>
 const movedTo = (kept: Start | undefined, { system, shared, tools }: Own): Start => {
   const lists = new Map([...(kept?.shared?.lists ?? []), ...(shared?.lists ?? [])])
   const rules = shared?.rules ?? kept?.shared?.rules
-  return { system: system ?? kept?.system, tools: tools === undefined ? kept?.tools : movedTools(kept?.tools ?? [], tools), shared: rules === undefined ? undefined : { rules, lists: new Map(LISTS.flatMap((list) => (lists.has(list) ? [[list, lists.get(list)!] as const] : []))) } }
+  return { system: system ?? kept?.system, tools: tools === undefined ? kept?.tools : movedTools(kept?.tools ?? [], tools), shared: rules === undefined ? undefined : { rules, lists: new Map(LISTS.flatMap((list) => (lists.has(list) ? [[list, lists.get(list)!] as const] : []))), notes: shared?.notes } }
 }
 
-const withTools = (start: SharedStart, tools: readonly StartTool[] | undefined): SharedStart => ({ ...start, tools, others: start.others.map((other) => ({ ...other, tools })) })
+const filled = <S extends Start>(start: S, { tools, shared }: Start): S => ({ ...start, tools: start.tools ?? tools, shared: start.shared && { ...start.shared, notes: start.shared.notes ?? shared?.notes } })
+
+const isUnfilled = ({ tools, shared }: Start, mine: Own): boolean => (tools === undefined && mine.tools !== undefined) || (shared !== undefined && shared.notes === undefined && mine.shared?.notes !== undefined)
 
 export const startAfter = (last: SharedStart | undefined, mine: Own, otherLength: number, lastAt: number | undefined): SharedStart => {
   const moved = movedTo(last, mine)
-  const kept = last !== undefined && last.tools === undefined && mine.tools !== undefined ? withTools(last, moved.tools) : last
+  const kept = last !== undefined && isUnfilled(last, mine) ? { ...filled(last, moved), others: last.others.map((other) => filled(other, moved)) } : last
   if (kept === undefined || isMissingIn(kept, mine)) return { ...moved, others: [] }
   const sent = differenceSent(kept, mine)
   if (sent === 0 && kept.others.length === 0) return kept

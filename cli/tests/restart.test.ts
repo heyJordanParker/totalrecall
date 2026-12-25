@@ -63,6 +63,17 @@ test('a turn that a restart interrupts goes on with the instructions and lists i
   expectToGoOn(await ask(start(folder).filter, 'b2', 'b', [...turn, ...step('t1')], BRANCH), before, 't1')
 })
 
+test('a turn of a session without branches that a restart interrupts goes on with the notes it began with', async () => {
+  const { folder, filter } = start()
+  const status = (text: string): string => `<system-reminder>\n# gitStatus\n${text}\n</system-reminder>`
+  await ask(filter, 'm1', 'main', [said(instructions('Be brief.'), status('On branch main'), 'plan the work')])
+  const turn = [said('<chat>\n0+1|user: plan the work\n</chat>'), said(instructions('Be brief.'), status('?? notes.md'), 'build it')]
+  const before = await ask(filter, 'm2', 'main', turn)
+  expect(before.messages[0]!.content[1]!['text']).toBe(status('On branch main'))
+  await reply(filter, 'm2', CALL('t1'))
+  expectToGoOn(await ask(start(folder).filter, 'm3', 'main', [...turn, ...step('t1')]), before, 't1')
+})
+
 test('a turn that a restart interrupts keeps its line of open branches and the note of one that opened since, though both ended', async () => {
   const { folder, filter } = start()
   await ask(filter, 'a1', 'a', [said('work for a')], BRANCH)
