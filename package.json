@@ -4,8 +4,8 @@
   "type": "module",
   "scripts": {
     "check": "bun run --parallel check:mod check:program",
-    "check:mod": "cmod check && bun run --cwd cli check",
-    "check:program": "bun run --cwd cli test",
+    "check:mod": "bash -c 'time -p (cmod check && bun run --cwd cli check)'",
+    "check:program": "bash -c 'time -p bun run --cwd cli test'",
     "test": "bun test"
   },
   "cmod": {
