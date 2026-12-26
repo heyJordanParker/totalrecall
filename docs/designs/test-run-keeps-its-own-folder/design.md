@@ -70,13 +70,14 @@ No UX.md changes.
 + tests/run-folder.ts              read by the mod's tests and the program's
 +   deletes each totalrecall-run-<process id>- folder whose process is gone
 +   makes totalrecall-run-<its own process id>-<random>, and sets it as TMPDIR
-+   deletes it, and sets TMPDIR back, after the file's tests, and on SIGINT, SIGTERM, and SIGHUP
++   deletes it after the file's tests, and on SIGINT, SIGTERM, and SIGHUP, and leaves TMPDIR on it
   cli/tests/*.ts
 -   delete their own folders in afterEach and afterAll
 ```
 
 - **A process that already runs inside such a folder makes none.** A test that starts Bun again then writes into the folder of its run.
 - **The deletes in the single tests go**, because the run's delete does their work. They stand in the `branches`, `chat`, `filter`, `import`, `restart`, and `senders` tests, and in `replay.ts`. Each `afterEach` keeps what else it does, such as setting the clock back. A delete that is part of what a test checks stays, such as the two index files in `chat.test.ts`.
+- **`TMPDIR` keeps naming the deleted folder until the process exits.** A test that ran into its time limit goes on after the delete. With `TMPDIR` set back, it writes into the computer's folder. Bun gives each test file the `TMPDIR` the run started with, so the next file in the same process still makes its own folder.
 - **A process id that belongs to another user's program counts as alive**, so its folder stays.
 
 Bun loads the file once for each test file, so 18 times in one run of the program's tests. Each time lists the temporary folder. That takes 0.24 processor seconds while the folder holds its 208,907 entries, so about 4.4 a run on top of about 27 for the whole check. It goes to nearly nothing as the projects delete their old entries, which the same request asks of each.
@@ -193,7 +194,9 @@ A trial on a copy, each run with an empty folder as `TMPDIR`, left this:
 - A run whose test sends SIGTERM or SIGINT, to the whole suite or to one file alone: nothing.
 - One file alone that ends by SIGKILL: one folder, which the next run deleted.
 
-A new test, `cli/tests/run-folder.test.ts`, starts `bun test` on a small written test file with an empty `TMPDIR`, and checks the same three ends: a whole run, a run stopped by SIGTERM, and a run after one that was killed. It has to give its inner run a `TMPDIR` that is no run folder.
+A small test that keeps making folders after its limit left one folder in each of 6 runs with `TMPDIR` set back, and none in 6 runs without that. Without it, both suites again passed with 215 and 270 tests, and left nothing.
+
+A new test, `cli/tests/run-folder.test.ts`, starts `bun test` on a small written test file with an empty `TMPDIR`, and checks four ends: a whole run, a run stopped by SIGTERM, a run after one that was killed, and a run whose test goes on making folders after its time limit. It has to give its inner run a `TMPDIR` that is no run folder.
 
 ## Done when
 
@@ -205,3 +208,4 @@ A new test, `cli/tests/run-folder.test.ts`, starts `bun test` on a small written
 ## Revisions
 
 - 1: the first design.
+- 2: `TMPDIR` stays on the deleted folder, so a test that goes on after its limit leaves nothing. The dotfiles project reported it, and a trial showed it.
