@@ -13,6 +13,9 @@ import { filterOn, folding, homing, imports, recall } from './routes.ts'
 import { Tally } from './tally.ts'
 import { cmodJson, Senders } from './senders.ts'
 import { Home } from './home.ts'
+import { Holders } from './holders.ts'
+import { oldHolders } from './old-holders.ts'
+import { Threads } from './threads.ts'
 import plugin from '../../.claude-plugin/plugin.json' with { type: 'json' }
 
 const VERSION = plugin.version
@@ -46,7 +49,12 @@ const serve = async (data: string, cache: string): Promise<void> => {
   setInterval(() => {
     for (const line of tally.report()) console.error(line)
   }, REPORT_MS).unref()
+  mkdirSync(data, { recursive: true })
   const connected = connect()
+  void connected.then((cmod) => {
+    const threads = new Threads(new Holders(join(data, 'holders.sqlite')), cmod, oldHolders)
+    provide('totalrecall/Threads', { decide: (call) => threads.decide(call), route: (mail, newBranch) => threads.route(mail, newBranch), release: (session) => threads.release(session) })
+  }).catch((error: unknown) => console.error(`totalrecall decides no Board call and routes no mail: ${error instanceof Error ? error.message : String(error)}`))
   let histories: Histories | undefined
   const hold = (): void => {
     const held = new Histories(data, folds.complete, new Senders(cmodJson), tally)

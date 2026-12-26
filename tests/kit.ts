@@ -1,7 +1,6 @@
 import { setSystemTime } from 'bun:test'
 import { DeviceId, SessionId, providers, sessions } from '../node_modules/@cmodjs/core/mod.js'
 import { testMod, type FakeProvider, type TestedMod } from '../node_modules/@cmodjs/core/testing.js'
-import type { TotalrecallState } from '../src/state.js'
 import { claudeCodeOf } from '../node_modules/@cmodjs/core/testing/claude-code.js'
 import { totalrecall } from '../src/mod.js'
 
@@ -15,8 +14,9 @@ export const cleanUp = (): void => {
   sessions.get = get
 }
 
-const HERE = '3043f03e21e649498c090b10de6b410d'
 export const AGENT = 'ag_architect'
+const HERE = '3043f03e21e649498c090b10de6b410d'
+const THREADS = 'totalrecall/Threads'
 const ARCHITECT = [{ name: 'architect', settings: { recall: 'user', history: 'branched' } }]
 
 export const records = (fields: Record<string, Record<string, unknown>>): void => {
@@ -29,6 +29,21 @@ export const records = (fields: Record<string, Record<string, unknown>>): void =
   }) as typeof sessions.get
 }
 
+const threadsOf = (given: Record<string, string>) => {
+  const held = new Map(Object.entries(given))
+  return {
+    route: async ({ from, text }: { from: string | null; text: string }, newBranch: string): Promise<string> => {
+      const name = from ?? text.match(/(?<="channel":)"[^"]+/)?.[0].replace('"', '#')
+      if (name === undefined) return 'test-session'
+      if (!held.has(name)) held.set(name, newBranch)
+      return held.get(name)!
+    },
+    release: async (session: string): Promise<void> => {
+      for (const [name, holder] of held) if (holder === session) held.delete(name)
+    },
+  }
+}
+
 const nameAgent = (): void => {
   const before = sessions.get
   sessions.get = (async (id: SessionId) => {
@@ -39,41 +54,10 @@ const nameAgent = (): void => {
 
 const asBranchOf = (source: string): void => records({ 'test-session': { forkedFrom: SessionId.parse(source), agent: AGENT }, [source]: { agent: AGENT } })
 
-type Stored = { id: string; revision: { edits: number; hash: string }; isDeleted: boolean; body: { holder?: string; at?: string } }
-
-export const documents = (held: Record<string, string> = {}, at = '2025-12-31T00:00:00.000Z', list = AGENT) => {
-  const stored = new Map<string, Stored>()
-  const put = async (_: string, { id, body, base, isDeleted = false }: { id: string; body: Stored['body']; base: Stored['revision'] | null; isDeleted?: boolean }): Promise<Stored> => {
-    const last = stored.get(id)
-    const isNewest = last === undefined ? base === null : base === null ? last.isDeleted : base.hash === last.revision.hash
-    if (!isNewest) throw new Error(`${id} has a newer revision.`)
-    const edits = (last?.revision.edits ?? 0) + 1
-    const written = { id, revision: { edits, hash: `${edits}-${crypto.randomUUID()}` }, isDeleted, body }
-    stored.set(id, written)
-    return written
-  }
-  const kept = (prefix: string): Stored[] => [...stored.values()].filter(({ id, isDeleted }) => !isDeleted && id.startsWith(prefix))
-  for (const [name, holder] of Object.entries(held)) stored.set(`${list}/${name}`, { id: `${list}/${name}`, revision: { edits: 1, hash: '1' }, isDeleted: false, body: { holder, at } })
-  const methods = {
-    create: async () => ({}),
-    setRevisionLimit: async () => null,
-    get: async (_: string, id: string) => kept(id).find((each) => each.id === id) ?? null,
-    all: async (_: string, { prefix = '' }: { prefix?: string } = {}) => kept(prefix),
-    put,
-  }
-  return {
-    provider: { name: 'cmod/Database', mod: 'cmod', program: 'documents', methods: Object.fromEntries(Object.keys(methods).map((name) => [name, (...args: never[]) => (methods[name as keyof typeof methods] as (...given: never[]) => unknown)(...args)])) },
-    methods,
-    holders: (): Record<string, string> => Object.fromEntries(kept(`${list}/`).map(({ id, body }) => [id.slice(list.length + 1), body.holder!])),
-  }
-}
-export type Documents = ReturnType<typeof documents>
-
-
-export const setup = (options: { stored?: Documents; folds?: object[]; lostPulls?: boolean[]; setUpAt?: string; onDevice?: { id: string; name: string }; alsoOn?: { id: string; name: string };  isServing?: boolean; agents?: Agent[]; state?: object; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string; saved?: object; taken?: object } = {}) => {
+export const setup = (options: { held?: Record<string, string>; folds?: object[]; lostPulls?: boolean[]; setUpAt?: string; onDevice?: { id: string; name: string }; alsoOn?: { id: string; name: string }; isServing?: boolean; agents?: Agent[]; status?: string; hasBackgroundWork?: boolean; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; metadata?: object; branchOf?: string; saved?: object; taken?: object } = {}) => {
   if (options.branchOf !== undefined) asBranchOf(options.branchOf)
   setSystemTime(new Date(options.setUpAt ?? '2025-12-31T00:00:00.000Z'))
-  const stored = options.stored ?? documents()
+  const threads = threadsOf(options.held ?? {})
   const filters: { method: string; input: object }[] = []
   const asked: { method: string; args: unknown[]; device: string }[] = []
   const folds = [...(options.folds ?? [])]
@@ -130,10 +114,9 @@ export const setup = (options: { stored?: Documents; folds?: object[]; lostPulls
   const files = { ...agentFiles, ...(runsHere ? { '/test/home/.local/share/cmod/instances/totalrecall/totalrecall.json': JSON.stringify({ address: `unix:/test/programs/${HERE}/totalrecall/totalrecall.sock` }) } : {}) }
   const tested = testMod(totalrecall, {
     files,
-    ...(options.state === undefined ? {} : { state: options.state }),
     ...(options.status === undefined ? (options.sessions === undefined ? {} : { sessions: options.sessions as never }) : { sessions: [{ id: 'test-session', isRunning: true, process: { pid: 4242, startedAt: options.processStartedAt ?? '2026-12-11T09:00:00.000Z', status: options.status, hasBackgroundWork: options.hasBackgroundWork ?? false }, ...(options.metadata === undefined ? {} : { metadata: options.metadata }), ...(options.messages === undefined ? {} : { messages: options.messages }) }, ...(options.sessions ?? [])] as never }),
     ...(options.mail === undefined ? {} : { mail: options.mail as never }),
-    providers: [{ name: 'oneclaude/Filters', mod: 'oneclaude', methods: { state: async () => (oneclaude.silence === undefined ? { saved: oneclaude.saved, taken: oneclaude.taken } : oneclaude.silence === 'fails' ? Promise.reject(new Error('oneclaude stopped.')) : new Promise(() => {})) } }, ...(options.providers ?? []), stored.provider] as never,
+    providers: [{ name: 'oneclaude/Filters', mod: 'oneclaude', methods: { state: async () => (oneclaude.silence === undefined ? { saved: oneclaude.saved, taken: oneclaude.taken } : oneclaude.silence === 'fails' ? Promise.reject(new Error('oneclaude stopped.')) : new Promise(() => {})) } }, ...(options.providers ?? [])] as never,
     ...(options.isServing === false ? {} : { programs: (options.alsoOn === undefined ? [copy] : [copy, { ...copy, device: options.alsoOn }]) as never }),
     dependencies: {
       oneclaude: {
@@ -156,6 +139,14 @@ export const setup = (options: { stored?: Documents; folds?: object[]; lostPulls
       } as never,
     },
   })
+  const { call } = tested.fakes.cmod
+  const own = { mod: 'totalrecall', program: 'totalrecall', device: { id: HERE, name: 'mac-studio' } }
+  tested.fakes.cmod.call = (async (asked: { method: string; input?: { name?: string; interface?: string; method?: keyof typeof threads; args?: never[] } }) => {
+    if (asked.method === 'cmod:providers' && asked.input?.name === THREADS) return { mods: [], programs: [own], device: own.device }
+    if (asked.method === 'cmod:provider' && asked.input?.interface === THREADS) return own
+    if (asked.method === 'cmod:provided' && asked.input?.interface === THREADS) return (threads[asked.input.method!] as (...args: never[]) => Promise<unknown>)(...asked.input.args!)
+    return call!(asked as never)
+  }) as never
   tested.fakes.device.read = async () => ({ id: DeviceId.parse(HERE), name: 'mac-studio', os: 'darwin', arch: 'arm64' })
   tested.fakes.process.spawn = (() => {
     const output = (async function* () {
@@ -168,7 +159,7 @@ export const setup = (options: { stored?: Documents; folds?: object[]; lostPulls
     return {}
   }) as never
   tested.fakes.session.usage = (async () => ({ startedAt: Date.now(), context: { window: 1_000_000, breakdown: { agents: agents.map((agent) => ({ agentType: agent.name, source: 'userSettings' })) } }, rateLimits: [] })) as never
-  return { tested, stored, filters, asked, ran, oneclaude, pool, pulls, working, lines }
+  return { tested, threads, filters, asked, ran, oneclaude, pool, pulls, working, lines }
 }
 
 const MINUTE = 60_000
@@ -212,36 +203,27 @@ export const channelOf = (thread: string): string => thread.split('-')[0]!
 export const posted = (id: number, thread: string, text: string, by: object = PERSON) =>
   boardMail(id, { type: 'message.posted', payload: { by }, message: { id: `${thread}-${id}`, channel: channelOf(thread), thread, re: thread, text } })
 
-export const starts = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>): number =>
+export const starts = (tested: TestedMod<object, readonly FakeProvider[]>): number =>
   tested.calls.filter(({ call, args }) => call === 'cmod.call' && (args[0] as { method: string }).method === 'cmod:start').length
 
-export const acted = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>, act: string): string[] =>
+export const acted = (tested: TestedMod<object, readonly FakeProvider[]>, act: string): string[] =>
   tested.calls.flatMap(({ call, args }) => {
     if (call !== 'cmod.call') return []
     const { method, input } = args[0] as { method: string; input: { action: string; session: string } }
     return method === 'cmod:act' && input.action === act ? [input.session] : []
   })
 
-export const released = (tested: TestedMod<TotalrecallState, readonly FakeProvider[]>): string[] => acted(tested, 'release')
+export const released = (tested: TestedMod<object, readonly FakeProvider[]>): string[] => acted(tested, 'release')
 
 const runAsArchitect = ({ fakes: { session } }: ReturnType<typeof setup>['tested']): void => {
   session.info = async () => ({ transcriptPath: '/test/transcripts/test-session.jsonl', agentType: 'architect' })
 }
 
-export const branched = async (given: { sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string; stored?: Documents; state?: { session: TotalrecallState['session'] } } = {}) => {
+export const branched = async (given: { held?: Record<string, string>; sessions?: object[]; mail?: object[]; messages?: object[]; providers?: object[]; processStartedAt?: string } = {}) => {
   nameAgent()
   const set = setup({ ...given, status: 'ready', agents: ARCHITECT })
   runAsArchitect(set.tested)
   await claudeCodeOf(set.tested).fire('SessionStart', { source: 'startup', agent_type: 'architect' })
   await set.tested.settle()
   return set
-}
-
-export const branchOf = async (main: string, id: string, given: { stored: Documents; providers?: object[]; sessions?: object[] }) => {
-  records({ [id]: { forkedFrom: SessionId.parse(main), agent: AGENT }, [main]: { agent: AGENT } })
-  const { tested } = setup({ ...given, agents: ARCHITECT })
-  runAsArchitect(tested)
-  await claudeCodeOf(tested).fire('SessionStart', { source: 'fork', session_id: id, agent_type: 'architect' })
-  await tested.settle()
-  return tested
 }

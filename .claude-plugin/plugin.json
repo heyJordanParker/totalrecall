@@ -10,7 +10,7 @@
   "dependencies": [
     {
       "name": "cmod",
-      "version": ">=36.0.0"
+      "version": ">=38.0.0"
     },
     {
       "name": "oneclaude",
