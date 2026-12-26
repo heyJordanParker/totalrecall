@@ -1,3 +1,5 @@
+import type { BoardCall, BoardCallAnswer, Mail } from '../node_modules/@cmodjs/core/mod.js'
+
 export type Block = { readonly type: string; readonly [field: string]: unknown }
 
 export type Zoom = { readonly id: number | string; readonly n?: number; readonly at?: number }
@@ -28,6 +30,8 @@ export type FilteredRequest = { readonly id: string; readonly path: string; read
 export type RequestAnswer = { readonly headers?: Readonly<Record<string, string | null>>; readonly body?: unknown }
 export type FilteredResponse = { readonly id: string; readonly body: unknown; readonly endOfStream: boolean }
 
+export type Routed = Pick<Mail, 'session' | 'type' | 'text'> & { readonly from?: string | null }
+
 declare module 'claude-code' {
   interface AgentSettings {
     readonly recall?: Recall['scope'] | 'off'
@@ -39,6 +43,14 @@ declare module 'claude-code' {
       methods: {
         request(input: { readonly request: FilteredRequest }, metadata: FilterMetadata): RequestAnswer
         response(input: { readonly response: FilteredResponse }, metadata: FilterMetadata): void
+      }
+      events: Record<never, never>
+    }
+    'totalrecall/Threads': {
+      methods: {
+        decide(call: BoardCall): BoardCallAnswer | undefined
+        route(mail: Routed, newBranch: string): string
+        release(session: string): void
       }
       events: Record<never, never>
     }

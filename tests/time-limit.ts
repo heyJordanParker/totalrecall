@@ -1,3 +1,3 @@
 import { setDefaultTimeout } from 'bun:test'
 
-setDefaultTimeout(600_000)
+setDefaultTimeout(120_000)

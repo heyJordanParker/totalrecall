@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.41]
+
+### Fixed
+- An agent with branches posts on the Board at its first try while your computer is busy. totalrecall asked the session that posts whether another branch holds the thread. That session waited for a processor, and after 10 seconds the Board refused the post. The `totalrecall` program decides it now, and no session takes part. It needs cmod 38.0.0 or later.
+
 ## [0.12.40]
 
 ### Changed

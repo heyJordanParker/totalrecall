@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import { Prompt, SessionId, sessions } from '../node_modules/@cmodjs/core/mod.js'
-import { acted, cleanUp, clockOf, AGENT, records, released, setup, metadataOf, MAIL } from './kit.js'
+import { AGENT, acted, cleanUp, clockOf, records, released, setup, metadataOf, MAIL } from './kit.js'
 
 afterEach(cleanUp)
 

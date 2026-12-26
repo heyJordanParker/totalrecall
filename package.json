@@ -4,8 +4,8 @@
   "type": "module",
   "scripts": {
     "check": "bun run --parallel check:mod check:program",
-    "check:mod": "cmod check && bun run --cwd cli check",
-    "check:program": "bun run --cwd cli test",
+    "check:mod": "bash -c 'time -p (cmod check && bun run --cwd cli check)'",
+    "check:program": "bash -c 'time -p bun run --cwd cli test'",
     "test": "bun test"
   },
   "cmod": {
@@ -35,7 +35,7 @@
     }
   },
   "dependencies": {
-    "@cmodjs/core": "^37.0.0"
+    "@cmodjs/core": "^38.0.0"
   },
-  "version": "0.12.40"
+  "version": "0.12.41"
 }

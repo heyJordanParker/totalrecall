@@ -11,6 +11,6 @@ The mod is the part of totalrecall that runs in each Claude Code session: it tur
 
 ## Depends on
 
-- [cmod](https://github.com/heyJordanParker/cmod): the mod runtime, sessions, mail, the Board, agent settings, and its documents in `cmod/Database`, all from `@cmodjs/core`.
+- [cmod](https://github.com/heyJordanParker/cmod): the mod runtime, sessions, mail, the Board, and agent settings, all from `@cmodjs/core`.
 - [oneclaude](https://github.com/heyJordanParker/oneclaude): the proxy that sends each request of a recall session through the program's filter.
-- `cli/`, the `totalrecall` program: the chat, its views, and its summaries.
+- `cli/`, the `totalrecall` program: the chat, its views, its summaries, and who holds each Board thread and conversation.
