@@ -120,8 +120,10 @@ test('a turn that wrote the view again after a change before it names that chang
   expect(viewReason(viewing(LINES), { ...now, system: [text('x-anthropic-billing-header: cc_version=2.1.311;'), ...SYSTEM.slice(1)] })).toBe('the view folded at line 0+2')
 })
 
-test('a turn that missed its start keeps that reason, however the view changed', () => {
-  expect(viewReason(viewing(LINES), viewing(FOLDED), NOTHING)).toBe('nothing before the view changed')
+test('a turn that read less than its start’s share, with nothing before the view changed, says so and names what moved in the view', () => {
+  const less = { input_tokens: 10, cache_creation_input_tokens: 940, cache_read_input_tokens: 50 }
+  expect(viewReason(viewing(LINES), viewing(FOLDED), less)).toBe('nothing before the view changed, and the view folded at line 0+2')
+  expect(viewReason(viewing(LINES), viewing(LINES), less)).toBe('nothing before the view changed')
 })
 
 test('a last turn saved without the lines of its view names none', () => {

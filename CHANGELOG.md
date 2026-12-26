@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.39]
+
+### Fixed
+- The program's log names a fold of the chat's view as the reason a turn read less from the cache. For a turn that read a little less than its unchanged start, it said only that nothing before the view changed.
+
 ## [0.12.38]
 
 ### Changed

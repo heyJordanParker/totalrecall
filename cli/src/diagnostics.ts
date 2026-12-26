@@ -17,6 +17,7 @@ const OPENS_CHARACTERS = 60
 const LOOK_BACK_BLOCKS = 20
 const BILLING = 'x-anthropic-billing-header'
 const UNCHANGED = 'nothing before the view changed'
+const VIEW_UNCHANGED = "nothing up to the view's mark changed"
 const REMINDER = /^\s*<system-reminder>\s*/
 
 const hashOf = (value: unknown): string => Bun.hash(JSON.stringify(value) ?? '').toString(36)
@@ -72,7 +73,7 @@ const changedView = (before: View, now: View): string => {
   const at = kept.findIndex(([, hash], index) => hash !== now.lines[index]?.[1])
   if (at !== -1) return `line ${(now.lines[at] ?? kept[at]!)[0]} of the view changed`
   const moved = now.markedBlocks - before.markedBlocks
-  return moved >= LOOK_BACK_BLOCKS ? `the view's mark moved ${moved} blocks` : "nothing up to the view's mark changed"
+  return moved >= LOOK_BACK_BLOCKS ? `the view's mark moved ${moved} blocks` : VIEW_UNCHANGED
 }
 
 const changedBefore = (before: Parts, now: Parts): string | undefined => {
@@ -152,11 +153,9 @@ export class Diagnostics {
     if (last === undefined) return because('no earlier turn of this agent on this model is known')
     const reason = changedBefore(last.parts, parts)
     if (reason !== undefined) return because(reason)
-    return {
-      ...known,
-      reason: changedBilling(last.parts, parts) ?? UNCHANGED,
-      viewReason: last.parts.view === undefined || parts.view === undefined ? UNCHANGED : changedView(last.parts.view, parts.view),
-    }
+    const viewReason = last.parts.view === undefined || parts.view === undefined ? UNCHANGED : changedView(last.parts.view, parts.view)
+    const isViewSame = viewReason === UNCHANGED || viewReason === VIEW_UNCHANGED
+    return { ...known, reason: changedBilling(last.parts, parts) ?? (isViewSame ? UNCHANGED : `${UNCHANGED}, and ${viewReason}`), viewReason }
   }
 
   missed(session: string, asked: Asked | undefined, usage: FoldUsage | undefined): string | undefined {
