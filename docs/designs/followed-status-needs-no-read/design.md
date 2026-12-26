@@ -67,7 +67,7 @@ No UX.md changes.
         the first snapshot            → keeps whether it stands at a question
 -       a change of its status        → reads the session from cmod
 +       a change with its new status  → takes it from the event
-+       a change of its status with none, after a reconnect → reads the session from cmod
++       a change it caught up on, with none → reads the session from cmod
         it started, ended, or opened  → reads the session from cmod
 ```
 
@@ -93,11 +93,13 @@ else if (event.part === 'status' || event.part === 'running')
 - `readAgain`, `reading`, and `isStale` go. They kept one read running at a time, and `for await` does that by itself. An old read can no longer overwrite a newer status.
 - `package.json` and `cli/package.json` name `@cmodjs/core` `^37.0.0`, with both `bun.lock` files.
 - The cmod dependency in `.claude-plugin/plugin.json` stays at `>=36.0.0`. The library a release bundles hands on the status, and `cmod serve` sent it before 37.0.0 already.
-- In the tests, the fake `subscribe` of `tests/mail.test.ts` sends the status with a `status` change, as cmod does. One case keeps a `status` change without it, so the read after a reconnect stays tested.
+- In the tests, the fake `subscribe` of `tests/mail.test.ts` sends the status with a `status` change, as cmod does. One case keeps a `status` change without it, so the read for a change it caught up on stays tested.
+
+I ran a throwaway mod on `@cmodjs/core` 37.0.0 beside the real sessions of this Mac, at a load of about 350, and followed three busy sessions for 80 seconds. Every status change after the first snapshot's catch-up brought its status. The changes cmod caught up on while the following started, one for each of two sessions, brought none.
 
 ### What it costs
 
-No wait is added. A followed session costs its reads at the start, and one each time it starts, ends, or opens.
+No wait is added. A followed session costs its reads at the start, one more for a change it catches up on, and one each time it starts, ends, or opens.
 
 No data and no file moves. No Decision is added.
 
@@ -168,7 +170,7 @@ none
 
 ## Verification
 
-- `bun test tests/mail.test.ts`: a followed branch whose status changes 20 times is read 0 times, and the next message goes past it while it stands at a question. Red today, with 20 reads.
+- `bun test tests/mail.test.ts`: a followed branch whose status changes 20 times is read 0 times after its start, and the next message goes past it while it stands at a question. Red today, with 20 reads.
 - `bun test tests/mail.test.ts tests/board-threads.test.ts`: every test of a waiting branch passes, with only the fake `subscribe` changed.
 - In a real session of an agent with a branch that runs commands, cmod's log shows no session read by the main session for those commands.
 
