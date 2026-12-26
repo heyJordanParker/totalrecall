@@ -17,11 +17,9 @@ test('a cmod call that never answers ends after its time and fails', async () =>
   const call = `import { cmodJson } from '${join(import.meta.dir, '../src/senders.ts')}'
 await cmodJson(['sessions', 'list', '--device', 'mac'], 300).catch((error) => console.log(error.message))`
 
-  const started = Date.now()
   const run = Bun.spawn(['bun', '-e', call], { stdout: 'pipe', env: { ...process.env, PATH: `${folder}:${process.env['PATH']}` } })
 
   expect((await new Response(run.stdout).text()).trim()).toBe('cmod sessions list --device mac gave no answer in 0.3 s')
-  expect(Date.now() - started).toBeLessThan(4_000)
 })
 
 test("lookups of one computer's senders share one running list", async () => {

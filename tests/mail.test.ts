@@ -393,7 +393,9 @@ const CAUGHT_UP = 'caught up'
 const following = (id: string, first: object | undefined) => {
   let now = first
   const changes = new Set<ReturnType<typeof Promise.withResolvers<string>>>()
+  const followed = Promise.withResolvers<void>()
   async function* subscribe() {
+    followed.resolve()
     let next = Promise.withResolvers<string>()
     changes.add(next)
     yield { kind: 'snapshot', session: { process: now } }
@@ -407,15 +409,18 @@ const following = (id: string, first: object | undefined) => {
     }
   }
   records({ [id]: { get process() { return now }, subscribe } })
-  return (process: object, part = 'status'): void => {
+  const change = (process: object, part = 'status'): void => {
     now = process
     for (const each of changes) each.resolve(part)
   }
+  return { change, followed: followed.promise }
 }
 
 const withBranch = async (process: object, given: { stored?: Documents; mail?: object[] } = {}) => {
-  const change = following('one', process)
+  const { change, followed } = following('one', process)
   const { tested } = await branched({ stored: documents({ '#php': 'one' }), sessions: [{ id: 'one', forkedFrom: 'test-session', isRunning: true }], ...given })
+  await followed
+  await tested.settle()
   return { tested, tell: async (now: object, part?: string) => (change(now, part), tested.settle()) }
 }
 
@@ -485,9 +490,11 @@ test('the branched session keeps the mail of its own branch that stands at a que
 })
 
 const mainAtWork = async (process: object = RUNNING) => {
-  const change = following('test-session', process)
+  const { change, followed } = following('test-session', process)
   const stored = documents({ '#php': 'one', 'php-1': 'test-session', 'php-2': 'test-session' })
   const { tested } = await branched({ stored, sessions: [{ id: 'one', forkedFrom: 'test-session', isRunning: true }], messages: [{ type: Prompt, text: 'Review php-1' }] })
+  await followed
+  await tested.settle()
   return { tested, stored, tell: async (now: object) => (change(now), tested.settle()) }
 }
 const TO_ONE = { session: SessionId.parse('one') }
