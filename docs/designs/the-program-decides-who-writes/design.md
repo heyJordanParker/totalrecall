@@ -122,14 +122,13 @@ a message to an agent with branches
 - While the program restarts, mail waits in cmod's queue, and a write waits within its 10 seconds. A late inbox or read still goes through.
 - The service gets `processType: 'Interactive'`, because macOS slows one without it on a busy Mac.
 - `src/holders.ts`, the main session's copy, `decideHere`, `isElsewhere`, `isOpenSince`, and the listeners of a refusal go.
-- On its first start the program takes over the holders in cmod's `mod:totalrecall` database, and deletes it.
+- Sessions of the old version run on for up to one turn after the release. [changeover.md](changeover.md) says what the program does for them.
 
 ### What it costs
 
 All measured on 26 December. Jordan's Mac runs every agent with branches, and dev-nbg-1 holds the chat, so on the Mac the program writes no turns.
 
 - **The whole path on the Mac:** a trial program followed all 35 running sessions, and a caller asked it through `cmod serve`. 1,072 answers took 6.5 ms at the median and 0.22 seconds at the slowest, at a load of 98 to 123. In 36 seconds it got 172 changes and used 0.47 processor seconds.
-- **The program on the Mac:** 2.2 ms and 0.47 seconds, of 1,047, at a load of 134 to 155.
 - **The program on dev-nbg-1, which writes every turn:** 0.3 ms and 0.07 seconds, of 4,706.
 - **The worst minute:** the event loop of `cmod serve` was at most 8.9 seconds late in the 131 minutes its log holds, from 12:31 UTC. A decision waits for it once, so with the slowest answer above it stays under 10 seconds. Two such waits would not, which is why the program follows the sessions.
 
@@ -264,6 +263,7 @@ The program owns who holds a name, in place of `cmod/Database`, each session, an
 - New test: a session whose worker never answers replies in its own thread, and the reply goes through. Today it is refused after 10 seconds.
 - New test: two sessions write in one free thread at once. One is refused.
 - New test: the program restarts, and each holder is the same.
+- New test: a session of the old version takes a thread after the program started. One of the new version is refused there.
 - New test: two mails of one new conversation arrive at once. Both go to one branch.
 - New test: `cmod serve` answers no read while a write waits on another branch's thread. The write is still decided.
 - On Jordan's Mac, a session stopped by `kill -STOP` right after it replies: the reply is posted.
@@ -275,5 +275,6 @@ Over one working day on Jordan's Mac, `grep "totalrecall did not decide" ~/.loca
 
 ## Revisions
 
-- 2: the program follows the sessions, so a decision waits for `cmod serve` once. It also picks the branch for a mail, so the main session keeps no copy. The function in a session goes, and infinity's form is named. Both computers and the whole path are measured. Refused in 1: these four were open.
+- 3: cmod's database stays until the next release, because sessions of the old version still read it. In 2 the program deleted it at its first start.
+- 2: the program follows the sessions, so a decision waits for `cmod serve` once. It also picks the branch for a mail, so the main session keeps no copy. The function in a session goes, and infinity's form is named. Both computers and the whole path are measured.
 - 1: the first version.
