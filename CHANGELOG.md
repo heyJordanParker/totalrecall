@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.40]
+
+### Changed
+- An agent with branches asks cmod less while they work. To never send a message to a branch that stands at a question, it read a branch again after each of its tool calls, up to 49 times a minute. cmod now sends the new status along, so those reads are gone.
+
 ## [0.12.39]
 
 ### Fixed
