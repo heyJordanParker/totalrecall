@@ -393,9 +393,7 @@ const CAUGHT_UP = 'caught up'
 const following = (id: string, first: object | undefined) => {
   let now = first
   const changes = new Set<ReturnType<typeof Promise.withResolvers<string>>>()
-  const followed = Promise.withResolvers<void>()
   async function* subscribe() {
-    followed.resolve()
     let next = Promise.withResolvers<string>()
     changes.add(next)
     yield { kind: 'snapshot', session: { process: now } }
@@ -409,18 +407,15 @@ const following = (id: string, first: object | undefined) => {
     }
   }
   records({ [id]: { get process() { return now }, subscribe } })
-  const change = (process: object, part = 'status'): void => {
+  return (process: object, part = 'status'): void => {
     now = process
     for (const each of changes) each.resolve(part)
   }
-  return { change, followed: followed.promise }
 }
 
 const withBranch = async (process: object, given: { stored?: Documents; mail?: object[] } = {}) => {
-  const { change, followed } = following('one', process)
+  const change = following('one', process)
   const { tested } = await branched({ stored: documents({ '#php': 'one' }), sessions: [{ id: 'one', forkedFrom: 'test-session', isRunning: true }], ...given })
-  await followed
-  await tested.settle()
   return { tested, tell: async (now: object, part?: string) => (change(now, part), tested.settle()) }
 }
 
@@ -439,13 +434,10 @@ test.each([
   expect(stored.holders()).toEqual({ '#php': sessionOf(first), 'php-1': sessionOf(first), 'php-2': sessionOf(first) })
 })
 
-test('a branch whose status changes 20 times is not read again, and gives way at its question', async () => {
+test('a branch whose status changes 20 times is read once, when its main session starts to follow it, and gives way at its question', async () => {
   const { tested, tell } = await withBranch(RUNNING)
-  const { get } = sessions
-  const read: string[] = []
-  sessions.get = ((id: SessionId) => (read.push(String(id)), get.call(sessions, id))) as typeof sessions.get
   for (let change = 1; change <= 20; change += 1) await tell(change % 2 === 0 ? WAITING : RUNNING)
-  expect(read).toEqual([])
+  expect(lookups(tested, 'one')).toBe(1)
   expect(sessionOf(await tested.raise.beforeMail(posted(8, 'php-1', 'Is this past due?')))).not.toBe('one')
 })
 
@@ -490,11 +482,9 @@ test('the branched session keeps the mail of its own branch that stands at a que
 })
 
 const mainAtWork = async (process: object = RUNNING) => {
-  const { change, followed } = following('test-session', process)
+  const change = following('test-session', process)
   const stored = documents({ '#php': 'one', 'php-1': 'test-session', 'php-2': 'test-session' })
   const { tested } = await branched({ stored, sessions: [{ id: 'one', forkedFrom: 'test-session', isRunning: true }], messages: [{ type: Prompt, text: 'Review php-1' }] })
-  await followed
-  await tested.settle()
   return { tested, stored, tell: async (now: object) => (change(now), tested.settle()) }
 }
 const TO_ONE = { session: SessionId.parse('one') }
