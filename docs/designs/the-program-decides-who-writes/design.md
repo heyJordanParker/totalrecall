@@ -51,13 +51,14 @@ A write is refused when the agent's session is late, and the agent posts again.
 
 ## Solution
 
-One program on each computer decides who writes in a thread. It is `totalrecall serve`, which runs there already. The session that posts takes no part.
+One program on each computer decides who writes in a thread and which branch gets a message. It is `totalrecall serve`, which runs there already. It follows the sessions of its computer, so it decides from what it already knows. The session that posts takes no part.
 
 ## Ways
 
 | What has to be true | The program decides | The session makes fewer reads | `cmod serve` stores and compares the holder |
 | --- | --- | --- | --- |
 | A post goes through while its session gets no processor | yes | no | yes |
+| A decision waits for `cmod serve` only once | yes | no | yes |
 | Two branches never answer one thread | yes | yes | yes |
 | A write with no decision is refused | yes | yes | yes |
 | Only total recall knows branches | yes | yes | no |
@@ -83,43 +84,54 @@ No UX.md changes.
 an agent's write
 └── cmod serve asks who decides
 -   └── the session's worker thread
--       └── reads the holder from cmod/Database, and decides
+-       └── reads the holder, its session, turn, and mail from cmod serve
 +   └── totalrecall serve, one on each computer
-+       ├── looks up the holder in its own file
-+       ├── another session holds it: reads that session, its last
-+       │   turn, and its mail from cmod serve, at once
-+       └── decides, and stores a new holder before it answers
++       └── decides from its own file and the sessions it follows
+
+a message to an agent with branches
+└── the main session's beforeMail
+-   └── picks the branch from its own copy of the holders
++   └── asks totalrecall serve, which picks the branch and stores it
 ```
 
 | Part | What only it writes | What it asks |
 | --- | --- | --- |
-| `totalrecall serve` | who holds each name, which sessions are branched | cmod: the holder's session, turn, mail |
-| The mod | nothing | its program: hold, release, list |
+| `totalrecall serve` | who holds each name | cmod: every change of a session |
+| The mod | nothing | its program: which branch gets this mail |
 | `cmod serve` | sessions, turns, mail | the program: decide this call |
 
-**The fault:** one fact for each agent is worked out in every session. Whoever stores a fact decides on it.
+**The fault:** one fact for each agent is worked out in every session. Whoever stores a fact decides on it, and nobody else keeps a copy.
 
 **What refuses an agent:** a write in a thread another branch works on, and a write with no decision in 10 seconds, both as today.
 
-1. **One Precedent?** Yes, Cloudflare's Durable Objects. An object runs outside the workers that call it. Today's code runs it inside each.
+1. **One Precedent?** Yes, Cloudflare's Durable Objects. An object runs outside the workers that call it. Today's code runs it inside each. It follows sessions as a Kubernetes controller's informer does, which the mod's Precedent already names.
 2. **Does it still hold?** Yes.
-3. **From first principles:** who holds a name and since when, and which sessions are branched, are total recall's. What a session does is cmod's.
+3. **From first principles:** who holds a name and since when is total recall's. What a session does, and whether it has branches, is in cmod's record of it.
 4. **Does today's Architecture support it?** No. cmod asks only sessions about a Board call, so cmod changes.
 5. **One call per action?** Yes, see the API.
 
 ### How it works
 
-- The program is the only writer of a SQLite file in its data folder. A holder's record has its name, session, and last write, so no turn is checked for the holder's own write.
-- `src/threads.ts` and `yields` move to `cli/src/`, with every rule and answer unchanged.
-- A call of a session that is not stored as branched goes through. The mod says so in `setup`, at each change, and before a branch starts.
-- Calls on one thread are decided in order. A late inbox or read still goes through.
+- The program is the only writer of a SQLite file in its data folder. A holder's record has its name, session, and last write.
+- It listens to cmod's `Change` with `initial`, so it gets each running session once and then each change. The record says whether the session has branches, in its `metadata` and its agent file's settings.
+- When a holder's turn opens or it gets mail, the program reads that turn or mail right away, outside any decision. Until the read is back, the holder keeps its thread, as today when cmod does not answer.
+- A decision reads cmod only for a session the program has never seen.
+- `src/threads.ts`, `yields`, and the choice in `beforeMail` move to `cli/src/`, with every rule and answer unchanged. Calls and mail on one name are decided in order, in one place, so one conversation never gets two branches.
+- The main session starts the new branch, as today. When that fails, it releases the names.
+- The program gives up the main session's threads itself when that session's turn ends.
+- While the program restarts, mail waits in cmod's queue, and a write waits within its 10 seconds. A late inbox or read still goes through.
 - The service gets `processType: 'Interactive'`, because macOS slows one without it on a busy Mac.
-- `src/holders.ts`, `decideHere`, `isElsewhere`, `isOpenSince`, and the listeners of a refusal go. `beforeMail` still decides from its copy.
+- `src/holders.ts`, the main session's copy, `decideHere`, `isElsewhere`, `isOpenSince`, and the listeners of a refusal go.
 - On its first start the program takes over the holders in cmod's `mod:totalrecall` database, and deletes it.
 
 ### What it costs
 
-The running service answered in 2.2 ms at the median and 0.47 seconds at the slowest of 1,047, at a load of 134 to 155. The three reads on another holder took 37 ms and 2.2 seconds, of 256. On the computer that holds the chat, the program also writes turns, which is not measured yet.
+All measured on 26 December. Jordan's Mac runs every agent with branches, and dev-nbg-1 holds the chat, so on the Mac the program writes no turns.
+
+- **The whole path on the Mac:** a trial program followed all 35 running sessions, and a caller asked it through `cmod serve`. 1,072 answers took 6.5 ms at the median and 0.22 seconds at the slowest, at a load of 98 to 123. In 36 seconds it got 172 changes and used 0.47 processor seconds.
+- **The program on the Mac:** 2.2 ms and 0.47 seconds, of 1,047, at a load of 134 to 155.
+- **The program on dev-nbg-1, which writes every turn:** 0.3 ms and 0.07 seconds, of 4,706.
+- **The worst minute:** the event loop of `cmod serve` was at most 8.9 seconds late in the 131 minutes its log holds, from 12:31 UTC. A decision waits for it once, so with the slowest answer above it stays under 10 seconds. Two such waits would not, which is why the program follows the sessions.
 
 No Decision is added.
 
@@ -198,9 +210,10 @@ UniiChat, and Durable Objects for who writes.
   totalrecall import --help: prints the flags.
   totalrecall serve: keeps the chat, for cmod to run.
   totalrecall/Filter: writes each recall turn's request, for oneclaude.
-+ totalrecall/Threads: decides who writes in a thread, for cmod and the mod.
-+   decide(call), hold(agent, names, session), release(agent, session),
-+   held(agent), branched(session, agent, main | null)
++ totalrecall/Threads: decides who writes in a thread, and which branch gets a mail.
++   decide(call): the Board's answer, for cmod
++   route(mail, newBranch): the session that gets it, for the mod
++   release(session): gives up its names, for the mod
 ```
 
 ### Depends on
@@ -219,13 +232,15 @@ VS Code's extension API, as today.
 
 ### API
 
-The form is cmod's to choose. I propose the name of an interface where a listener stands:
+The interface's name stands where a function stood, as cmod's design "A mod's program decides a session's Board calls" says:
 
 ```ts
 board.beforeCall({ method: WRITES, session: id }, 'totalrecall/Threads', { onFailure: 'refuse' })
 ```
 
-`cmod serve` calls its `decide` on the same computer, and nothing in the session. The matcher, the 10 seconds, and `onFailure` stay. While the program restarts, the call waits within them.
+`cmod serve` calls its `decide` on the same computer. The function in a session goes, because total recall is its only caller, so a mod decides a Board call in one way.
+
+In infinity, `board` and `recall` are modules of one server. `recall` hands `board` its `decide` when the server starts, and the interface name goes. The rules in `cli/src/` move with `recall`, because they know no session process.
 
 ### Depends on
 
@@ -241,7 +256,7 @@ Other projects: cmod builds the call first.
 
 ## Overlaps
 
-The program owns who holds a thread, in place of `cmod/Database` and each session.
+The program owns who holds a name, in place of `cmod/Database`, each session, and the main session's copy.
 
 ## Verification
 
@@ -249,8 +264,10 @@ The program owns who holds a thread, in place of `cmod/Database` and each sessio
 - New test: a session whose worker never answers replies in its own thread, and the reply goes through. Today it is refused after 10 seconds.
 - New test: two sessions write in one free thread at once. One is refused.
 - New test: the program restarts, and each holder is the same.
+- New test: two mails of one new conversation arrive at once. Both go to one branch.
+- New test: `cmod serve` answers no read while a write waits on another branch's thread. The write is still decided.
 - On Jordan's Mac, a session stopped by `kill -STOP` right after it replies: the reply is posted.
-- On the computer that holds the chat: 1,000 decisions while it writes turns, the slowest under 5 seconds.
+- On dev-nbg-1: 1,000 decisions while it writes turns, the slowest under 1 second.
 
 ## Done when
 
@@ -258,4 +275,5 @@ Over one working day on Jordan's Mac, `grep "totalrecall did not decide" ~/.loca
 
 ## Revisions
 
+- 2: the program follows the sessions, so a decision waits for `cmod serve` once. It also picks the branch for a mail, so the main session keeps no copy. The function in a session goes, and infinity's form is named. Both computers and the whole path are measured. Refused in 1: these four were open.
 - 1: the first version.
