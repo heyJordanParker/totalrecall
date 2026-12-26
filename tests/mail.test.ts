@@ -389,6 +389,7 @@ const WAITING = { pid: 4343, startedAt: '2025-12-31T00:00:00.000Z', status: 'wai
 const RUNNING = { ...WAITING, status: 'running' }
 
 const LOST = 'lost'
+const CAUGHT_UP = 'caught up'
 const following = (id: string, first: object | undefined) => {
   let now = first
   const changes = new Set<ReturnType<typeof Promise.withResolvers<string>>>()
@@ -402,7 +403,7 @@ const following = (id: string, first: object | undefined) => {
       next = Promise.withResolvers<string>()
       changes.add(next)
       if (part === LOST) throw new Error('cmod answered 502.')
-      yield { kind: 'change', part }
+      yield part === CAUGHT_UP ? { kind: 'change', part: 'status' } : { kind: 'change', part, ...(part === 'status' ? { status: { process: now } } : {}) }
     }
   }
   records({ [id]: { get process() { return now }, subscribe } })
@@ -433,7 +434,17 @@ test.each([
   expect(stored.holders()).toEqual({ '#php': sessionOf(first), 'php-1': sessionOf(first), 'php-2': sessionOf(first) })
 })
 
-test.each(['status', 'running'])('a branch whose question was answered gets the next post in its channel, heard as its %s', async (part) => {
+test('a branch whose status changes 20 times is not read again, and gives way at its question', async () => {
+  const { tested, tell } = await withBranch(RUNNING)
+  const { get } = sessions
+  const read: string[] = []
+  sessions.get = ((id: SessionId) => (read.push(String(id)), get.call(sessions, id))) as typeof sessions.get
+  for (let change = 1; change <= 20; change += 1) await tell(change % 2 === 0 ? WAITING : RUNNING)
+  expect(read).toEqual([])
+  expect(sessionOf(await tested.raise.beforeMail(posted(8, 'php-1', 'Is this past due?')))).not.toBe('one')
+})
+
+test.each(['status', 'running', CAUGHT_UP])('a branch whose question was answered gets the next post in its channel, heard as its change: %s', async (part) => {
   const { tested, tell } = await withBranch(WAITING)
   await tell(RUNNING, part)
   expect(await tested.raise.beforeMail(posted(8, 'php-1', 'Is this past due?'))).toEqual({ session: SessionId.parse('one') })

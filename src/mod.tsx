@@ -475,24 +475,14 @@ export const totalrecall = defineMod({
         if (isNowWaiting) waiting.add(session)
         else if (waiting.delete(session)) answered()
       }
-      let reading: Promise<void> | undefined
-      let isStale = false
-      const readAgain = async (): Promise<void> => {
-        while (isStale && isFollowed) {
-          isStale = false
-          hear((await statusOf(session)) === 'waits')
-        }
-      }
       let failures = 0
       const listen = async (): Promise<void> => {
         for await (const event of (await sessions.get(SessionId.parse(session))).subscribe()) {
           if (!isFollowed) return
           failures = 0
           if (event.kind === 'snapshot') hear(isWaiting(event.session.process))
-          else if (event.part === 'status' || event.part === 'running') {
-            isStale = true
-            reading ??= readAgain().finally(() => (reading = undefined))
-          }
+          else if (event.status !== undefined) hear(isWaiting(event.status.process))
+          else if (event.part === 'status' || event.part === 'running') hear((await statusOf(session)) === 'waits')
         }
       }
       const listenOn = (): void =>
