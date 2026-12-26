@@ -5,6 +5,7 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 ## [0.12.39]
 
 ### Fixed
+- A long session with recall compacts at 80% of its window also while your computer is busy. At the end of each turn it read its whole conversation again to learn its size, and one read that took over 30 seconds meant no compaction, so each step started later and later. Now it reads only what is new, and the Log says when a read failed.
 - The program's log names a fold of the chat's view as the reason a turn read less from the cache. For a turn that read a little less than its unchanged start, it said only that nothing before the view changed.
 
 ## [0.12.38]
