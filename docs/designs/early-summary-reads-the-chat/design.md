@@ -81,6 +81,7 @@ Filter.answer (cli/src/filter.ts)
 5. **One simple call?** Yes. Callers of `Filter` see no change.
 
 - **A summary request can come after the next turn has opened.** When the record holds each of its messages already, the record stays as it is. Today it is cut back to the request's messages, and the next step logs the person's message a second time.
+- **A summary request can come beside a turn's first step.** Claude Code then puts its task behind the person's words in one message, and ends those words with a line break. The program takes that line break away before it compares the words with the record, or the chat logs them twice.
 - **A session that still waits for its first summaries** sends its own conversation, in a summary request as in a turn.
 - **A request with no tool Claude Code runs** goes on as it is, as today. The early summary has the session's tools.
 - **`precomputeCompactionEnabled` stays on.** It is one setting for every session, so turning it off takes the early summary from sessions without recall.
@@ -156,3 +157,4 @@ In `cli/tests/filter.test.ts`:
 ## Revisions
 
 1. The first design.
+2. The build found the line break before the task.
