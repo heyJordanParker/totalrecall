@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
 import { Prompt } from '../node_modules/@cmodjs/core/mod.js'
 import { acted, cleanUp, clockOf, VIEW, setup } from './kit.js'
 
@@ -144,9 +144,22 @@ test('a recall session whose program does not answer lets Claude Code compact it
   expect(await tested.raise.beforeContextEnd()).toBeUndefined()
 })
 
-const filling = async () => {
+const filling = async (window = 1_000) => {
   const { tested, ran } = setup()
-  tested.fakes.session.usage = (async () => ({ startedAt: Date.now(), context: { window: 1_000 }, rateLimits: [] })) as never
+  const { call } = tested.fakes.cmod
+  const reads: string[][] = []
+  const given: { lost: number; until: Promise<void> } = { lost: 0, until: Promise.resolve() }
+  tested.fakes.cmod.call = (async (request: { method: string }) => {
+    if (request.method === 'cmod:messages') await given.until
+    if (request.method === 'cmod:messages' && given.lost > 0) {
+      given.lost -= 1
+      throw new Error('cmod:messages passed its 30 s deadline')
+    }
+    const answer = await call?.(request as never)
+    if (request.method === 'cmod:messages') reads.push((answer as { text: string }[]).map(({ text }) => text.slice(0, 20)))
+    return answer
+  }) as never
+  tested.fakes.session.usage = (async () => ({ startedAt: Date.now(), context: { window }, rateLimits: [] })) as never
   tested.fakes.tool.call = (async () => ({ result: '' })) as never
   await tested.type('/totalrecall')
   const turn = async (...prompts: string[]): Promise<void> => {
@@ -155,7 +168,7 @@ const filling = async () => {
     await tested.settle()
   }
   const compacted = (): number => acted(tested, 'compact').length
-  return { tested, ran, turn, compacted }
+  return { tested, ran, turn, compacted, reads, given }
 }
 
 test('a recall session asks cmod to compact it once it passes 80% of the window, and runs no command of its harness', async () => {
@@ -201,4 +214,66 @@ test('a session whose compaction was lost asks again at the first turn that ends
   expect(compacted()).toBe(2)
   await turn('and on')
   expect(compacted()).toBe(2)
+})
+
+test('a session of 100 turns past 80% of the window compacts once, and reads each message once', async () => {
+  const { turn, compacted, reads } = await filling(100_000)
+  const prompts = Array.from({ length: 100 }, (_, k) => `prompt ${k}`)
+  for (const prompt of prompts.slice(0, -1)) await turn(prompt)
+  expect(compacted()).toBe(0)
+  await turn(`prompt 99 ${'x'.repeat(400_000)}`)
+  expect(compacted()).toBe(1)
+  expect(reads.flat().map((text) => text.trim().replace(/ x+$/, ''))).toEqual(prompts.slice(1))
+})
+
+test('a read that fails at the end of a turn is logged and compacts nothing, and the next turn counts what both added', async () => {
+  const { tested, turn, compacted, reads, given } = await filling()
+  await turn('short')
+  await turn('also short')
+  given.lost = 1
+  await turn('x'.repeat(2_000))
+  expect(compacted()).toBe(0)
+  expect(tested.shown.debug.filter((line) => line.includes("the session's size could not be read") && line.includes('passed its 30 s deadline'))).toHaveLength(1)
+  await turn('y'.repeat(2_000))
+  expect(compacted()).toBe(1)
+  expect(reads.flat()).toEqual(['also short', 'x'.repeat(20), 'y'.repeat(20)])
+})
+
+test('two turns that end while a read takes longer than cmod waits count each message once, and ask for one compaction', async () => {
+  const { tested, compacted, reads, given } = await filling()
+  const { promise, resolve } = Promise.withResolvers<void>()
+  given.until = promise
+  const { setTimeout: wait } = globalThis
+  const atOnce = spyOn(globalThis, 'setTimeout').mockImplementation(((fire: () => void, ms?: number) => wait(fire, ms === 10_000 ? 0 : ms)) as never)
+  for (const text of ['one', 'x'.repeat(4_000)]) {
+    await tested.add({ type: Prompt, text })
+    await tested.endTurn()
+  }
+  atOnce.mockRestore()
+  resolve()
+  await tested.settle()
+  expect(reads.flat()).toEqual(['x'.repeat(20)])
+  expect(compacted()).toBe(1)
+})
+
+test('a new context is counted from its own first prompt', async () => {
+  const { tested, turn, compacted, reads } = await filling()
+  await turn('x'.repeat(2_000))
+  await tested.compact()
+  await turn('y'.repeat(2_000))
+  expect(compacted()).toBe(0)
+  await turn('z'.repeat(2_000))
+  expect(compacted()).toBe(1)
+  expect(reads.flat()).toEqual(['z'.repeat(20)])
+})
+
+test('after /clear the new session is counted from its own first prompt', async () => {
+  const { tested, turn, compacted } = await filling()
+  await turn('x'.repeat(2_000))
+  await tested.startSession({ source: 'clear', id: 'second' })
+  await tested.type('/totalrecall')
+  await turn('y'.repeat(2_000))
+  expect(compacted()).toBe(0)
+  await turn('z'.repeat(2_000))
+  expect(compacted()).toBe(1)
 })

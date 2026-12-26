@@ -62,10 +62,19 @@ const spokenIn = (message: Message): string[] => {
 const subagentChat = async (id: string, at: number): Promise<string> =>
   page((await (await sessions.get(SessionId.parse(id))).messages()).flatMap(spokenIn).join('\n\n'), at)
 
-const keptTokens = async (): Promise<number> => {
-  const turns = await (await sessions.current.context()).turns()
-  const messages = (await Promise.all(turns.map((turn) => turn.messages()))).flat()
-  return JSON.stringify(messages).length / 4
+type Counted = { readonly session: string; readonly context: number; readonly last: string; readonly characters: number }
+
+const countFrom = async (counted: Counted | undefined): Promise<Counted | undefined> => {
+  const session = String(sessions.current.id)
+  const context = await sessions.current.context()
+  const start = async (): Promise<Counted | undefined> => {
+    const [first] = await context.turns()
+    return first === undefined ? undefined : { session, context: context.number, last: first.prompt.id, characters: JSON.stringify(first.prompt).length }
+  }
+  const before = counted?.session === session && counted.context === context.number ? counted : await start()
+  if (before === undefined) return undefined
+  const added = await sessions.current.messages({ after: before.last })
+  return added.length === 0 ? before : { ...before, last: added.at(-1)!.id, characters: before.characters + JSON.stringify(added).length }
 }
 
 export const totalrecall = defineMod({
@@ -785,6 +794,14 @@ export const totalrecall = defineMod({
       else lookForEnd()
     }, () => nextLook ?? lookAgain(IDLE_MS))
 
+    let counting: Promise<Counted | undefined> = Promise.resolve(undefined)
+    const countNow = async (): Promise<Counted | undefined> => {
+      const before = counting
+      const now = before.then(countFrom)
+      counting = now.catch(() => before)
+      return now
+    }
+
     let asked: { readonly context: number; readonly at: number } | undefined
     sessions.current.onTurnEnd(async (turn) => {
       lookAgain(IDLE_MS)
@@ -793,11 +810,16 @@ export const totalrecall = defineMod({
         void held.then((names) => release(session, names, session), () => undefined)
       }
       if (turn.reason === 'stopped' || chat() === null) return
-      const context = (await sessions.current.contexts()).length
-      if (asked?.context === context && Date.now() - asked.at < ASK_AGAIN_MS) return
-      const { contextWindow } = await sessions.current.usage()
-      if (contextWindow.size === undefined || (await keptTokens()) < contextWindow.size * COMPACT_AT) return
-      asked = { context, at: Date.now() }
+      try {
+        const { contextWindow } = await sessions.current.usage()
+        const counted = contextWindow.size === undefined ? undefined : await countNow()
+        if (counted === undefined || counted.characters / 4 < contextWindow.size! * COMPACT_AT) return
+        if (asked?.context === counted.context && Date.now() - asked.at < ASK_AGAIN_MS) return
+        asked = { context: counted.context, at: Date.now() }
+      } catch (error) {
+        mod.log(`the session's size could not be read, so the end of its next turn decides whether to compact it: ${messageOf(error)}`, { level: 'warning' })
+        return
+      }
       await sessions.current.compact()
     })
 

@@ -407,7 +407,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "36.3.0";
+var coreVersion = "37.0.0";
 var oldestCmodVersion = "36.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -2820,6 +2820,9 @@ var claudeCodeKinds = {
   mobile: ["Box", "Text", "Button", "Input", "Select", "Svg", "Link", "Code", "Markdown", "Progress", "Shader", "Image"],
   vscode: ["Box", "Text", "Button", "Input", "Select", "Svg", "Link", "Code", "Markdown", "Progress", "Image"]
 };
+async function personPressed(run) {
+  return await run();
+}
 var claudeCodeHotkeys = /^[0-9a-z!-/:-@[-`{-~]$/;
 function forClaudeCode(given, surface, open, facts = {}) {
   const kinds = claudeCodeKinds[surface];
@@ -2829,8 +2832,9 @@ function forClaudeCode(given, surface, open, facts = {}) {
     const { hotkey, ...unkeyed } = given;
     const props = typeof hotkey === "string" && claudeCodeHotkeys.test(hotkey) ? given : unkeyed;
     const { href, ...rest } = props;
+    const onPress = props["onPress"];
     if (typeof href !== "string")
-      return draw(props);
+      return draw(onPress ? { ...props, onPress: (press) => personPressed(() => onPress(press)) } : props);
     const { label, children } = rest;
     const hasChildren = children !== undefined && !(Array.isArray(children) && children.length === 0);
     if (surface !== "terminal" && href.startsWith("https:") && link !== undefined)
@@ -3575,6 +3579,7 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
   };
   const surfacesHere = async () => [...await claude.session.surfaces()];
   const isPast = (sequence, last) => Sequence.epochOf(sequence) !== Sequence.epochOf(last) || Sequence.countOf(sequence) > Sequence.countOf(last);
+  const statusOf = ({ process, ...status }) => ({ ...status, ...process === undefined ? {} : { process: processOf({ process }) } });
   const subscribeTo = (session, after, stop) => ({
     async* [Symbol.asyncIterator]() {
       if (hearChanges === undefined)
@@ -3584,12 +3589,13 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
       stop?.addEventListener("abort", () => wake?.(), { once: true });
       const subscribed = (since) => call(conversationMethods.subscribeSession, { session, ...since === undefined ? {} : { after: since } });
       const first = await subscribed(after);
-      const listening = hearChanges(session, first.provider, (change) => {
+      const hear = (change) => {
         heard.push(change);
         wake?.();
-      });
+      };
+      const listening = [{ session }, { session, part: "status" }].map((matcher) => hearChanges(matcher, first.provider, hear));
       try {
-        await listening.ready;
+        await Promise.all(listening.map((each) => each.ready));
         const caught = await subscribed(first.sequence);
         let last = first.sequence;
         for (const answer of [first, caught]) {
@@ -3617,10 +3623,11 @@ function createSessionsClient({ name, claude, report, hearChanges, hookOn, route
           if (!isPast(next.sequence, last))
             continue;
           last = next.sequence;
-          yield { kind: "change", sequence: next.sequence, part: next.part };
+          yield { kind: "change", sequence: next.sequence, part: next.part, ...next.status === undefined ? {} : { status: statusOf(next.status) } };
         }
       } finally {
-        listening.remove();
+        for (const each of listening)
+          each.remove();
       }
     }
   });
@@ -4773,6 +4780,9 @@ function merged(updates) {
 }
 var keptDrawInputs = 200;
 var tellGapMs = 100;
+async function agentPressed(run) {
+  return await run();
+}
 function createUi({ name, claude, router, report, announce, mod, borrowed, nextDraw, provided, drawnIn, rest }) {
   const panes = new Map;
   const paneLogs = new Map;
@@ -4818,7 +4828,6 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
   let unheldRequests = 0;
   let collected;
   let collecting = 0;
-  let pressing = 0;
   const pressers = [];
   let handOff;
   let pressLeft;
@@ -4946,7 +4955,7 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
   const asked = async (run) => {
     askedDepth += 1;
     try {
-      const value = await run();
+      const value = await personPressed(run);
       while (askedCalls.size > 0)
         await Promise.allSettled(askedCalls);
       return value;
@@ -5442,18 +5451,14 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       throw new Error(`${name}: ${caller} pressed a button only the cmod plugin draws.`);
     const pressed = async () => {
       const last = args.at(-1);
-      const presser = isObject(last) && typeof last["account"] === "string" ? last["account"] : undefined;
-      if (presser !== undefined)
-        pressers.push(presser);
-      pressing += 1;
+      const presser = isObject(last) && typeof last["account"] === "string" ? last["account"] : Person;
+      pressers.push(presser);
       try {
-        await run(...args);
+        await (presser === Person ? personPressed : agentPressed)(() => run(...args));
       } catch (error) {
         report({ id: known.id, message: "Its button failed", error, isCritical: true });
       } finally {
-        pressing -= 1;
-        if (presser !== undefined)
-          pressers.splice(pressers.lastIndexOf(presser), 1);
+        pressers.splice(pressers.lastIndexOf(presser), 1);
       }
     };
     if (caller === cmodPluginName)
@@ -5485,10 +5490,18 @@ function createUi({ name, claude, router, report, announce, mod, borrowed, nextD
       await pressLeft;
     },
     acting() {
-      const presser = pressers.at(-1);
-      if (presser !== undefined)
-        return { account: presser };
-      return askedDepth > 0 || collecting > 0 || pressing > 0 ? { account: Person, by: "press" } : undefined;
+      let running = [...new Set(askedDepth > 0 ? [...pressers, Person] : pressers)];
+      if (running.length > 1) {
+        const limit = Error.stackTraceLimit;
+        Error.stackTraceLimit = Infinity;
+        const { stack = "" } = new Error;
+        Error.stackTraceLimit = limit;
+        running = stack.includes(agentPressed.name) ? running.filter((actor) => actor !== Person) : stack.includes(personPressed.name) ? [Person] : [];
+      }
+      const [actor, another] = running;
+      if (!actor || another)
+        return;
+      return { account: actor, ...actor === Person && { by: "press" } };
     },
     async answerInput(run, passInput) {
       const before = unheldRequests;
@@ -7693,7 +7706,7 @@ async function createMod(definition, runtime) {
     name: definition.name,
     claude,
     report: (id, message, error) => report({ id, message, error }),
-    hearChanges: (session, provider, heard) => provided.serveProvider(sessionsInterface, provider).onChange({ session }, heard),
+    hearChanges: (matcher, provider, heard) => provided.serveProvider(sessionsInterface, provider).onChange(matcher, heard),
     hookOn: (hook, listener, failed) => hookOn(hook, listener, failed),
     routeOn: (event, hook, failed) => router.add(event, hook, failed),
     permissionRoutes: runtime.permissionRoutes,
@@ -9320,7 +9333,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-98jrUs/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-n98I76/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -9338,7 +9351,7 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-98jrUs/release/src/holder.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-n98I76/release/src/holder.ts
 class TwoChats extends Error {
 }
 var holderOf = async (devices, reach) => {
@@ -9363,7 +9376,7 @@ var holderOf = async (devices, reach) => {
   return first;
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-98jrUs/release/src/holders.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-n98I76/release/src/holders.ts
 var DATABASE = "mod:totalrecall";
 var REVISIONS_KEPT = 10;
 var foundIn = (stored) => stored === null ? undefined : { ...stored.body, stored };
@@ -9435,10 +9448,10 @@ var storedHolders = () => {
   };
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-98jrUs/release/src/state.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-n98I76/release/src/state.ts
 var initialState = { session: { conversations: {} } };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-98jrUs/release/src/threads.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-n98I76/release/src/threads.ts
 var WRITES = /^(reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/;
 var channelKey = (channel) => `#${channel}`;
 var isThread = (name) => name.startsWith("th_");
@@ -9469,7 +9482,7 @@ var decide = (call, holders, main, yielding) => {
   return { refuse: `${holder === main ? "your main session" : "another branch of you"} works on #${thread}. Hand it your words: cmod sessions send ${holder} "<your words>"` };
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-98jrUs/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-n98I76/release/src/mod.tsx
 var NAME = "totalrecall";
 var FILTER = "totalrecall/Filter";
 var COMPACT_AT = 0.8;
@@ -9515,10 +9528,18 @@ var spokenIn2 = (message) => {
 var subagentChat = async (id, at) => page((await (await sessions.get(SessionId.parse(id))).messages()).flatMap(spokenIn2).join(`
 
 `), at);
-var keptTokens = async () => {
-  const turns = await (await sessions.current.context()).turns();
-  const messages = (await Promise.all(turns.map((turn) => turn.messages()))).flat();
-  return JSON.stringify(messages).length / 4;
+var countFrom = async (counted) => {
+  const session = String(sessions.current.id);
+  const context = await sessions.current.context();
+  const start = async () => {
+    const [first] = await context.turns();
+    return first === undefined ? undefined : { session, context: context.number, last: first.prompt.id, characters: JSON.stringify(first.prompt).length };
+  };
+  const before = counted?.session === session && counted.context === context.number ? counted : await start();
+  if (before === undefined)
+    return;
+  const added = await sessions.current.messages({ after: before.last });
+  return added.length === 0 ? before : { ...before, last: added.at(-1).id, characters: before.characters + JSON.stringify(added).length };
 };
 var totalrecall = defineMod({
   name: NAME,
@@ -10277,6 +10298,13 @@ var totalrecall = defineMod({
       else
         lookForEnd();
     }, () => nextLook ?? lookAgain(IDLE_MS));
+    let counting = Promise.resolve(undefined);
+    const countNow = async () => {
+      const before = counting;
+      const now = before.then(countFrom);
+      counting = now.catch(() => before);
+      return now;
+    };
     let asked;
     sessions.current.onTurnEnd(async (turn) => {
       lookAgain(IDLE_MS);
@@ -10288,13 +10316,18 @@ var totalrecall = defineMod({
       }
       if (turn.reason === "stopped" || chat() === null)
         return;
-      const context = (await sessions.current.contexts()).length;
-      if (asked?.context === context && Date.now() - asked.at < ASK_AGAIN_MS)
+      try {
+        const { contextWindow } = await sessions.current.usage();
+        const counted = contextWindow.size === undefined ? undefined : await countNow();
+        if (counted === undefined || counted.characters / 4 < contextWindow.size * COMPACT_AT)
+          return;
+        if (asked?.context === counted.context && Date.now() - asked.at < ASK_AGAIN_MS)
+          return;
+        asked = { context: counted.context, at: Date.now() };
+      } catch (error) {
+        mod.log(`the session's size could not be read, so the end of its next turn decides whether to compact it: ${messageOf2(error)}`, { level: "warning" });
         return;
-      const { contextWindow } = await sessions.current.usage();
-      if (contextWindow.size === undefined || await keptTokens() < contextWindow.size * COMPACT_AT)
-        return;
-      asked = { context, at: Date.now() };
+      }
       await sessions.current.compact();
     });
     mod.use(slashCommand({
@@ -10343,7 +10376,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-98jrUs/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-n98I76/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }
