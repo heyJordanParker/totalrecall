@@ -1,17 +1,11 @@
-import { afterEach, expect, test } from 'bun:test'
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { expect, test } from 'bun:test'
+import { chmodSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Senders } from '../src/senders.ts'
 
-const folders: string[] = []
-afterEach(() => {
-  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
-})
-
 test('a cmod call that never answers ends after its time and fails', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'totalrecall-cmod-'))
-  folders.push(folder)
   writeFileSync(join(folder, 'cmod'), '#!/bin/sh\nexec tail -f /dev/null\n')
   chmodSync(join(folder, 'cmod'), 0o755)
   const call = `import { cmodJson } from '${join(import.meta.dir, '../src/senders.ts')}'

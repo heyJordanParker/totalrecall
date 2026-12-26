@@ -1,5 +1,5 @@
-import { afterEach, expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { deflateRawSync } from 'node:zlib'
@@ -7,16 +7,7 @@ import { Chat } from '../src/chat.ts'
 import { importOptions, Imports, picked, runImport, sources, summaries, type Cmod, type Listed, type Message } from '../src/import.ts'
 import { Sessions } from '../src/sessions.ts'
 
-const folders: string[] = []
-afterEach(() => {
-  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
-})
-
-const temporary = (): string => {
-  const folder = mkdtempSync(join(tmpdir(), 'totalrecall-import-'))
-  folders.push(folder)
-  return folder
-}
+const temporary = (): string => mkdtempSync(join(tmpdir(), 'totalrecall-import-'))
 
 const jsonl = (records: unknown[]): string => records.map((record) => JSON.stringify(record)).join('\n') + '\n'
 const ALL = { since: '', tools: true }

@@ -1,5 +1,5 @@
-import { afterEach, expect, setSystemTime, spyOn, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { expect, setSystemTime, spyOn, test } from 'bun:test'
+import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Branches } from '../src/branches.ts'
@@ -11,15 +11,9 @@ import type { Block } from '../src/pool.ts'
 import { Senders } from '../src/senders.ts'
 import { Sessions } from '../src/sessions.ts'
 
-const folders: string[] = []
-afterEach(() => {
-  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
-})
-
 const BUSY: Model = async () => ({ isAnswered: false, reason: 'api-error', status: 500 })
 
 const start = (folder = mkdtempSync(join(tmpdir(), 'totalrecall-restart-')), model = BUSY) => {
-  if (!folders.includes(folder)) folders.push(folder)
   const chat = new Chat(folder)
   const compactor = new Compactor(chat, model, () => Bun.sleep(1))
   chat.listen(compactor)

@@ -1,6 +1,6 @@
-import { afterAll, expect, setSystemTime } from 'bun:test'
+import { expect, setSystemTime } from 'bun:test'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Chat, type Entry as Imported } from '../src/chat.ts'
@@ -39,11 +39,6 @@ const PROMPT = `Claude Code's own prompt. ${'p'.repeat(20_000)}`
 export const CONTEXT: Block = { type: 'text', text: `<system-reminder>\nContents of /work/CLAUDE.md (project instructions, checked into the codebase):\n\n${'i'.repeat(30_000)}\n</system-reminder>` }
 const NOTE: Block = { type: 'text', text: '<system-reminder>\nNote from the cmod plugin, not from the user:\n<cmod_mod>\nAs of 2026-10-01T00:00:00.000Z, this session runs on mac.\n</cmod_mod>\n</system-reminder>' }
 const STARTUP: ApiMessage = { role: 'system', content: [{ type: 'text', text: `SessionStart:startup hook success: ${'s'.repeat(80_000)}` }] }
-
-const folders: string[] = []
-afterAll(() => {
-  for (const folder of folders) rmSync(folder, { recursive: true, force: true })
-})
 
 export let now = Date.UTC(2026, 9, 1)
 let seed = 1
@@ -173,7 +168,6 @@ const taskSize = (messages: ApiMessage[]): number => {
 
 export const replay = () => {
   const folder = mkdtempSync(join(tmpdir(), 'totalrecall-cache-'))
-  folders.push(folder)
   const uses: Uses = { turn: { read: 0, write: 0, input: 0, n: 0 }, compaction: { read: 0, write: 0, input: 0, n: 0 } }
   const anthropic = cached()
   const model: Model = async (fold) => {

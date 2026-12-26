@@ -1,5 +1,5 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Branches, STALE_MS } from '../src/branches.ts'
@@ -11,16 +11,11 @@ import type { Block } from '../src/pool.ts'
 import { Senders } from '../src/senders.ts'
 import { Sessions } from '../src/sessions.ts'
 
-const folders: string[] = []
 process.env.TZ = 'UTC'
 
-afterEach(() => {
-  setSystemTime()
-  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
-})
+afterEach(() => void setSystemTime())
 
 const setup = (folder = mkdtempSync(join(tmpdir(), 'totalrecall-branches-'))) => {
-  folders.push(folder)
   const chat = new Chat(folder)
   const compactor = new Compactor(chat, async () => ({ isAnswered: false, reason: 'api-error', status: 500 }), () => Promise.resolve())
   const sessions = new Sessions(join(folder, 'sessions'))
@@ -198,7 +193,6 @@ test('a branch named by a long first line carries no space at the end of its nam
 
 test('two branches of one session that open while a summary is being written each log their own messages, once', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'totalrecall-branches-'))
-  folders.push(folder)
   let land = (): void => {}
   const summary = new Promise<{ isAnswered: true; text: string }>((resolve) => (land = () => resolve({ isAnswered: true, text: 'user: a long thing' })))
   const chat = new Chat(folder)

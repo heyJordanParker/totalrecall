@@ -1,5 +1,5 @@
 import { afterEach, expect, jest, setSystemTime, test } from 'bun:test'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Chat } from '../src/chat.ts'
@@ -13,12 +13,7 @@ import { Senders } from '../src/senders.ts'
 import { Tally } from '../src/tally.ts'
 import { Sessions } from '../src/sessions.ts'
 
-const folders: string[] = []
-afterEach(() => {
-  setSystemTime()
-  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
-})
-
+afterEach(() => void setSystemTime())
 
 const said = (text: string): FoldAnswer => ({ isAnswered: true, text })
 
@@ -26,7 +21,6 @@ const briefly = () => Bun.sleep(1)
 
 const setup = (lines: (string | FoldAnswer | Promise<FoldAnswer>)[] = []) => {
   const folder = mkdtempSync(join(tmpdir(), 'totalrecall-'))
-  folders.push(folder)
   const calls: Fold[] = []
   const model: Model = async (fold) => {
     calls.push(fold)
@@ -1314,7 +1308,6 @@ test('a summary that comes in the middle of a turn makes no message of it log tw
 
 test('a summary the pool is too busy for is tried again by itself, and the next turn reads it', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'totalrecall-'))
-  folders.push(folder)
   let isFailing = true
   let answered = (): void => {}
   const tried = new Promise<void>((resolve) => (answered = resolve))
@@ -1853,7 +1846,6 @@ test('a recap that got its answer in time costs the next turn no repeat', async 
 
 test('a program killed while a summary is being written holds the last request’s message once, before and after the session’s next one', async () => {
   const folder = mkdtempSync(join(tmpdir(), 'totalrecall-'))
-  folders.push(folder)
   const start = (model: Model) => {
     const chat = new Chat(folder)
     const compactor = new Compactor(chat, model, briefly)

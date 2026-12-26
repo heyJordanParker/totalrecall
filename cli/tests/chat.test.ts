@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { appendFileSync, copyFileSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,16 +6,10 @@ import { Chat, LINE_BYTES } from '../src/chat.ts'
 import { PAGE_CHARACTERS } from '../../src/clip.ts'
 import { end, first, UNBUILT, type Line } from '../src/view.ts'
 
-const folders: string[] = []
-afterEach(() => {
-  for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true })
-})
-
 const listening = (ready: Line[]) => ({ ready: (line: Line) => void ready.push(line) })
 
 const open = () => {
   const folder = mkdtempSync(join(tmpdir(), 'totalrecall-chat-'))
-  folders.push(folder)
   const ready: Line[] = []
   const chat = new Chat(folder)
   chat.listen(listening(ready))
