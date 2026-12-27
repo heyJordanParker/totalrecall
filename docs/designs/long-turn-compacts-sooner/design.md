@@ -64,7 +64,7 @@ Once a running turn has grown by 130,000 tokens, the program opens it again from
 | cmod stays as it is | yes | no |
 | Claude Code's own copy shrinks in the turn | no | yes |
 
-The last row costs little. The accepted design for the end of a turn clears that copy, and the largest turn of 848 grew to about two and a half times what one holds today.
+The last row costs little. The accepted design for the end of a turn clears that copy, and inside a turn it adds at most 0.5 seconds a step, pictures counted.
 
 ## User's perspective
 
@@ -120,12 +120,19 @@ The kept steps go without their thinking, because Claude's API ties thinking to 
 
 ### What gets worse
 
-- **Claude Code uploads more in a very long turn,** because it no longer compacts inside it. At 5 to 6 million characters a second, 3 million more add about 0.5 seconds a step. Pictures weigh most.
+- **Claude Code uploads more in a very long turn,** because it no longer compacts inside it. Over 8,242 turns of four days, 1,088 of them with pictures, that adds at most 0.5 seconds a step, and nothing to 99 in 100 turns. The agent that takes the most screenshots waits 3.0 seconds for the first word at 200,000 to 300,000 tokens and 4.5 above 400,000, so it still gains.
 - **Detail fades sooner.** The newest steps stay whole, and `zoom` reads the others. It cuts a tool's output at 30,000 characters, as today.
 - **Each opening writes the view and the kept steps again.** The replay counts that: 29% fewer tokens read, for 7% less cost.
 - **One huge answer still makes one large request.** The next step drops it.
 
-If the program can't answer, Claude Code sends its own copy, and compacts at its own size, as today.
+### When the program can't answer
+
+oneclaude holds a request through a restart of the program, as today. Only when the program stays away longer does Claude Code's own copy go out, and in a long turn that copy can now be larger than today's.
+
+- **It fits the model's window:** Claude reads it whole for one step, and Claude Code compacts before the next, at its own size as today.
+- **It is larger than the window:** Claude's API refuses it. Claude Code then compacts by itself and sends the same step again. In a trial with 1,358,780 tokens that took 45 seconds, once. The agent saw no error, read nothing twice, and finished with the right result.
+
+So the turn goes on.
 
 No file moves. The Precedent gets the deviation, and Decision 0001 gets a line that a turn is opened again inside.
 
@@ -170,7 +177,7 @@ Other projects: none.
 
 ## Overlaps
 
-Claude Code's compaction inside a turn stays as the fallback. Its lost answer has a task of its own.
+Claude Code's compaction inside a turn stays as the fallback, also for a copy larger than the model's window. Its lost answer has a task of its own.
 
 ## Verification
 
@@ -193,3 +200,4 @@ In `cli/tests/`, each red today:
 
 - 1: a smaller Claude Code size for each session with recall.
 - 2: the program opens the turn again, because revision 1 left out open terminals and gave a turn two owners.
+- 3: what pictures add is measured, and what a long turn does while the program is away is tried.
