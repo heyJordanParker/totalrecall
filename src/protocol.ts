@@ -2,7 +2,7 @@ import type { BoardCall, BoardCallAnswer, Mail } from '../node_modules/@cmodjs/c
 
 export type Block = { readonly type: string; readonly [field: string]: unknown }
 
-export type Zoom = { readonly id: number | string; readonly n?: number; readonly at?: number }
+export type Zoom = { readonly id: number | string; readonly n?: number | string; readonly at?: number | string }
 
 export type Recall = { readonly scope: 'global' | 'user' | 'project' | 'local'; readonly isBranched: boolean }
 

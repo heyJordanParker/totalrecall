@@ -407,7 +407,7 @@ function readAgentSettings(declared) {
   }
   return { agentSettings: declared };
 }
-var coreVersion = "38.0.0";
+var coreVersion = "38.0.2";
 var oldestCmodVersion = "36.0.0";
 function hotkeyCommand(mod, hotkey) {
   return `${mod}--${hotkey}`;
@@ -9330,7 +9330,7 @@ function resultOf2(value) {
   return JSON.stringify(value);
 }
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-5yZxIn/release/src/clip.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-4FhLuR/release/src/clip.ts
 var PAGE_CHARACTERS = 30000;
 var pageEnd = (text, at) => {
   if (text.length - at <= PAGE_CHARACTERS)
@@ -9348,7 +9348,7 @@ var page = (text, at) => {
 [characters ${at + 1}-${end} of ${text.length}; go on with at ${end}]` : text.slice(at, end);
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-5yZxIn/release/src/holder.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-4FhLuR/release/src/holder.ts
 class TwoChats extends Error {
 }
 var holderOf = async (devices, reach) => {
@@ -9373,15 +9373,13 @@ var holderOf = async (devices, reach) => {
   return first;
 };
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-5yZxIn/release/src/mod.tsx
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-4FhLuR/release/src/mod.tsx
 var NAME = "totalrecall";
 var FILTER = "totalrecall/Filter";
 var THREADS = "totalrecall/Threads";
 var WRITES = /^(reply|edit|delete|move|label|react|tasks\.(create|claim|release|complete|fail|block|unblock|cancel|reopen|assign))$/;
 var READS = /^(inbox\.items|thread)$/;
-var COMPACT_AT = 0.8;
 var IDLE_MS = 600000;
-var ASK_AGAIN_MS = 660000;
 var FILTER_SECONDS = 30;
 var VIEW_WAITS_MS = 120000;
 var REPLY_WAITS_MS = 1000;
@@ -9419,19 +9417,6 @@ var spokenIn2 = (message) => {
 var subagentChat = async (id, at) => page((await (await sessions.get(SessionId.parse(id))).messages()).flatMap(spokenIn2).join(`
 
 `), at);
-var countFrom = async (counted) => {
-  const session = String(sessions.current.id);
-  const context = await sessions.current.context();
-  const start = async () => {
-    const [first] = await context.turns();
-    return first === undefined ? undefined : { session, context: context.number, last: first.prompt.id, characters: JSON.stringify(first.prompt).length };
-  };
-  const before = counted?.session === session && counted.context === context.number ? counted : await start();
-  if (before === undefined)
-    return;
-  const added = await sessions.current.messages({ after: before.last });
-  return added.length === 0 ? before : { ...before, last: added.at(-1).id, characters: before.characters + JSON.stringify(added).length };
-};
 var totalrecall = defineMod({
   name: NAME,
   async setup(mod) {
@@ -9585,8 +9570,8 @@ var totalrecall = defineMod({
           type: "object",
           properties: {
             id: { type: ["integer", "string"], description: "The first message of the line, or an agent's name" },
-            n: { type: "integer", description: "How many messages the line covers: a power of 2" },
-            at: { type: "integer", description: "Where to go on in a long message or agent chat, as its last page says" }
+            n: { type: ["integer", "string"], description: "How many messages the line covers: a power of 2" },
+            at: { type: ["integer", "string"], description: "Where to go on in a long message or agent chat, as its last page says" }
           },
           required: ["id"]
         },
@@ -9594,7 +9579,7 @@ var totalrecall = defineMod({
         execute: async (input) => {
           const asked = input;
           const subagent = typeof asked.id === "string" ? await ask("/agent", { history: historyRead(), name: asked.id }) : undefined;
-          return typeof subagent === "string" ? [{ type: "text", text: await subagentChat(subagent, asked.at ?? 0) }] : ask("/zoom", { history: historyRead(), zoom: asked });
+          return typeof subagent === "string" ? [{ type: "text", text: await subagentChat(subagent, Number(asked.at ?? 0)) }] : ask("/zoom", { history: historyRead(), zoom: asked });
         }
       }));
       mod.use(tool({
@@ -9961,32 +9946,7 @@ var totalrecall = defineMod({
       else
         lookForEnd();
     }, () => nextLook ?? lookAgain(IDLE_MS));
-    let counting = Promise.resolve(undefined);
-    const countNow = async () => {
-      const before = counting;
-      const now = before.then(countFrom);
-      counting = now.catch(() => before);
-      return now;
-    };
-    let asked;
-    sessions.current.onTurnEnd(async (turn) => {
-      lookAgain(IDLE_MS);
-      if (turn.reason === "stopped" || chat() === null)
-        return;
-      try {
-        const { contextWindow } = await sessions.current.usage();
-        const counted = contextWindow.size === undefined ? undefined : await countNow();
-        if (counted === undefined || counted.characters / 4 < contextWindow.size * COMPACT_AT)
-          return;
-        if (asked?.context === counted.context && Date.now() - asked.at < ASK_AGAIN_MS)
-          return;
-        asked = { context: counted.context, at: Date.now() };
-      } catch (error) {
-        mod.log(`the session's size could not be read, so the end of its next turn decides whether to compact it: ${messageOf2(error)}`, { level: "warning" });
-        return;
-      }
-      await sessions.current.compact();
-    });
+    sessions.current.onTurnEnd(() => lookAgain(IDLE_MS));
     mod.use(slashCommand({
       name: "totalrecall",
       description: "Turn total recall on or off in this session, or set where its history lives",
@@ -10033,7 +9993,7 @@ var totalrecall = defineMod({
   }
 });
 
-// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-5yZxIn/release/hooks/register.ts
+// ../../../../private/var/folders/t0/0bwlr70s62g8frgryzv4p4fr0000gn/T/cmod-publish-totalrecall-4FhLuR/release/hooks/register.ts
 function register(addHook, options) {
   registerMod(addHook, totalrecall, options);
 }

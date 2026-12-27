@@ -2,6 +2,18 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.42]
+
+### Fixed
+- A long session with recall compacts at the end of the turn that filled it, also when the next message comes right after the answer. totalrecall worked out the session's size only after the turn, so a message that came within seconds went first, and a session Claude Code had compacted in the middle of a turn was counted too small. The `totalrecall` program now reads the size from each request while the turn runs.
+- A turn reads the chat's view also when the answer before it was lost, as when the program restarts while Claude writes it. That turn read the session's whole conversation, up to 656,776 tokens with almost none of them in the cache, so its answer came late.
+- A summary Claude Code writes itself is never logged as your words. When the conversation held an Artifact with other people's text, Claude Code puts a note before its summary, and the chat took both for a message of yours.
+- `zoom` gives an agent an earlier message also when Claude writes the message's number as text. It answered "No agent is named 214.", and the agent went on without the message.
+
+### Changed
+- A long turn with recall is refreshed while it runs. Each step added to what Claude reads, up to about 567,000 tokens, so steps came later and later. Now, each time a turn has grown by 130,000 tokens, Claude goes on from the chat's newest summary, your message, and its newest steps. `zoom` still reads every earlier step whole.
+- A session with recall compacts once its conversation passes 1,000,000 characters, pictures included. It was 80% of the model's window, about 3,200,000 characters. Claude Code uploads that conversation at every step, so each step of a long session starts sooner.
+
 ## [0.12.41]
 
 ### Fixed
