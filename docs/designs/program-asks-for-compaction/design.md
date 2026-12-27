@@ -18,11 +18,7 @@ The maintainer, 27 December, on revision 2:
 
 > also why is a uniichat context growing to such absurd side? don't we refresh the context to a fixed size every turn?
 
-The limit goes from 1,000,000 characters to 1,000,000, and no longer follows the window.
-
-The maintainer, 13 December, on Claude Code's own limit, which bounds one running turn:
-
-> we want 400k overall & 600k for opus
+The limit goes from about 3,200,000 characters to 1,000,000, and no longer follows the window. What Claude itself reads inside a long turn is another size with another cause, so it has [its own design](../long-turn-compacts-sooner/design.md).
 
 ## Problem
 
@@ -126,7 +122,7 @@ The fault: a fact the program is handed at each step was worked out a second tim
 
 The limit is for Claude Code's copy. Claude never reads its earlier turns, so the model's window, which the old limit followed, is no measure for it. The characters are. A compaction after every turn would need no limit, but each one holds the next message for 2 to 6 seconds and misses more of the cache.
 
-What Claude reads grows only while a turn runs, as in UniiChat, and Claude Code's own setting ends that at 600,000 tokens. That stays. [evidence.md](evidence.md) has the numbers.
+What Claude reads inside a turn is no part of this design. [evidence.md](evidence.md) has the numbers.
 
 No data and no file moves. No Decision is added.
 
@@ -230,6 +226,7 @@ Designs:
 
 - [The count of each message once](../size-counted-once/design.md), and [the second request after 11 minutes](../compaction-asked-again/design.md), are replaced.
 - [A stopped turn compacts nothing](../stopped-turn-compacts-nothing/design.md) keeps its outcome, which cmod and Claude Code now provide.
+- [A long turn compacts sooner](../long-turn-compacts-sooner/design.md) limits what Claude reads inside a turn. Each works without the other.
 - [A branch compacts too](../branches-compact-too/design.md) stays.
 
 Other projects: none
@@ -259,3 +256,4 @@ In `tests/`, the mod's tests about counting go. One says that the end of a turn 
 - 1: the first design.
 - 2: a message typed while Claude answers, tried in Claude Code. The Solution is the same.
 - 3: the limit is 1,000,000 characters, and what grows inside a turn is told apart from the copy.
+- 4: the size inside a turn has its own design.
