@@ -162,6 +162,14 @@ export const differences = (shared: Shared, mine: OwnShared): string[] => [
   ...noteDifferences(shared, mine),
 ]
 
+export const withoutInstructions = (block: Block): Block[] => {
+  const text = remindedBy(block)
+  const parts = text === undefined ? [] : sentBy(text).parts
+  if (parts.length === 0) return [block]
+  const left = parts.some(isFile) ? '' : parts.reduce((said, part) => said.replace(part.text, () => ''), text!)
+  return EMPTY.test(left) ? [] : [reminder([left.trim()])]
+}
+
 const ownStart = (block: Block, lists: ReadonlySet<string>, isLogged: (key: string) => boolean): Block[] => {
   if (block.type !== 'text') return [block]
   const reminded = remindedBy(block)
@@ -186,8 +194,8 @@ const mailLeft = (block: Block, lists: ReadonlySet<string>, isLogged: (key: stri
   return mail.length === 0 ? [] : [reminder(mail)]
 }
 
-export const arranged = (instructions: Block[], messages: readonly ApiMessage[], at: number, start: number, shared: Shared | undefined, isLogged: (key: string) => boolean, hasBranches = true): { readonly before: Block[]; readonly keptBlocks: number; readonly after: Block[] } => {
-  const changes = changesIn(messages, at, start)
+export const arranged = (instructions: Block[], messages: readonly ApiMessage[], at: number, start: number, shared: Shared | undefined, isLogged: (key: string) => boolean, hasBranches = true, cut = start): { readonly before: Block[]; readonly keptBlocks: number; readonly after: Block[] } => {
+  const changes = changesIn(messages, at, cut)
   if (shared === undefined) {
     const before = [...instructions, ...changes.late.map(({ text }) => reminder([text]))]
     return { before, keptBlocks: before.length, after: changedSince(changes) }
@@ -209,6 +217,6 @@ export const arranged = (instructions: Block[], messages: readonly ApiMessage[],
   return {
     before: [...kept, ...(keptNotes ?? []).map(asText)],
     keptBlocks: kept.length,
-    after: [...(other.length === 0 ? [] : [reminder(other)]), ...noteDifferences({ lists, notes: keptNotes }, { lists: mine, notes, resent: resentIn(messages, at, start) }).map(asText), ...own.flatMap((block) => (hasBranches ? ownStart : mailLeft)(block, sent, isInChat)), ...changedSince(changes, rules)],
+    after: [...(other.length === 0 ? [] : [reminder(other)]), ...noteDifferences({ lists, notes: keptNotes }, { lists: mine, notes, resent: resentIn(messages, at, cut) }).map(asText), ...own.flatMap((block) => (hasBranches ? ownStart : mailLeft)(block, sent, isInChat)), ...changedSince(changes, rules)],
   }
 }

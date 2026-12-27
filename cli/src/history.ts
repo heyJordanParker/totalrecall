@@ -258,12 +258,15 @@ export const itemsOf = (message: ApiMessage, device: string, callOf: (id: string
   return items
 }
 
-const SKILL = /^\s*Base directory for this skill: /
+const SKILL = /^\s*(?:\(Re-invocation of [^\n]*\)\n)?Base directory for this skill: /
 
 const isLoadedSkill = (blocks: readonly Block[]): boolean => {
   const words = wordsOf(blocks)
   return typedCommand(blocks) === undefined && words.length > 0 && words.every((block) => SKILL.test(textOf(block)))
 }
+
+export const skillsIn = (messages: readonly ApiMessage[]): Block[] =>
+  messages.filter(({ role }) => role === 'user').flatMap((message) => blocksOf(message).filter((block) => block.type === 'text' && SKILL.test(textOf(block))))
 
 export const opensTurn = (messages: readonly ApiMessage[], index: number): boolean => {
   const message = messages[index]!
