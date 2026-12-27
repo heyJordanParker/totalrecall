@@ -32,7 +32,7 @@ export const blocksOf = (message: ApiMessage): Block[] =>
 export const isContext = (block: Block): boolean => block.type === 'text' && CONTEXT.test(textOf(block))
 
 const COMPACTION_TASK = 'Your task is to create a detailed summary of the conversation so far'
-const CONTINUED = /^\s*This session is being continued from a previous conversation/
+const CONTINUED = /^\s*(?:<artifact-content-authored-by-others\/>\n.*\n)?This session is being continued from a previous conversation/
 export const OWN_TURN = "This session's turn so far, not yet in the chat:"
 const VIEW = new RegExp(`^\\s*<chat>\\n[\\s\\S]*</chat>\\s*(?:$|(?=${OWN_TURN}\\n))`)
 const OPEN_TURN = new RegExp(`</chat>\\n\\n(${OWN_TURN}\\n[\\s\\S]*)`)
