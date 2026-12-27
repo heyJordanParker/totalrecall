@@ -1419,6 +1419,36 @@ test('a session that turns recall on runs as plain Claude Code until its history
   expect(chat.total).toBe(5)
 })
 
+const NEVER: Promise<FoldAnswer> = new Promise(() => {})
+const LONG_ANSWER = { role: 'assistant', content: [{ type: 'text', text: 'a long answer '.repeat(200) }] }
+const asked = (text: string) => ({ role: 'user', content: [{ type: 'text', text }] })
+const viewAfter = async (second: unknown[]) => {
+  const { filter, chat } = setup(Array.from({ length: 9 }, () => NEVER))
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([asked('one')]) })
+  const { body: sent } = await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body(second) })
+  const view = (sent as { messages: { content: Block[] }[] } | undefined)?.messages[0]!.content[0]!['text']
+  return { view, logged: Array.from({ length: chat.total }, (_, id) => chat.message(id).text) }
+}
+
+test('a turn whose answer never reached the program is followed by one that reads the view, with the answer logged once', async () => {
+  const { view, logged } = await viewAfter([asked('one'), LONG_ANSWER, asked('two')])
+  expect(view).toBe(`<chat>\n0+1|user: one\n1+1|claude: ${'a long answer '.repeat(200).slice(0, 504)}… ${MARK_UNBUILT}\n</chat>`)
+  expect(logged).toEqual(['one', 'a long answer '.repeat(200), 'two'])
+})
+
+test('a turn whose steps and answer never reached the program is followed by one that reads the view', async () => {
+  const steps = pictureStep('t1', 3_000)
+  const { view, logged } = await viewAfter([asked('one'), ...steps, LONG_ANSWER, asked('two')])
+  expect(view).toStartWith('<chat>\n0+1|user: one\n1+1|tool: Read ')
+  expect(logged).toHaveLength(5)
+})
+
+test('a session that ran a whole turn without recall reads its own conversation in the next one', async () => {
+  const { view, logged } = await viewAfter([asked('one'), LONG_ANSWER, asked('while recall was off '.repeat(200)), LONG_ANSWER, asked('two')])
+  expect(view).toBeUndefined()
+  expect(logged).toHaveLength(5)
+})
+
 const SUMMARIZE = { role: 'user', content: [{ type: 'text', text: 'CRITICAL: Respond with TEXT ONLY.\n\nYour task is to create a detailed summary of the conversation so far, paying close attention.' }] }
 const withoutMarks = (value: unknown): unknown => JSON.parse(JSON.stringify(value, (key, part: unknown) => (key === 'cache_control' ? undefined : part)))
 

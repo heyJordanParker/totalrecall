@@ -6,6 +6,7 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 
 ### Fixed
 - A long session with recall compacts at the end of the turn that filled it, also when the next message comes right after the answer. totalrecall worked out the session's size only after the turn, so a message that came within seconds went first, and a session Claude Code had compacted in the middle of a turn was counted too small. The `totalrecall` program now reads the size from each request while the turn runs.
+- A turn reads the chat's view also when the answer before it was lost, as when the program restarts while Claude writes it. That turn read the session's whole conversation, up to 656,776 tokens with almost none of them in the cache, so its answer came late.
 
 ### Changed
 - A session with recall compacts once its conversation passes 1,000,000 characters, pictures included. It was 80% of the model's window, about 3,200,000 characters. Claude Code uploads that conversation at every step, so each step of a long session starts sooner.
