@@ -12,11 +12,23 @@ The maintainer, 26 December:
 
 So a count that fails on a busy computer is no answer.
 
+The maintainer, 27 December, on revision 2:
+
+> why the f*ck would we have a window of 1M tokens? we should compact far sooner?
+
+> also why is a uniichat context growing to such absurd side? don't we refresh the context to a fixed size every turn?
+
+The limit goes from 1,000,000 characters to 1,000,000, and no longer follows the window.
+
+The maintainer, 13 December, on Claude Code's own limit, which bounds one running turn:
+
+> we want 400k overall & 600k for opus
+
 ## Problem
 
 A person or an agent works for days in one session. Claude Code uploads the whole conversation at every step, pictures included, so a long one starts each step late. A session with recall therefore compacts once its conversation passes 800,000 tokens.
 
-On 26 December the session of cmod's web UI passed that limit at 17:30 UTC, and again at 17:38. It stood idle for 23 minutes after the second, and did not compact. From 18:20 to 18:50 its median step waited 4.1 to 4.5 seconds. In the ten minutes after it compacted, a step waited 0.6.
+On 26 December cmod's web UI passed that limit at 17:30 UTC, then stood idle for 23 minutes, and did not compact. From 18:20 to 18:50 its median step waited 4.1 to 4.5 seconds. After it compacted, a step waited 0.6.
 
 From 04:00 to 22:00 UTC that day, 19 turns ended past 850,000 tokens. 12 were compacted within a minute, and 7 were not.
 
@@ -61,14 +73,14 @@ The program measures the conversation in each request it rewrites. While that is
 | A lost compaction is asked for again | yes | yes | yes |
 | No step and no turn's end waits for it | yes | no | yes |
 
-- **The mod asks just before the end:** every turn's end waits for the program, up to 30 seconds, and after that the request is late again. Claude Code raises no `Stop` for a failed turn, so cmod's `beforeTurnEnd` never runs there.
+- **The mod asks just before the end:** every turn's end waits for the program, and cmod's `beforeTurnEnd` never runs for a failed turn.
 - **The mod counts from where the context opens:** it still asks after the turn, which lost 4 of the 7.
 
 ## User's perspective
 
 - A long session compacts at the end of the turn that filled it, also when the next message comes at once.
 - A message they typed into Claude Code while it wrote its answer still goes first, as today. The session compacts after that one turn, because Claude Code refuses a compaction while such a message waits. Messages that come through cmod wait for the compaction.
-- Nothing else changes for a window of 1,000,000 tokens, which every session with recall has today. They give up nothing.
+- A session compacts about three times as often as at 800,000 tokens. Its view and its history stay the same, so the next turn reads what it reads today.
 
 ## UX
 
@@ -82,7 +94,7 @@ No `UX.md` changes.
   a session with recall, at each step of a turn
   ├── oneclaude hands the program the request     as today
   ├── the program rewrites it                     as today
-+ └── past 3,200,000 characters                   the program asks cmod to compact the session
++ └── past 1,000,000 characters                   the program asks cmod to compact the session
   at the end of the turn
 - ├── the mod reads the new messages back, and adds them to its count
 - ├── past 80% of the window, and not asked in the last 11 minutes, it asks cmod to compact
@@ -112,7 +124,9 @@ The fault: a fact the program is handed at each step was worked out a second tim
 
 ### Why the limit is one number
 
-The mod took 80% of the model's window, which is 800,000 tokens for a window of 1,000,000. The model never reads that conversation, because the program puts the chat's view in its place. The limit protects the upload, which depends on characters alone.
+The limit is for Claude Code's copy. Claude never reads its earlier turns, so the model's window, which the old limit followed, is no measure for it. The characters are. A compaction after every turn would need no limit, but each one holds the next message for 2 to 6 seconds and misses more of the cache.
+
+What Claude reads grows only while a turn runs, as in UniiChat, and Claude Code's own setting ends that at 600,000 tokens. That stays. [evidence.md](evidence.md) has the numbers.
 
 No data and no file moves. No Decision is added.
 
@@ -244,3 +258,4 @@ In `tests/`, the mod's tests about counting go. One says that the end of a turn 
 
 - 1: the first design.
 - 2: a message typed while Claude answers, tried in Claude Code. The Solution is the same.
+- 3: the limit is 1,000,000 characters, and what grows inside a turn is told apart from the copy.

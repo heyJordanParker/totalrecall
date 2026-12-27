@@ -22,3 +22,13 @@ All of it is from 26 December, with cmod 38.0.1.
 - **The new count is 2% to 8% lower than the mod's.** In 8 running sessions the messages' own content was 92% to 98% of what the mod counts, because cmod adds an id and a time to each. So a session compacts slightly later.
 - **All 16 sessions with recall that ran had a window of 1,000,000 tokens,** so none gets another limit.
 - **Adding it up takes under 2 milliseconds a step,** on 0.5, 3, and 20 MB, because it stops at the limit.
+
+## What Claude reads, and what a compaction costs
+
+From oneclaude's records of 16 sessions with recall, from 25 December 16:28 UTC to 27 December 00:38 UTC, 21,850 requests:
+
+- **A turn starts near one size:** the median first request held 120,000 to 150,000 tokens in 15 of the sessions, and 181,000 in cmod's web UI.
+- **It grows while the turn runs:** the median request held 235,000 tokens, and 15% held more than 400,000. The largest turn went from 172,000 to 734,000. Turns are told apart here by a drop of 15% or more in the request's size.
+- **A compaction writes about 22,000 tokens more than an ordinary turn:** the first request after 128 compactions missed 75,700 tokens on average, and after 409 ordinary turn starts 53,200.
+- **The upload runs at about 5 to 6 million characters a second:** 23 million took 4.1 to 4.5 seconds. The 0.2 and 0.6 seconds in the design come from that, and were not timed.
+- **Compacting at 1,000,000 characters misses about 0.15% more of the input.** This is an estimate: about 400 compactions of 22,000 tokens, in 5,795 million tokens read.
