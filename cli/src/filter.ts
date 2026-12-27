@@ -242,9 +242,9 @@ export class Filter {
     return `${this.source(history)}.${String(model)}`
   }
 
-  private async logFrom(history: string, items: readonly Item[], from: number, turnAt = items.length, isLaterRequest = false): Promise<void> {
+  private async logFrom(history: string, items: readonly Item[], from: number, turnAt = items.length, isLaterRequest = false): Promise<Item[]> {
     const fresh = await Promise.all(items.slice(from).map((item) => this.named(history, item)))
-    if (from < items.length && this.matched(history, items) === items.length) return
+    if (from < items.length && this.matched(history, items) === items.length) return []
     const recorded = this.sessions.keys(history).slice(from)
     const isRebuilt = recorded.length > 0
     const logged = this.sessions.logged(this.source(history))
@@ -260,6 +260,7 @@ export class Filter {
       if (!isHeld[index]) this.log(history, item)
     })
     this.sessions.keep(history, fresh.map((item) => item.key), from)
+    return items.slice(from).filter((_, index) => !isHeld[index])
   }
 
   private async named(history: string, item: Item): Promise<Item> {
@@ -329,8 +330,8 @@ export class Filter {
       this.sessions.keep(history, before.slice(logged).map((item) => item.key), logged)
     } else if (logged < before.length) {
       const from = this.chat.total
-      await this.logFrom(history, before, logged)
-      this.joining.set(history, { from, to: this.chat.total })
+      const missed = new Set(await this.logFrom(history, before, logged))
+      if (items.slice(0, start).some((each, index) => opensTurn(messages, index) && each.some((item) => missed.has(item)))) this.joining.set(history, { from, to: this.chat.total })
     }
     const joining = this.joining.get(history)
     const turnFrom = Math.max(same, before.length)
