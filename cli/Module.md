@@ -1,6 +1,6 @@
 # The totalrecall program
 
-The program keeps the chat every recall session shares, brings past chats into it, and decides which session of an agent answers a Board thread or a message.
+The program keeps the chat every recall session shares, brings past chats into it, has a full session compacted, and decides which session of an agent answers a Board thread or a message.
 
 ## Public API
 
@@ -15,5 +15,5 @@ The program keeps the chat every recall session shares, brings past chats into i
 
 ## Depends on
 
-- [cmod](https://github.com/heyJordanParker/cmod): the sessions an import reads, the link to the computer that holds the chat, every change of a session, its turn and mail, and the Board.
+- [cmod](https://github.com/heyJordanParker/cmod): the sessions an import reads, the link to the computer that holds the chat, every change of a session, its turn and mail, a full session's compaction, and the Board.
 - [The mod](../src/Module.md): the types both share.

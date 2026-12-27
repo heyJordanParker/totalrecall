@@ -57,7 +57,7 @@ const serve = async (data: string, cache: string): Promise<void> => {
   }).catch((error: unknown) => console.error(`totalrecall decides no Board call and routes no mail: ${error instanceof Error ? error.message : String(error)}`))
   let histories: Histories | undefined
   const hold = (): void => {
-    const held = new Histories(data, folds.complete, new Senders(cmodJson), tally)
+    const held = new Histories(data, folds.complete, new Senders(cmodJson), tally, async (...asked) => (await connected).call(...asked))
     histories = held
     void connected.then(() => provide('totalrecall/Filter', filterOn(held)))
     console.error(`totalrecall holds the chat in ${data}.`)
