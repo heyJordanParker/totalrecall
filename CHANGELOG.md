@@ -9,6 +9,7 @@ What changed in each version of totalrecall, for the people who use it. cmod pub
 - A turn reads the chat's view also when the answer before it was lost, as when the program restarts while Claude writes it. That turn read the session's whole conversation, up to 656,776 tokens with almost none of them in the cache, so its answer came late.
 
 ### Changed
+- A long turn with recall is refreshed while it runs. Each step added to what Claude reads, up to about 567,000 tokens, so steps came later and later. Now, each time a turn has grown by 130,000 tokens, Claude goes on from the chat's newest summary, your message, and its newest steps. `zoom` still reads every earlier step whole.
 - A session with recall compacts once its conversation passes 1,000,000 characters, pictures included. It was 80% of the model's window, about 3,200,000 characters. Claude Code uploads that conversation at every step, so each step of a long session starts sooner.
 
 ## [0.12.41]
