@@ -1,4 +1,4 @@
-# A long turn with recall compacts near 270,000 tokens
+# The program starts a long turn again from the view
 
 ## Request
 
@@ -10,17 +10,17 @@ The maintainer, 27 December:
 
 ## Related requests
 
-The maintainer, 13 December, on every session:
-
-> we want 400k overall & 600k for opus
-
-His newer words are about recall, so they decide for sessions with recall. The others keep 600,000.
-
 The maintainer, 25 December, on cmod:
 
 > We only want critical bug fixes.
 
-This design needs one field there, so his yes has to cover it.
+This design needs nothing from cmod.
+
+The maintainer, 13 December, on every session:
+
+> we want 400k overall & 600k for opus
+
+Claude Code keeps those sizes, in sessions with recall and without.
 
 ## Problem
 
@@ -28,10 +28,10 @@ An agent with recall works for an hour in one turn. The turn starts at 120,000 t
 
 ### Cause
 
-1. A turn starts from the chat's view, and grows until Claude Code compacts it. Then it goes on from the view.
-2. Claude Code does that near 567,000 tokens, because the person's settings say 600,000.
+1. The program writes each request. It puts the view in place of the earlier turns, and sends every step of the running turn whole.
+2. So a request grows with the turn, until Claude Code compacts it near 567,000 tokens. The person's settings give that size.
 
-**Root cause:** a session with recall takes that size from a setting chosen for sessions without recall. There a compaction runs a model and loses what the summary leaves out, so it should come late. With recall no model runs, and Claude can read every message again. Nobody decided a size for that.
+**Root cause:** the program refreshes only where a turn begins. It copies UniiChat there, whose turns are short.
 
 **Proof:** [evidence.md](evidence.md)
 
@@ -47,29 +47,29 @@ none
 
 ## Current state
 
-A turn with recall grows to about 567,000 tokens before it starts again from the view.
+A turn grows to about 567,000 tokens. Then Claude Code compacts it, and the last tool's answer is lost.
 
 ## Solution
 
-Each session with recall gets a size of its own, 300,000 tokens. Claude Code compacts about 33,000 below the size it is given, so near 267,000.
+Once a running turn has grown by 130,000 tokens, the program opens it again from the newest view, as it opens a new turn. The next request holds the view, the turn's own prompt, and its newest steps. The older steps stand in the view as lines, and `zoom` reads each one whole. A request then stays near 280,000 tokens, and the last answer is always in it.
 
 ## Ways
 
-| What has to be true | A size for each session with recall | The program swaps old steps for the view | A lower number in the person's settings |
-| --- | --- | --- | --- |
-| A long turn stays near one size | yes | yes | yes |
-| Claude Code's upload shrinks with it | yes | no | yes |
-| Sessions without recall keep their detail | yes | yes | no |
+| What has to be true | The program opens the turn again | A smaller Claude Code size for each session with recall |
+| --- | --- | --- |
+| A long turn stays near one size | yes | yes |
+| It works in a terminal that is already open | yes | no, Claude Code reads its size when it starts |
+| The last tool's answer is kept | yes | no |
+| One owner compacts at each place | yes | no, Claude Code inside a turn and the program at its end |
+| cmod stays as it is | yes | no |
+| Claude Code's own copy shrinks in the turn | no | yes |
 
-- **The program swaps old steps for the view:** Claude Code would see a small turn and never compact inside it, so its upload would grow until the turn ends.
-- **A lower number in the person's settings:** 251 sessions without recall went past 267,000 tokens in that time. A model would have summarized each one there.
-
-No way gives the same size at every step. Claude has to read what its running turn just did, so a turn grows from the view up to the size, and then starts from the view again.
+The last row costs little. The accepted design for the end of a turn clears that copy, and the largest turn of 848 grew to about two and a half times what one holds today.
 
 ## User's perspective
 
-- An agent's long turn goes on as today, with shorter waits.
-- After about 130,000 tokens of work the agent holds its earlier steps as summaries, where it was after about 430,000. It reads one whole with `zoom`, as today.
+- An agent's long turn goes on, with shorter waits, also in the terminals open now.
+- After 130,000 tokens of work the agent holds its older steps as summaries. Today that comes after about 430,000.
 - A session without recall changes nothing.
 
 ## UX
@@ -79,128 +79,117 @@ No `UX.md` changes.
 ## Architecture
 
 ```diff
-  a session with recall
-+ ├── the mod asks cmod for a size of 300,000 tokens
-+ ├── cmod starts or reopens Claude Code with it
-  └── a turn fills up
--     ├── Claude Code compacts it near 567,000
-+     ├── Claude Code compacts it near 267,000
-      └── the mod hands over the chat's view      as today
+  a request of a session with recall
+  ├── tools, system prompt, files, lists      as today
+- ├── the view of when the turn began
++ ├── the view of when the turn was last opened
+  ├── the turn's prompt                       as today
+- └── every step of the turn
++ └── its steps since then, and the newest before
 ```
 
-- **The mod** holds the number, and which sessions have recall.
-- **cmod** holds each session's size beside its model and its effort, and hands it to the harness.
-- **Claude Code** measures and compacts, as today.
+- **The program** owns what Claude reads, at a turn's start and inside it.
+- **Claude Code** owns its own copy. The design for the end of a turn shrinks it.
 
-1. **One Precedent?** UniiChat starts each turn from the view, and sets no size inside one. Claude Code is the Precedent there, and it compacts a running turn at a size of its own.
-2. **Does it still hold?** Yes.
-3. **From first principles:** a turn needs the view and its latest work. The size is how much latest work it may hold.
-4. **Does today's Architecture support it?** Claude Code takes the size only when it starts. cmod passes it on at a session's start, and has no way to change it later.
-5. **One call per action?** Yes, `update`.
+1. **One Precedent?** UniiChat, which starts each call from a fresh view and sends its newest messages whole. The program does the same inside a turn.
+2. **Does it still hold?** Yes. UniiChat's own calls are short, so its code has no size inside one. That is the one deviation.
+3. **From first principles:** Claude needs the view, its task, and its latest work. What came before is already in the chat.
+4. **Does today's Architecture support it?** Yes. The program writes every request, and `.turn` keeps an open turn through a restart.
+5. **One call per action?** No call changes.
 
-### How a session gets its size
+### When a turn is opened again
 
-- A branch starts with cmod's `compactAt` at 300,000, which `sessions.start` takes today.
-- When a session has recall and another size, the mod calls `sessions.current.update` with `compactAt`. When recall goes off, it gives the size back.
-- cmod applies it as it applies a new effort: it reopens an idle session at once, and a running one after its turn. A session in a terminal the person opened takes it the next time cmod resumes it.
+- Each answer says how many tokens its request held. The first one after an opening is the turn's base, and the program keeps it in `.turn`.
+- Once an answer is 130,000 above the base, the next request opens the turn again.
+- It waits until the steps that go have their summaries, as a joining session waits today. Until then the turn grows.
+- A turn the program first sees in the middle, such as a copy's, is opened at its newest steps at once.
 
-### Why 300,000
+### What the request holds
 
-I replayed the requests of the 16 sessions at each size:
+1. Everything `rewrite` puts before the view, with the tools and rules that steps loaded meanwhile. `front` and `rewrite` take them from before the cut, as they take them from before a turn.
+2. The newest view.
+3. The turn's prompt, the Skills loaded in this turn, and one line that says the earlier steps are in the chat above.
+4. The newest steps, up to 80,000 characters, about 20,000 tokens. A picture counts as 16,000. The last step always stays, whatever its size.
 
-- **250,000:** Claude Code would stop 12 turns with an error, because they fill again too soon.
-- **300,000:** it would stop none. Claude reads 28% fewer tokens, for about 11% less.
-- **400,000:** Claude reads 17% fewer.
+The kept steps go without their thinking, because Claude's API ties thinking to the text before it. Anthropic says to remove it after a cut. New thinking is kept.
 
-A step can still pass the size, because Claude Code looks at it after a step. One tool answer of 239,000 tokens made the largest turn, 734,000.
+### What is stored
 
-### What has to be fixed first
+- **`.turn`** gains the base, the id of the first kept call, and the id of the last call without thinking. A restart sends the same request again. When the first id is gone, the turn starts at its prompt.
+- **A branch** lands the steps that go, under a heading with its name, and stays open. Its file keeps every step and how many landed. So `zoom("<branch>")` reads all of them, and the turn's end lands only the rest.
 
-When Claude Code compacts inside a turn, the answer of the last tool never reaches the program. It is in no request, so the view doesn't hold it, and neither does the history. The agent runs the step again. That happens today near 567,000 tokens. With this size it would happen about six times as often, so the fix of that fault ships before it.
+### What gets worse
 
-No data and no file moves. No Decision is added.
+- **Claude Code uploads more in a very long turn,** because it no longer compacts inside it. At 5 to 6 million characters a second, 3 million more add about 0.5 seconds a step. Pictures weigh most.
+- **Detail fades sooner.** The newest steps stay whole, and `zoom` reads the others. It cuts a tool's output at 30,000 characters, as today.
+- **Each opening writes the view and the kept steps again.** The replay counts that: 29% fewer tokens read, for 7% less cost.
+- **One huge answer still makes one large request.** The next step drops it.
 
-## The mod, `src/`
+If the program can't answer, Claude Code sends its own copy, and compacts at its own size, as today.
+
+No file moves. The Precedent gets the deviation, and Decision 0001 gets a line that a turn is opened again inside.
+
+## The program, `cli/`
 
 ### Capabilities
 
-```diff
-  - A person can turn recall on or off in one session.
-  - A person can keep one history for every session, for one agent, for one agent in one project, or for one agent on one computer.
-  - A person can set the recall an agent's sessions start with in that agent's file.
-  - A person can change the recall of a session they are not in.
-  - A person can give several agents one shared history.
-  - A person can have a session go on as another agent, in that agent's history.
-  - A person can go on with a history on any of their computers.
-  - A person can bring what a session already said into the history.
-  - A person can clear a session and keep its history.
-  - A person can have each project's Board threads, and each other conversation with a session, answered in one branch, while the session goes on.
-  - A person can keep a branch open after its answer, until they close it.
-  - A person can talk to an agent as one agent, however many branches it runs.
-  - A person can work on without the session's context ever filling up.
-  - A person can read why recall failed in a session.
-  - A person can see how much of recall's input came from the cache.
-+ - A person can wait less for each step of a long turn.
-  - An agent can remember everything its history holds.
-  - An agent can read any earlier message whole.
-  - An agent can see the pictures and PDFs of an earlier message.
-  - An agent can read a subagent's whole conversation.
-  - An agent can read what an open branch did so far.
-  - An agent can read when a message was sent.
-  - An agent can tell who said each message.
-  - An agent can tell which computer and folder each step ran in.
-  - An agent can see the Board threads that are its own to answer.
-  - An agent can hand its words to the branch that works on a thread.
-  - An agent can take over a thread another branch no longer works on.
-  - A mod author can show whether a session has recall.
-```
+None change:
+
+- A person or an agent can bring past Claude Code and Codex chats into the history.
+- A person or an agent can bring a Claude.ai or ChatGPT export into the history.
+- A person or an agent can see what an import will bring in before it runs.
+- A person or an agent can leave out chats from before a day.
+- A person or an agent can bring in what Claude's tools did, beside what was said.
+- A person or an agent can bring in what is new since the last import.
 
 ### Precedent
 
-UniiChat, as today. One difference is added: a turn has a size, because agents here work for hours in one.
+UniiChat, with one deviation: a turn is opened again after 130,000 tokens, because agents here work for hours in one.
 
 ### API
 
 None change:
 
-- `/totalrecall`: turns recall on or off in a session, and sets where its history lives.
-- An agent file's recall settings: the recall that agent's sessions start with.
-- `totalrecall/Recall`: whether a session has recall, its scope, and whether it is branched, for other mods.
-- `src/protocol.ts`: the types the mod and the `totalrecall` program share.
+- `totalrecall import [--since <day>] [--tools] [--yes] [<export>…]`: brings past chats in.
+- `totalrecall import --help`: prints the flags.
+- `totalrecall serve`: keeps the chat, for cmod to run.
+- `totalrecall/Filter`: writes each recall turn's request, for oneclaude.
+- `totalrecall/Threads`: decides who writes in a thread, and which branch gets a mail.
 
 ### Depends on
 
-cmod, now also for a session's size, oneclaude, and `cli/`
+cmod and the mod, as today.
 
 ## Related work
 
-Decisions: [Recall knows no harness or client](../../architecture/decisions/0003-recall-knows-no-harness-or-client.md). The mod asks cmod, and cmod asks the harness.
+Decisions: [Recall copies UniiChat](../../architecture/decisions/0001-recall-copies-uniichat.md), [A turn reads from the cache](../../architecture/decisions/0002-a-turn-reads-from-the-cache.md), and [Recall knows no harness or client](../../architecture/decisions/0003-recall-knows-no-harness-or-client.md).
 
-Designs: [A full session compacts at the end of its turn](../program-asks-for-compaction/design.md) limits what Claude Code uploads. Each works without the other.
+Designs: [A full session compacts at the end of its turn](../program-asks-for-compaction/design.md) limits what Claude Code uploads. It ships first or together with this one.
 
-The fault of the lost answer has its own task, and this design waits for it.
-
-Other projects: cmod's `sessions.update` takes `compactAt`, as `sessions.start` does. Its orchestrator decides how, in a task of its own.
+Other projects: none.
 
 ## Overlaps
 
-None. The person's setting stays the size of every other session.
+Claude Code's compaction inside a turn stays as the fallback. Its lost answer has a task of its own.
 
 ## Verification
 
-In `tests/`, each red today:
+In `cli/tests/`, each red today:
 
-- A branch starts with the size.
-- A session that gets recall asks cmod for it once, and gives it back when recall goes off.
-- A session without recall asks for nothing.
+- A turn past the size is opened again, with its prompt, the last answer, and a loaded Skill whole.
+- A branch does the same, stays open, and lands each step once.
+- A restart of the program before and after the opening sends the same request.
+- A tool and a rules file loaded before the cut still stand in the request.
+- A last answer larger than the size is sent whole once.
+- In the cache replay, a long turn misses only at an opening.
 
 ## Done when
 
 - `bun run check` passes with these tests.
-- A throwaway session with recall passes the size inside a turn, compacts there, and finishes its task.
-- The answer of the last tool before a compaction stands in the context after it.
-- One working day after the release, turns with the size stop growing near 267,000 tokens, apart from their last step, and Claude Code stopped none for filling again.
+- A throwaway session with recall and a throwaway branch each pass the size twice in one turn on Opus 5.6, and finish a task that needs their first step.
+- One working day after the release, no request of a session with recall passes 400,000 tokens, apart from a step with one huge answer.
 
 ## Revisions
 
-- 1: the first design.
+- 1: a smaller Claude Code size for each session with recall.
+- 2: the program opens the turn again, because revision 1 left out open terminals and gave a turn two owners.
