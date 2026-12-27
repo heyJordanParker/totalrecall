@@ -12,14 +12,15 @@ import type { Folds } from './folds.ts'
 import { children, render } from './view.ts'
 
 export const zoom = ({ chat, branches }: Pick<History, 'chat' | 'branches'>, input: Zoom): Block[] => {
-  const at = Number.isInteger(input.at) && input.at! > 0 ? input.at! : 0
+  const from = Number(input.at)
+  const at = Number.isInteger(from) && from > 0 ? from : 0
   if (typeof input.id === 'string') {
     const branch = branches.read(input.id)
     if (branch !== undefined) return [{ type: 'text', text: page(branch, at) }]
-    return [{ type: 'text', text: `No agent is named ${input.id}.` }]
+    if (!/^\s*\d+\s*$/.test(input.id)) return [{ type: 'text', text: `No agent is named ${input.id}.` }]
   }
-  const { id } = input
-  const n = input.n ?? 1
+  const id = Number(input.id)
+  const n = Number(input.n ?? 1)
   if (!Number.isInteger(id) || id < 0 || id >= chat.total) return [{ type: 'text', text: `There is no message ${id}. The chat has messages 0 to ${chat.total - 1}.` }]
   if (!Number.isInteger(Math.log2(n)) || id % n !== 0) return [{ type: 'text', text: `n is a power of 2, and id a multiple of n: ${id}+${n} is no line.` }]
   if (n === 1) {

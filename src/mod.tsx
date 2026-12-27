@@ -210,8 +210,8 @@ export const totalrecall = defineMod({
             type: 'object',
             properties: {
               id: { type: ['integer', 'string'], description: 'The first message of the line, or an agent\'s name' },
-              n: { type: 'integer', description: 'How many messages the line covers: a power of 2' },
-              at: { type: 'integer', description: 'Where to go on in a long message or agent chat, as its last page says' },
+              n: { type: ['integer', 'string'], description: 'How many messages the line covers: a power of 2' },
+              at: { type: ['integer', 'string'], description: 'Where to go on in a long message or agent chat, as its last page says' },
             },
             required: ['id'],
           },
@@ -219,7 +219,7 @@ export const totalrecall = defineMod({
           execute: async (input) => {
             const asked = input as Zoom
             const subagent = typeof asked.id === 'string' ? await ask<string | null>('/agent', { history: historyRead(), name: asked.id }) : undefined
-            return typeof subagent === 'string' ? [{ type: 'text', text: await subagentChat(subagent, asked.at ?? 0) }] : ask<Block[]>('/zoom', { history: historyRead(), zoom: asked })
+            return typeof subagent === 'string' ? [{ type: 'text', text: await subagentChat(subagent, Number(asked.at ?? 0)) }] : ask<Block[]>('/zoom', { history: historyRead(), zoom: asked })
           },
         }),
       )

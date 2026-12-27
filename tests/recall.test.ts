@@ -7,7 +7,7 @@ afterEach(cleanUp)
 
 const POOL_HOST = { id: 'pool-host-id', name: 'pool-host' }
 
-test('zoom with a subagent’s name reads that subagent’s own session through cmod', async () => {
+test('zoom with a subagent’s name reads that subagent’s own session through cmod, and takes every number also as text', async () => {
   const messages = [
     { type: Prompt, text: 'Check every ad.' },
     { type: ToolCall, callId: 'c1', name: 'Bash', input: { command: 'ads list' } },
@@ -19,11 +19,18 @@ test('zoom with a subagent’s name reads that subagent’s own session through 
   expect(await tested.callTool('zoom', { id: 'Check the ads' })).toEqual({
     result: [{ type: 'text', text: 'user: Check every ad.\n\ntool: Bash {"command":"ads list"}\n\necho: 13 ads, all live\n\nclaude: All 13 ads are live.' }],
   })
+  expect(await tested.callTool('zoom', { id: 'Check the ads', at: '6' })).toEqual({
+    result: [{ type: 'text', text: 'Check every ad.\n\ntool: Bash {"command":"ads list"}\n\necho: 13 ads, all live\n\nclaude: All 13 ads are live.' }],
+  })
   expect(await tested.callTool('zoom', { id: 'Check the boats' })).toEqual({ result: [{ type: 'text', text: '0+1|user: hello' }] })
+  expect(await tested.callTool('zoom', { id: '0', n: '1' })).toEqual({ result: [{ type: 'text', text: '0+1|user: hello' }] })
   expect(asked.map(({ method, args }) => [method, ...args])).toEqual([
+    ['agent', 'everything', 'Check the ads'],
     ['agent', 'everything', 'Check the ads'],
     ['agent', 'everything', 'Check the boats'],
     ['zoom', 'everything', { id: 'Check the boats' }],
+    ['agent', 'everything', '0'],
+    ['zoom', 'everything', { id: '0', n: '1' }],
   ])
 })
 

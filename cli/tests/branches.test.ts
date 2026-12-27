@@ -57,6 +57,25 @@ test('zoom reads an open branch’s steps so far', async () => {
   expect(zoom({ chat, branches }, { id: 'fix the login bug' })).toEqual([{ type: 'text', text: `user: fix the login bug\n\ntool: Bash {"command":"make","device":"${DEVICE}"}` }])
 })
 
+test('zoom gives a message whole also when its number, n, and at come as text', async () => {
+  const { chat, branches } = setup()
+  chat.log('user', 'the first')
+  chat.log('claude', 'y'.repeat(40_000))
+  expect(zoom({ chat, branches }, { id: '0', n: '1' })).toEqual([{ type: 'text', text: '0|user: the first' }])
+  expect(zoom({ chat, branches }, { id: '0', n: '2' })).toEqual(zoom({ chat, branches }, { id: 0, n: 2 }))
+  expect(zoom({ chat, branches }, { id: '1', n: '1', at: '30000' })).toEqual(zoom({ chat, branches }, { id: 1, n: 1, at: 30_000 }))
+  expect(zoom({ chat, branches }, { id: '99' })).toEqual([{ type: 'text', text: expect.stringMatching(/^There is no message 99\./) }])
+})
+
+test('zoom finds an open branch by its name first, also when the name is a number, and says when a text is neither', async () => {
+  const { chat, branches, filter } = setup()
+  chat.log('user', 'the first')
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: headers('s1'), body: body([said('0')]) }, BRANCHED)
+  expect(zoom({ chat, branches }, { id: '0', n: 1 })).toEqual([{ type: 'text', text: 'user: 0' }])
+  expect(zoom({ chat, branches }, { id: 'the signup page' })).toEqual([{ type: 'text', text: 'No agent is named the signup page.' }])
+  expect(zoom({ chat, branches }, { id: '' })).toEqual([{ type: 'text', text: 'No agent is named .' }])
+})
+
 test('an interrupted turn lands when its session sends its next request', async () => {
   const { chat, filter } = setup()
   const first = said('fix the login bug')
