@@ -113,7 +113,7 @@ cmod and the mod, as today.
 
 Decisions: none.
 
-Designs: [A long turn starts again from the view](../long-turn-compacts-sooner/design.md) sends an agent to `zoom` for its own earlier steps, so it ships with this one.
+Designs: none.
 
 Other projects: none.
 

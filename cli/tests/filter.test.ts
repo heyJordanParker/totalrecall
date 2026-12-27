@@ -1762,9 +1762,30 @@ test('a Skill Claude loads in the middle of a turn goes on with that turn, so wh
   const loading = [OPENING, { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: { command: 'cat notes' } }, { type: 'tool_use', id: 't2', name: 'Skill', input: { skill: 'board' } }] }]
   await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([OPENING]) })
   const results = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'the notes' }, { type: 'tool_result', tool_use_id: 't2', content: 'Launching skill: board' }] }
-  const skill = { role: 'user', content: [{ type: 'text', text: 'Base directory for this skill: /skills/board\n\n# Board' }] }
-  const answer = await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body([...loading, results, skill]) })
-  expect(JSON.stringify((answer.body as { messages: object[] }).messages.slice(1))).toContain('"content":"the notes"')
+  const skill = 'Base directory for this skill: /skills/board\n\n# Board'
+  for (const [index, text] of [skill, `(Re-invocation of /board: the arguments below are new.)\n${skill}`].entries()) {
+    const answer = await filter.request(DEVICE, { id: `r${index + 2}`, path: '/v1/messages', headers: HEADERS, body: body([...loading, results, { role: 'user', content: [{ type: 'text', text }] }]) })
+    expect(JSON.stringify((answer.body as { messages: object[] }).messages.slice(1))).toContain('"content":"the notes"')
+  }
+})
+
+test('a turn that grows by more than 130,000 tokens keeps the view it started with, and every step whole', async () => {
+  const { filter, chat, compactor } = setup()
+  const read = async (id: string, messages: unknown[], held: number) => {
+    const { body: sent } = await filter.request(DEVICE, { id, path: '/v1/messages', headers: HEADERS, body: body(messages) })
+    while (!compactor.isSummarized(0, chat.total)) await briefly()
+    filter.response({ id, body: { type: 'message', content: [{ type: 'tool_use', id: `after-${id}`, name: 'Bash', input: {} }], usage: { input_tokens: held } }, endOfStream: true })
+    return JSON.parse(JSON.stringify((sent as { messages: object[] }).messages, (key, value: unknown) => (key === 'cache_control' ? undefined : value))) as object[]
+  }
+  const step = (id: string) => [
+    { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Bash', input: {} }] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: `${id} `.repeat(20_000) }] },
+  ]
+  const steps = ['r1', 'r2', 'r3'].map((id) => step(`after-${id}`))
+  const first = await read('r1', [OPENING], 135_000)
+  await read('r2', [OPENING, ...steps[0]!], 300_000)
+  await read('r3', [OPENING, ...steps.slice(0, 2).flat()], 500_000)
+  expect(await read('r4', [OPENING, ...steps.flat()], 700_000)).toEqual([...first, ...steps.flat()])
 })
 
 test('a skill the person runs logs as the command they typed, and Claude still reads the skill', async () => {

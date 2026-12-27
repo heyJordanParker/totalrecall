@@ -22,11 +22,6 @@ The program copies UniiChat, as the mod's [Precedent](../src/Precedent.md) says.
   it, and writes its one text itself.
 - Deviation: a turn's view has a block for each 8 lines, where UniiChat has 4 <- the cache finds the
   last mark only within 20 blocks, and here branches log more than 80 lines between two turns.
-- Deviation: a turn is opened again inside, once an answer reads 130,000 tokens more than its first.
-  The next request holds the newest view, the turn's prompt, the Skills it loaded, and its newest steps,
-  up to 80,000 characters and without their thinking, which the API ties to the text before it. It waits
-  until the steps that go have their summaries <- UniiChat's turns are short, and agents here work for
-  hours in one.
 - Deviation: who writes in a Board thread, and which branch gets a mail, follows Cloudflare's Durable
   Objects. The program holds each object and orders what reaches it, outside the sessions that call it.
   It follows the sessions as a Kubernetes informer does, and decides from what it already knows
