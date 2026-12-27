@@ -6,3 +6,4 @@
 - A person or an agent can leave out chats from before a day.
 - A person or an agent can bring in what Claude's tools did, beside what was said.
 - A person or an agent can bring in what is new since the last import.
+- A person can work on without the session's context ever filling up.

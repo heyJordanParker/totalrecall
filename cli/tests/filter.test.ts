@@ -32,7 +32,7 @@ const setup = (lines: (string | FoldAnswer | Promise<FoldAnswer>)[] = []) => {
   chat.listen(compactor)
   const sessions = new Sessions(join(folder, 'sessions'))
   const imported = new Set<string>()
-  const cmod = { running: [] as object[], metadata: new Map<string, object>(), asked: [] as string[][] }
+  const cmod = { running: [] as object[], metadata: new Map<string, object>(), asked: [] as string[][], called: [] as unknown[][], refusal: undefined as Error | undefined }
   const senders = new Senders(async (args) => {
     cmod.asked.push([...args])
     if (args[1] === 'list') return cmod.running
@@ -40,7 +40,12 @@ const setup = (lines: (string | FoldAnswer | Promise<FoldAnswer>)[] = []) => {
     throw new Error(`no fake for cmod ${args.join(' ')}`)
   })
   const tally = new Tally()
-  const filter = new Filter(chat, compactor, sessions, senders, (session) => imported.has(session), undefined, tally)
+  const call = async (...asked: unknown[]): Promise<unknown> => {
+    cmod.called.push(asked)
+    if (cmod.refusal !== undefined) throw cmod.refusal
+    return null
+  }
+  const filter = new Filter(chat, compactor, sessions, senders, (session) => imported.has(session), undefined, tally, call)
   return { folder, chat, compactor, sessions, filter, calls, imported, cmod, tally }
 }
 
@@ -107,6 +112,59 @@ test('a turn reads the system prompt and the person’s instructions, then the v
   ])
   expect(answer.headers).toBeUndefined()
   expect(chat.message(0)).toMatchObject({ i: 0, kind: 'user', text: 'say hi' })
+})
+
+const COMPACTION = ['cmod/Sessions', 'compact', ['s1', {}, { as: { account: 'app+totalrecall' } }]]
+const pictureStep = (id: string, characters: number) => [
+  { role: 'assistant', content: [{ type: 'tool_use', id, name: 'Read', input: { file_path: '/shot.png' } }] },
+  { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: [{ type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'x'.repeat(characters) } }] }] },
+]
+
+test('a conversation that passes 1,000,000 characters is compacted at its turn’s end, and one below it goes on', async () => {
+  const { filter, cmod } = setup()
+  const small = [OPENING, ...pictureStep('t1', 600_000)]
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body(small) })
+  expect(cmod.called).toEqual([])
+  const answer = await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body([...small, ...pictureStep('t2', 600_000)]) })
+  expect(answer.body).toBeDefined()
+  expect(cmod.called).toEqual([COMPACTION])
+})
+
+test('a context that opens in the middle of a turn, and that this turn fills, is compacted', async () => {
+  const { filter, cmod } = setup()
+  const opening = { role: 'user', content: [CONTEXT, { type: 'text', text: '<chat>\n0+1|user: read the shots\n</chat>' }] }
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body([opening, ...pictureStep('t1', 1_100_000)]) })
+  expect(cmod.called).toEqual([COMPACTION])
+})
+
+test('a full branch is compacted by its own id, and a subagent, a compaction, a token count, and a history still waiting for its summaries ask for none', async () => {
+  const { filter, cmod } = setup([new Promise(() => {})])
+  const full = [OPENING, ...pictureStep('t1', 1_100_000)]
+  const ask = (id: string, messages: unknown[], headers: object = {}, path = '/v1/messages', speaker = {}) => filter.request(DEVICE, { id, path, headers: { ...HEADERS, ...headers } as typeof HEADERS, body: body(messages) }, speaker)
+  await ask('r1', full, { 'x-claude-code-agent-id': 'a1' })
+  await ask('r2', full, {}, '/v1/messages/count_tokens')
+  await ask('r3', [...full, { role: 'user', content: [{ type: 'text', text: 'Your task is to create a detailed summary of the conversation so far' }] }])
+  const earlier = [{ role: 'user', content: [{ type: 'text', text: 'x'.repeat(1_100_000) }] }, { role: 'assistant', content: [{ type: 'text', text: 'read it' }] }, { role: 'user', content: [{ type: 'text', text: 'go on' }] }]
+  expect(await ask('r4', earlier, { 'x-claude-code-session-id': 'joins' })).toEqual({})
+  expect(cmod.called).toEqual([])
+  await ask('r5', full, { 'x-claude-code-session-id': 'b1' }, '/v1/messages', { isBranched: true, copyOf: 's1' })
+  expect(cmod.called).toEqual([['cmod/Sessions', 'compact', ['b1', {}, { as: { account: 'app+totalrecall' } }]]])
+})
+
+test('a compaction cmod refuses is logged, the step goes out, and the next step asks again', async () => {
+  const { filter, cmod } = setup()
+  const errors = jest.spyOn(console, 'error').mockImplementation(() => {})
+  cmod.refusal = new Error('cmod is restarting')
+  const full = [OPENING, ...pictureStep('t1', 1_100_000)]
+  const answer = await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: HEADERS, body: body(full) })
+  expect(answer.body).toBeDefined()
+  await briefly()
+  const logged = errors.mock.calls.flat().filter((line) => String(line).includes('cmod is restarting'))
+  errors.mockRestore()
+  expect(logged).toEqual(['totalrecall: session s1 is full, and cmod did not take the request to compact it, so its next step asks again: cmod is restarting'])
+  cmod.refusal = undefined
+  await filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: HEADERS, body: body([...full, ...pictureStep('t2', 10)]) })
+  expect(cmod.called).toEqual([COMPACTION, COMPACTION])
 })
 
 test('a message keeps every field Claude Code gave it, so an effort change reaches the pool', async () => {

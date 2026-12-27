@@ -2,6 +2,7 @@ import type { Branches } from './branches.ts'
 import type { Chat } from './chat.ts'
 import type { Compactor } from './compactor.ts'
 import { Diagnostics, type Asked } from './diagnostics.ts'
+import type { Cmod } from './followed.ts'
 import { blocksOf, instructionsAt, isCompaction, isContext, itemsOf, opensContext, opensTurn, openTurnIn, saidText, senderName, turnStart, withoutTaskBreak, type ApiMessage, type Item, type Sender } from './history.ts'
 import { arranged, listsOf, notesOf, reminder, resentIn, rulesOf, sentBefore, toolsRun } from './instructions.ts'
 import { LISTS, type List } from './lists.ts'
@@ -20,6 +21,7 @@ export const PLUGIN = 'totalrecall'
 export const OWN_TOOLS = { zoom: `mcp__${PLUGIN}__zoom`, date: `mcp__${PLUGIN}__date` } as const
 const MESSAGES = '/v1/messages'
 const COUNT_TOKENS = '/v1/messages/count_tokens'
+const FULL_CHARACTERS = 1_000_000
 const STATE_BLOCKS = new Set(['tool_addition', 'tool_removal'])
 
 export type Speaker = { readonly agent?: string; readonly isBranched?: boolean; readonly copyOf?: string }
@@ -100,6 +102,11 @@ const joined = (messages: ApiMessage[]): ApiMessage[] => {
 
 const isFirstStep = (messages: readonly ApiMessage[]): boolean => !messages.slice(turnStart(messages) + 1).some((message) => message.role === 'assistant')
 
+const isFull = (messages: readonly ApiMessage[]): boolean => {
+  let characters = 0
+  return messages.some((message) => (characters += JSON.stringify(message).length) > FULL_CHARACTERS)
+}
+
 const OWN_PROMPT = "This is this session's own system prompt, whole. It replaces Claude Code's system prompt before the chat, which another session of this agent sent:"
 const LATE = 'These messages reached this session earlier, and the chat logged them only now. What followed them is above, so check there before you act on one:'
 
@@ -124,6 +131,7 @@ export class Filter {
     private readonly wasImported: (session: string) => boolean = () => false,
     private readonly branches?: Branches,
     private readonly tally?: Tally,
+    private readonly call?: Cmod['call'],
   ) {
     this.diagnostics = new Diagnostics(sessions)
   }
@@ -166,6 +174,7 @@ export class Filter {
       if (!isSummary) this.pending.set(id, { ...pending, asked: asked(request) })
       return {}
     }
+    if (!isSummary && isFull(messages)) this.compact(session)
     turn.front ??= this.front(history, request, turn.view, headers['anthropic-beta']?.includes(INLINE_TOOLS) === true)
     const rewritten = this.rewrite(request, turn.view, turn.device, speaker.agent, turn.branches, isSummary ? turn.notes : this.opened(history, turn), history, turn.front)
     if (this.turns.get(history) === turn && turn.savedNotes !== turn.notes.length) {
@@ -206,6 +215,12 @@ export class Filter {
       .filter((message) => message.content.length > 0)
     const changed = tools?.length !== request.tools?.length || messages.length !== request.messages.length || messages.some((message, index) => message.content.length !== blocksOf(request.messages![index]!).length)
     return changed ? { body: { ...request, ...(tools === undefined ? {} : { tools }), messages } } : {}
+  }
+
+  private compact(session: string): void {
+    this.call?.('cmod/Sessions', 'compact', [session, {}, { as: { account: 'app+totalrecall' } }]).catch((error: unknown) =>
+      console.error(`totalrecall: session ${session} is full, and cmod did not take the request to compact it, so its next step asks again: ${error instanceof Error ? error.message : String(error)}`),
+    )
   }
 
   private write(history: string, item: Pick<Item, 'kind' | 'text' | 'images'>): void {
