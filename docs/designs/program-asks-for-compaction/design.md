@@ -67,6 +67,7 @@ The program measures the conversation in each request it rewrites. While that is
 ## User's perspective
 
 - A long session compacts at the end of the turn that filled it, also when the next message comes at once.
+- A message they typed into Claude Code while it wrote its answer still goes first, as today. The session compacts after that one turn, because Claude Code refuses a compaction while such a message waits. Messages that come through cmod wait for the compaction.
 - Nothing else changes for a window of 1,000,000 tokens, which every session with recall has today. They give up nothing.
 
 ## UX
@@ -95,7 +96,7 @@ No `UX.md` changes.
 
 The fault: a fact the program is handed at each step was worked out a second time in another process, after the moment it was needed.
 
-1. **One Precedent?** Yes, UniiChat, whose turn always starts from the view. The compaction is how Claude Code gets there.
+1. **One Precedent?** Yes, UniiChat, whose turn always starts from the view. The compaction is how Claude Code gets there. Without recall, Claude Code takes the size from its requests too, while the turn runs.
 2. **Does it still hold?** Yes.
 3. **From first principles:** the work needs one number, the size of what is uploaded, at the time of the upload. The request is that number.
 4. **Does today's Architecture support it?** Yes. The program already calls cmod's sessions on every computer.
@@ -242,3 +243,4 @@ In `tests/`, the mod's tests about counting go. One says that the end of a turn 
 ## Revisions
 
 - 1: the first design.
+- 2: a message typed while Claude answers, tried in Claude Code. The Solution is the same.

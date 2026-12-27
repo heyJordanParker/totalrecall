@@ -14,6 +14,8 @@ All of it is from 26 December, with cmod 38.0.1.
 - When a person stops a turn, cmod runs nothing that was asked for its end, and keeps it for the next turn that ends (`endTurn` in cmod's `core/src/runtime/conversations.ts`).
 - **A request just after Esc compacts nothing.** In a hidden throwaway session I pressed Esc while Claude answered, and then asked. Claude Code refused `/compact` with "the session was stopped and nobody has sent input since", and cmod logged it. After `cmod sessions stop`, which is no key press, the late `/compact` ran.
 
+- **A message typed into Claude Code while it answers goes before the compaction.** In two hidden throwaway sessions on Claude Code 2.1.358 a plugin asked for the compaction itself, at the two places that come before the typed message's turn. At the end of the turn, Claude Code answered "a turn is in flight; the conversation compacts between turns". When it took the typed message, it answered "it would compact under the turn this hook is holding". None of the 7 turns had such a message.
+
 ## The size
 
 - **The upload holds the pictures.** At 18:49 UTC the session of cmod's web UI held 5,799,000 tokens since its context's first turn, and 344,000 without its pictures. Its median step waited 4.1 to 4.5 seconds from 18:20 to 18:50, and 0.6 in the ten minutes after it compacted.
