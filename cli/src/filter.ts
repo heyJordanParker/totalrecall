@@ -2,9 +2,8 @@ import type { Branches } from './branches.ts'
 import type { Chat } from './chat.ts'
 import type { Compactor } from './compactor.ts'
 import { Diagnostics, type Asked } from './diagnostics.ts'
-import type { Cmod } from './followed.ts'
-import { blocksOf, instructionsAt, isCompaction, isContext, itemsOf, opensContext, opensTurn, openTurnIn, saidText, senderName, skillsIn, turnStart, withoutTaskBreak, type ApiMessage, type Item, type Sender } from './history.ts'
-import { arranged, listsOf, notesOf, reminder, resentIn, rulesOf, sentBefore, toolsRun, withoutInstructions } from './instructions.ts'
+import { blocksOf, instructionsAt, isCompaction, isContext, itemsOf, opensContext, opensTurn, openTurnIn, saidText, senderName, turnStart, withoutTaskBreak, type ApiMessage, type Item, type Sender } from './history.ts'
+import { arranged, listsOf, notesOf, reminder, resentIn, rulesOf, sentBefore, toolsRun } from './instructions.ts'
 import { LISTS, type List } from './lists.ts'
 import { Accumulator, type Block, type StreamEvent } from './pool.ts'
 import { SYSTEM } from './prompt.ts'
@@ -12,18 +11,15 @@ import { CACHE, chatBlocks, mark, markedEnd, TURN_BLOCK_LINES, unmarked, type Ca
 import type { Senders } from './senders.ts'
 import type { Sessions } from './sessions.ts'
 import { isEqual, lengthOf, promptTexts, startAfter, type Own, type SharedStart, type Start } from './start.ts'
-import { lastCall, newestSteps, stepOf, withoutThinking } from './steps.ts'
 import type { Tally } from './tally.ts'
 import { INLINE_TOOLS, loadsOf, ownTools, toolChanges, toolsSent } from './tools.ts'
-import type { Front, Next, Note, OpenTurn } from './turn.ts'
+import type { Front, Note, OpenTurn } from './turn.ts'
 import type { FilteredRequest, FilteredResponse, FoldUsage, RequestAnswer } from '../../src/protocol.ts'
 
 export const PLUGIN = 'totalrecall'
 export const OWN_TOOLS = { zoom: `mcp__${PLUGIN}__zoom`, date: `mcp__${PLUGIN}__date` } as const
 const MESSAGES = '/v1/messages'
 const COUNT_TOKENS = '/v1/messages/count_tokens'
-const FULL_CHARACTERS = 1_000_000
-const LONG_TOKENS = 130_000
 const STATE_BLOCKS = new Set(['tool_addition', 'tool_removal'])
 
 export type Speaker = { readonly agent?: string; readonly isBranched?: boolean; readonly copyOf?: string }
@@ -33,7 +29,6 @@ export type Tool = { name: string; cache_control?: unknown; [field: string]: unk
 export type Body = { system?: string | Block[]; tools?: Tool[]; messages?: ApiMessage[]; metadata?: unknown; [field: string]: unknown }
 type Pending = { readonly history: string; readonly device: string; readonly reply: Accumulator; readonly at: number; readonly turn: OpenTurn | undefined; readonly asked: Asked | undefined; usage?: FoldUsage | undefined }
 type ReplyEvent = StreamEvent & { content?: Block[]; usage?: FoldUsage; message?: { usage?: FoldUsage } }
-type Sent = Pick<OpenTurn, 'view' | 'device' | 'branches' | 'notes' | 'front' | 'cut' | 'unthought'>
 type Span = { readonly from: number; readonly to: number }
 
 const hasBranches = (speaker: Speaker | undefined): boolean => speaker?.isBranched === true || speaker?.copyOf !== undefined
@@ -105,13 +100,7 @@ const joined = (messages: ApiMessage[]): ApiMessage[] => {
 
 const isFirstStep = (messages: readonly ApiMessage[]): boolean => !messages.slice(turnStart(messages) + 1).some((message) => message.role === 'assistant')
 
-const isFull = (messages: readonly ApiMessage[]): boolean => {
-  let characters = 0
-  return messages.some((message) => (characters += JSON.stringify(message).length) > FULL_CHARACTERS)
-}
-
 const OWN_PROMPT = "This is this session's own system prompt, whole. It replaces Claude Code's system prompt before the chat, which another session of this agent sent:"
-const CUT = "This turn's earlier steps are in the chat above. mcp__totalrecall__zoom(id, 1) reads each one whole."
 const LATE = 'These messages reached this session earlier, and the chat logged them only now. What followed them is above, so check there before you act on one:'
 
 export class Filter {
@@ -135,7 +124,6 @@ export class Filter {
     private readonly wasImported: (session: string) => boolean = () => false,
     private readonly branches?: Branches,
     private readonly tally?: Tally,
-    private readonly call?: Cmod['call'],
   ) {
     this.diagnostics = new Diagnostics(sessions)
   }
@@ -168,21 +156,18 @@ export class Filter {
     if (path === MESSAGES) this.requested.set(history, { computer: device.slice(0, device.indexOf(':')), at: Date.now(), ...(this.requested.has(history) ? { previous: this.requested.get(history)!.at } : {}) })
     if (path === COUNT_TOKENS) {
       const turn = this.turns.get(history)
-      return this.passing.has(history) ? {} : { body: this.rewrite(request, turn ?? { view: this.chat.rendered(), device, branches: '', notes: [] }, speaker.agent, history) }
+      return this.passing.has(history) ? {} : { body: this.rewrite(request, turn?.view ?? this.chat.rendered(), turn?.device ?? device, speaker.agent, turn?.branches ?? '', turn?.notes ?? [], history, turn?.front) }
     }
     if (path !== MESSAGES) return {}
     const turn = await this.ingest(history, device, request.messages, isSummary)
     const pending = { history, device, reply: new Accumulator(), at: this.sessions.keys(history).length, turn }
-    const isOpening = turn !== undefined && turn.front === undefined
-    const asked = (sent: Body): Asked | undefined => this.diagnostics.asked(this.onModel(history, request), sent, isOpening || isFirstStep(request.messages), turn === undefined)
+    const asked = (sent: Body): Asked | undefined => this.diagnostics.asked(this.onModel(history, request), sent, isFirstStep(request.messages), turn === undefined)
     if (turn === undefined) {
       if (!isSummary) this.pending.set(id, { ...pending, asked: asked(request) })
       return {}
     }
-    if (!isSummary && isFull(messages)) this.compact(session)
-    turn.front ??= this.front(history, request, turn, headers['anthropic-beta']?.includes(INLINE_TOOLS) === true)
-    if (!isSummary) this.addOpened(history, turn)
-    const rewritten = this.rewrite(request, turn, speaker.agent, history)
+    turn.front ??= this.front(history, request, turn.view, headers['anthropic-beta']?.includes(INLINE_TOOLS) === true)
+    const rewritten = this.rewrite(request, turn.view, turn.device, speaker.agent, turn.branches, isSummary ? turn.notes : this.opened(history, turn), history, turn.front)
     if (this.turns.get(history) === turn && turn.savedNotes !== turn.notes.length) {
       turn.savedNotes = turn.notes.length
       this.sessions.keepTurn(history, turn)
@@ -221,12 +206,6 @@ export class Filter {
       .filter((message) => message.content.length > 0)
     const changed = tools?.length !== request.tools?.length || messages.length !== request.messages.length || messages.some((message, index) => message.content.length !== blocksOf(request.messages![index]!).length)
     return changed ? { body: { ...request, ...(tools === undefined ? {} : { tools }), messages } } : {}
-  }
-
-  private compact(session: string): void {
-    this.call?.('cmod/Sessions', 'compact', [session, {}, { as: { account: 'app+totalrecall' } }]).catch((error: unknown) =>
-      console.error(`totalrecall: session ${session} is full, and cmod did not take the request to compact it, so its next step asks again: ${error instanceof Error ? error.message : String(error)}`),
-    )
   }
 
   private write(history: string, item: Pick<Item, 'kind' | 'text' | 'images'>): void {
@@ -304,10 +283,7 @@ export class Filter {
 
   private logReply(pending: Pending): void {
     const isLast = !pending.reply.content.some((block) => block.type === 'tool_use')
-    if (pending.turn !== undefined && this.turns.get(pending.history) === pending.turn) {
-      if (isLast) this.sessions.keepTurn(pending.history, undefined)
-      else this.measure(pending.history, pending.turn, pending.usage)
-    }
+    if (isLast && pending.turn !== undefined && this.turns.get(pending.history) === pending.turn) this.sessions.keepTurn(pending.history, undefined)
     const items = itemsOf({ role: 'assistant', content: pending.reply.content }, pending.device, () => undefined, this.chat)
     const kept = this.sessions.keys(pending.history)
     if (items.every((item, index) => kept[pending.at + index] === item.key)) return
@@ -327,9 +303,7 @@ export class Filter {
     if (isHeld || !isFirstStep(messages)) {
       if (!isHeld) await this.logFrom(history, all, same, before.length, true)
       if (this.passing.has(history)) return undefined
-      const running = this.running(history, device, opening)
-      if (isSummary) return running ?? this.open(history, device, opening)
-      return running === undefined ? this.openAtNewest(history, device, opening, messages, items) : this.openAgain(history, running, messages, items)
+      return this.running(history, device, opening) ?? this.open(history, device, opening)
     }
     const known = same > before.length ? this.running(history, device, opening) : undefined
     if (known !== undefined) {
@@ -369,41 +343,7 @@ export class Filter {
     return saved
   }
 
-  private measure(history: string, turn: OpenTurn, usage: FoldUsage | undefined): void {
-    const { input_tokens = 0, cache_creation_input_tokens = 0, cache_read_input_tokens = 0 } = usage ?? {}
-    const held = input_tokens + cache_creation_input_tokens + cache_read_input_tokens
-    if (held === 0 || turn.isLong === true) return
-    if (held - (turn.base ?? held) >= LONG_TOKENS) turn.isLong = true
-    else if (turn.isMeasured === true) return
-    else Object.assign(turn, { base: held, isMeasured: true })
-    this.sessions.keepTurn(history, turn)
-  }
-
-  private openAgain(history: string, turn: OpenTurn, messages: readonly ApiMessage[], items: readonly Item[][]): OpenTurn {
-    if (turn.isLong !== true) return turn
-    const start = turnStart(messages)
-    if (stepOf(messages, start, turn.next?.cut) === undefined) {
-      turn.next = this.letGo(history, messages, items, stepOf(messages, start, turn.cut) ?? start + 1)
-      this.sessions.keepTurn(history, turn)
-    }
-    if (turn.next === undefined || !this.compactor.isSummarized(0, turn.next.to)) return turn
-    return this.open(history, turn.device, turn.opening, { cut: turn.next.cut, unthought: lastCall(messages), base: turn.base })
-  }
-
-  private openAtNewest(history: string, device: string, opening: string | undefined, messages: readonly ApiMessage[], items: readonly Item[][]): OpenTurn {
-    return this.open(history, device, opening, { cut: this.letGo(history, messages, items, turnStart(messages) + 1)?.cut, unthought: lastCall(messages) })
-  }
-
-  private letGo(history: string, messages: readonly ApiMessage[], items: readonly Item[][], from: number): Next | undefined {
-    const newest = newestSteps(messages, from)
-    if (newest === undefined) return undefined
-    const kept = items.slice(newest.at).flat().length
-    if (this.speakers.get(history)?.isBranched !== true || this.branches === undefined) return { cut: newest.call, to: this.chat.total - kept }
-    this.branches.landAllBut(history, kept)
-    return { cut: newest.call, to: this.chat.total }
-  }
-
-  private open(history: string, device: string, opening: string | undefined, again: Pick<OpenTurn, 'cut' | 'unthought' | 'base'> = {}): OpenTurn {
+  private open(history: string, device: string, opening: string | undefined): OpenTurn {
     const turn: OpenTurn = {
       opening,
       device,
@@ -411,17 +351,14 @@ export class Filter {
       branches: this.branches?.shown(history) ?? '',
       seen: this.branches?.opened(history).map(({ session }) => session) ?? [],
       notes: [],
-      ...again,
     }
     this.turns.set(history, turn)
     return turn
   }
 
-  private front(history: string, request: Body, { view, cut }: OpenTurn, canChangeTools: boolean): Front {
+  private front(history: string, request: Body, view: readonly string[], canChangeTools: boolean): Front {
     const messages = request.messages!
-    const at = instructionsAt(messages)
-    const opened = turnStart(messages)
-    const start = stepOf(messages, opened, cut) ?? opened
+    const [at, start] = [instructionsAt(messages), turnStart(messages)]
     const sent = sentBefore(messages, at, start)
     const lists = listsOf(sent)
     const rules = rulesOf(messages, at, sent)
@@ -456,39 +393,35 @@ export class Filter {
     return names.length === 0 ? [] : [reminder(names.map((name) => `This turn has no list of ${name}. totalrecall found none in what Claude Code sent.`))]
   }
 
-  private addOpened(history: string, turn: OpenTurn): void {
+  private opened(history: string, turn: OpenTurn): Note[] {
     for (const { session, line } of this.branches?.opened(history) ?? []) {
       if (turn.seen.includes(session)) continue
       turn.seen.push(session)
       turn.notes.push({ text: line })
     }
+    return turn.notes
   }
 
-  private rewrite(request: Body, { view: viewLines, device, branches, notes, front, cut, unthought }: Sent, agent: string | undefined, history: string): Body {
+  private rewrite(request: Body, viewLines: string[], device: string, agent: string | undefined, branches: string, notes: Note[], history: string, front: Front | undefined): Body {
     const messages = request.messages!
     const view = chatBlocks(viewLines, TURN_BLOCK_LINES)
     const start = turnStart(messages)
     const at = instructionsAt(messages)
-    const step = stepOf(messages, start, cut)
     const opening = blocksOf(messages[at]!)
     const opensWithSystem = messages[at + 1]?.role === 'system'
-    const { before, keptBlocks, after } = arranged(instructionsOf(messages, at), messages, at, start, front?.shared, (key) => this.sessions.logged(this.source(history)).has(key), hasBranches(this.speakers.get(history)), step)
+    const { before, keptBlocks, after } = arranged(instructionsOf(messages, at), messages, at, start, front?.shared, (key) => this.sessions.logged(this.source(history)).has(key), hasBranches(this.speakers.get(history)))
     const { opening: opens, own } = promptOf(request.system)
     const prompt = front?.system ?? own
     const ownPrompt = isEqual(prompt, own) ? [] : [reminder([OWN_PROMPT, ...own.map((block) => String(block['text']))])]
-    const tools = ownTools(request.tools!, loadsOf(request.tools!, stateOf(messages, at, step ?? start)))
+    const tools = ownTools(request.tools!, loadsOf(request.tools!, stateOf(messages, at, start)))
     const changes = front?.changes ?? []
     const goesOn = !opensTurn(messages, start)
-    const turn = start === at ? opening.filter((block) => !isContext(block)).flatMap((block) => (!opensContext(block) ? [block] : goesOn ? openTurnIn(block) : [])) : blocksOf(messages[start]!).flatMap((block) => (step === undefined ? [block] : withoutInstructions(block)))
-    const from = start === at && opensWithSystem ? at + 2 : start + 1
-    const gone = messages.slice(from, step ?? from)
-    const settings = gone.findLast((message) => 'output_config' in message)
-    const rest = withoutThinking([...(settings === undefined ? [] : [{ ...settings, content: [] }]), ...messages.slice(step ?? from)], unthought)
-    const earlier = step === undefined ? [] : [...skillsIn(gone), reminder([CUT])]
+    const turn = start === at ? opening.filter((block) => !isContext(block)).flatMap((block) => (!opensContext(block) ? [block] : goesOn ? openTurnIn(block) : [])) : blocksOf(messages[start]!)
+    const rest = messages.slice(start === at && opensWithSystem ? at + 2 : start + 1)
     const places: Place[] = keptBlocks === 0 ? [] : [{ message: 0, block: keptBlocks - 1 }]
     if (view.marked >= 0) places.push({ message: 0, block: before.length + view.marked })
     const here = { type: 'text', text: `device: ${device}${agent === undefined ? '' : `\nagent: ${agent}`}${branches}` }
-    const out: { role: string; content: Block[] }[] = [{ role: 'user', content: [...before, ...view.blocks, ...ownPrompt, ...after, ...(front?.missing ?? []), here, ...turn, ...earlier] }]
+    const out: { role: string; content: Block[] }[] = [{ role: 'user', content: [...before, ...view.blocks, ...ownPrompt, ...after, ...(front?.missing ?? []), here, ...turn] }]
     for (const message of joined(rest)) {
       const previous = out.at(-1)!
       if (previous.role === message.role && message.role !== 'assistant') previous.content.push(...blocksOf(message))

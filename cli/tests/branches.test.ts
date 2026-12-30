@@ -1,5 +1,5 @@
 import { afterEach, expect, setSystemTime, test } from 'bun:test'
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Branches, STALE_MS } from '../src/branches.ts'
@@ -290,4 +290,26 @@ test('a branch whose first request arrives with its source’s settings, and its
   await send('r2', 'b', opening, { type: 'tool_use', id: 't2', name: 'Bash', input: { command: 'echo t2' } }, { session: 'main' })
   await send('r3', 'b', [...opening, ...only('t2')], { type: 'text', text: 'b is done' }, { session: 'b', copyOf: 'main' })
   expect(textsOf(chat).slice(before)).toEqual([expect.stringContaining('Branch "work for b"'), 'work for b', expect.stringContaining('echo t2'), 'out t2', 'b is done'])
+})
+
+test('a branch that 0.12.42 had partly landed loads, and lands only the steps the chat lacks', () => {
+  const folder = mkdtempSync(join(tmpdir(), 'totalrecall-branches-'))
+  mkdirSync(join(folder, 'branches'))
+  const step = (kind: string, text: string) => ({ kind, text, date: '2026-12-27T10:00:00.000Z' })
+  const lines = [step('user', 'work for b'), step('tool', 'echo t1'), step('echo', 'out t1'), { landed: 2 }, step('talk', 'b is done')]
+  writeFileSync(join(folder, 'branches', 'b.jsonl'), lines.map((line) => `${JSON.stringify(line)}\n`).join(''))
+  const { chat, branches } = setup(folder)
+  branches.land('b')
+  expect(textsOf(chat)).toEqual(['out t1', 'b is done'])
+})
+
+test('a turn that 0.12.42 saved partly cut goes on, and Claude reads its steps whole', async () => {
+  const { folder, filter } = setup()
+  const first = [said('look around'), ...only('t1')]
+  await filter.request(DEVICE, { id: 'r1', path: '/v1/messages', headers: headers('s1'), body: body(first) })
+  const saved = join(folder, 'sessions', 's1.turn')
+  writeFileSync(saved, JSON.stringify({ ...JSON.parse(readFileSync(saved, 'utf8')), cut: 't1', unthought: 't1', base: 100_000 }))
+  const answered = await setup(folder).filter.request(DEVICE, { id: 'r2', path: '/v1/messages', headers: headers('s1'), body: body([...first, ...only('t2')]) })
+  const sent = JSON.stringify(answered.body)
+  expect([sent.includes('out t1'), sent.includes('out t2')]).toEqual([true, true])
 })

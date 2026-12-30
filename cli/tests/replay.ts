@@ -149,12 +149,8 @@ const count = (use: Use, into: Use, uncacheable = 0): void => {
   into.input -= uncacheable
 }
 
-const tokens = (characters: number): number => Math.round(characters / 4)
-
-const usageOf = ({ read, write, input }: Use): object => ({  input_tokens: tokens(input), cache_creation_input_tokens: tokens(write), cache_read_input_tokens: tokens(read) })
-
-const events = (block: Block, stop: string, use?: Use): object[] => [
-  { type: 'message_start', message: { id: 'm', role: 'assistant', content: [], ...(use === undefined ? {} : { usage: usageOf(use) }) } },
+const events = (block: Block, stop: string): object[] => [
+  { type: 'message_start', message: { id: 'm', role: 'assistant', content: [] } },
   { type: 'content_block_start', index: 0, content_block: block.type === 'tool_use' ? { ...block, input: {} } : { type: 'text', text: '' } },
   block.type === 'tool_use'
     ? { type: 'content_block_delta', index: 0, delta: { type: 'input_json_delta', partial_json: JSON.stringify(block['input']) } }
@@ -193,8 +189,6 @@ export const replay = () => {
   chat.listen(compactor)
   const filter = new Filter(chat, compactor, new Sessions(join(folder, 'sessions')), new Senders(async (args) => { throw new Error(`no cmod in this test: ${args.join(' ')}`) }))
   const history: ApiMessage[] = []
-  const asked: { messages: number; use: Use }[] = []
-  let isCounted = false
   let requests = 0
 
   const claudeCode = (messages: ApiMessage[], prompt = PROMPT): Body => ({
@@ -214,11 +208,8 @@ export const replay = () => {
     const id = `r${(requests += 1)}`
     const body = claudeCode(messages)
     const answer = await filter.request(DEVICE, { id, path: '/v1/messages', headers: HEADERS, body: { ...body, max_tokens: 64_000, stream: true } })
-    const sent = (answer.body ?? body) as Body
-    const use = anthropic(sent)
-    asked.push({ messages: sent.messages.length, use: { ...use } })
-    count(use, uses.turn)
-    const all = events(block, block.type === 'tool_use' ? 'tool_use' : 'end_turn', isCounted ? use : undefined)
+    count(anthropic((answer.body ?? body) as Body), uses.turn)
+    const all = events(block, block.type === 'tool_use' ? 'tool_use' : 'end_turn')
     await after(span(3000, 9000))
     all.forEach((event, index) => filter.response({ id, body: event, endOfStream: index === all.length - 1 }))
   }
@@ -250,13 +241,6 @@ export const replay = () => {
     await turns
   }
 
-  const work = async (steps: number): Promise<void> => {
-    isCounted = true
-    const asked = turn({ at: 0, prompt: text(40, 1500), steps: Array.from({ length: steps }, () => ({ tool: text(80, 600), echo: text(25_000, 30_000), echoMs: span(1e3, 6e3) })), reply: text(100, 2500) })
-    await settle()
-    await asked
-  }
-
   const send = async (session: string, messages: ApiMessage[], speaker: Speaker = {}, prompt = PROMPT): Promise<Use> => {
     const answer = await filter.request(DEVICE, { id: `r${(requests += 1)}`, path: '/v1/messages', headers: { ...HEADERS, 'x-claude-code-session-id': session }, body: { ...claudeCode(messages, prompt), stream: true } }, speaker)
     const use = anthropic(answer.body as Body)
@@ -269,7 +253,7 @@ export const replay = () => {
     return send(name, [{ role: 'user', content: [status, CONTEXT, { type: 'text', text: `Start ${name}.` }] }], { isBranched: true, ...(name === 'main' ? {} : { copyOf: 'main' }) }, prompt)
   }
 
-  return { chat, uses, asked, converse, work, send, branch }
+  return { chat, uses, converse, send, branch }
 }
 
 const synthetic = (messages: number): Turn[] => {

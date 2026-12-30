@@ -6,6 +6,7 @@ import { connect, type Connection } from '@cmodjs/core/rpc.js'
 import { holderOf, type Reach } from '../../src/holder.ts'
 import type { Device } from '../../src/protocol.ts'
 import { AT_ONCE } from './compactor.ts'
+import { BufferCleanup } from './cleanup.ts'
 import { Histories } from './histories.ts'
 import { HELP, importOptions, runImport } from './import.ts'
 import { Folds } from './folds.ts'
@@ -57,9 +58,10 @@ const serve = async (data: string, cache: string): Promise<void> => {
   }).catch((error: unknown) => console.error(`totalrecall decides no Board call and routes no mail: ${error instanceof Error ? error.message : String(error)}`))
   let histories: Histories | undefined
   const hold = (): void => {
-    const held = new Histories(data, folds.complete, new Senders(cmodJson), tally, async (...asked) => (await connected).call(...asked))
+    const held = new Histories(data, folds.complete, new Senders(cmodJson), tally)
     histories = held
-    void connected.then(() => provide('totalrecall/Filter', filterOn(held)))
+    const cleanup = new BufferCleanup(async (...asked) => (await connected).call(...asked))
+    void connected.then(() => provide('totalrecall/Filter', filterOn(held, cleanup)))
     console.error(`totalrecall holds the chat in ${data}.`)
   }
   if (home.held().holds) hold()

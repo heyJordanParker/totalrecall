@@ -1,5 +1,6 @@
 import { shownKind, spoken, type Chat } from './chat.ts'
 import { page } from '../../src/clip.ts'
+import type { BufferCleanup } from './cleanup.ts'
 import type { Speaker } from './filter.ts'
 import type { Home } from './home.ts'
 import type { Histories, History } from './histories.ts'
@@ -82,13 +83,15 @@ export const homing = (home: Home, start: () => void, path: string, input: Recor
   return undefined
 }
 
-export const filterOn = (histories: Histories) => ({
+export const filterOn = (histories: Histories, cleanup?: BufferCleanup) => ({
   request: async ({ request }: { readonly request: FilteredRequest }, metadata: FilterMetadata): Promise<RequestAnswer> => {
     if ('strip' in metadata) return histories.get().filter.strip(request)
     const { session, device, history, agent, branched } = metadata
     const copyOf = metadata.copyOf ?? (request.headers['x-claude-code-session-id'] === session ? undefined : session)
     const speaker: Speaker = { ...(agent === undefined ? {} : { agent }), ...(copyOf === undefined ? {} : { copyOf }), isBranched: branched === true }
-    return histories.get(history).filter.request(device, request, speaker)
+    const answer = await histories.get(history).filter.request(device, request, speaker)
+    cleanup?.check(request, answer)
+    return answer
   },
   response: async ({ response }: { readonly response: FilteredResponse }, metadata: FilterMetadata): Promise<void> => {
     if (!('strip' in metadata)) await histories.get(metadata.history).filter.response(response)

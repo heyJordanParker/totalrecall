@@ -2,6 +2,11 @@
 
 What changed in each version of totalrecall, for the people who use it. cmod publish releases the section for the version, and the Updated toast and Settings show it.
 
+## [0.12.43]
+
+### Removed
+- A long turn with recall is no longer refreshed while it runs, which 0.12.42 did each time a turn had grown by 130,000 tokens. Claude reads the chat's newest summary where a turn begins, and then every step of that turn whole, as in UniiChat, whose design recall copies.
+
 ## [0.12.42]
 
 ### Fixed

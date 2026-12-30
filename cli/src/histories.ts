@@ -4,7 +4,6 @@ import { Branches } from './branches.ts'
 import { Chat } from './chat.ts'
 import { Compactor } from './compactor.ts'
 import { Filter } from './filter.ts'
-import type { Cmod } from './followed.ts'
 import type { Model } from './folds.ts'
 import { Imports } from './import.ts'
 import type { Senders } from './senders.ts'
@@ -44,7 +43,6 @@ export class Histories {
     private readonly model: Model,
     private readonly senders: Senders,
     private readonly tally?: Tally,
-    private readonly call?: Cmod['call'],
   ) {
     for (const key of [EVERYTHING, ...keysIn(root)]) this.get(key)
     setInterval(() => this.landStale(), LANDING_MS).unref()
@@ -64,7 +62,7 @@ export class Histories {
     const sessions = new Sessions(join(folder, 'sessions'))
     const imports = new Imports(chat, sessions, join(folder, 'imported.json'))
     const branches = new Branches(join(folder, 'branches'), chat)
-    const filter = new Filter(chat, compactor, sessions, this.senders, (session) => imports.has(session), branches, this.tally, this.call)
+    const filter = new Filter(chat, compactor, sessions, this.senders, (session) => imports.has(session), branches, this.tally)
     chat.listen(compactor)
     const history = { key, chat, compactor, sessions, imports, branches, filter }
     this.open.set(key, history)
