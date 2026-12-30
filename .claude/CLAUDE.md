@@ -11,3 +11,10 @@ totalrecall makes every Claude Code session the person turns it on in share one 
 - `cmod try . --home ~` runs a throwaway session of this checkout on the live oneclaude. `cmod link` loads it in every new session.
 - A turn that says it has no list of Skills, agents, or tools means Claude Code changed the words the program finds that list by. File it at triage.
 - `main` is the development branch. `release` is the production branch, and only `cmod publish` writes it.
+
+# Validation round
+
+Every session of the Architect runs totalrecall, so a broken release stops all of his work at once. A release goes out only once both commands pass on the main checkout at the release commit:
+
+- `bun run check` exits 0.
+- `mkdir -p /tmp/<release thread id> && cd /tmp/<release thread id> && cmod try /Users/jordan/Developer/totalrecall -- -p "Run echo one, then echo two, then echo three, as three separate Bash calls, and reply with the three words joined by commas."` prints the three words, then `Removed what cmod set up for totalrecall`.
