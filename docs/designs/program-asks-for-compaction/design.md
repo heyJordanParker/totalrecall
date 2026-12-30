@@ -18,7 +18,7 @@ The maintainer, 27 December, on revision 2:
 
 > also why is a uniichat context growing to such absurd side? don't we refresh the context to a fixed size every turn?
 
-The limit goes from about 3,200,000 characters to 1,000,000, and no longer follows the window. What Claude itself reads inside a long turn is another size with another cause, so it has [its own design](../long-turn-compacts-sooner/design.md).
+The limit goes from about 3,200,000 characters to 1,000,000, and no longer follows the window. What Claude itself reads inside a long turn is another size with another cause, and this design leaves it as it is.
 
 ## Problem
 
@@ -226,7 +226,6 @@ Designs:
 
 - [The count of each message once](../size-counted-once/design.md), and [the second request after 11 minutes](../compaction-asked-again/design.md), are replaced.
 - [A stopped turn compacts nothing](../stopped-turn-compacts-nothing/design.md) keeps its outcome, which cmod and Claude Code now provide.
-- [A long turn compacts sooner](../long-turn-compacts-sooner/design.md) limits what Claude reads inside a turn. Each works without the other.
 - [A branch compacts too](../branches-compact-too/design.md) stays.
 
 Other projects: none

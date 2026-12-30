@@ -35,7 +35,7 @@
     }
   },
   "dependencies": {
-    "@cmodjs/core": "^38.0.2"
+    "@cmodjs/core": "^38.1.0"
   },
-  "version": "0.12.42"
+  "version": "0.12.43"
 }
